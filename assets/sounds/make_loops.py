@@ -1,6 +1,6 @@
 """Faz loops sem emenda dos sons ambientes (CC0, Freesound) para o Undertone.
 
-Uso: python -I loops.py <pasta_orig> <pasta_saida>
+Uso: python -I make_loops.py <pasta_orig> <pasta_saida>
 Para cada <nome>.ogg: decodifica a 48 kHz estéreo, pega um trecho do meio (fora dos fades),
 emenda o fim no começo com crossfade de potência igual, iguala o RMS e grava:
   <nome>.opus      o loop (Opus 96 kbps estéreo)
@@ -22,12 +22,42 @@ def decode(path):
     return np.frombuffer(raw, dtype=np.float32).reshape(-1, 2).astype(np.float64)
 
 
+def limit_loop(loop):
+    """Limitador suave (alimiter) para os pingos e estalos, SEM quebrar a emenda.
+
+    Dois cuidados (07/12, achado da revisão: o primeiro corte tinha 3 ms de quase silêncio no
+    começo, um "tique" a cada volta do loop):
+    - latency=1: o alimiter compensa o atraso da antecipação (sem isso a saída sai 144 amostras
+      atrasada e o começo fica vazio);
+    - o limitador roda sobre [loop, loop, loop] e fica a cópia do meio: o estado dele (ganho em
+      recuperação) chega contínuo na emenda, como chegaria tocando em loop.
+    """
+    L = len(loop)
+    pcm = np.concatenate([loop, loop, loop]).astype(np.float32).tobytes()
+    raw = subprocess.run([FF, '-v', 'error', '-f', 'f32le', '-ac', '2', '-ar', str(SR), '-i', '-',
+                          '-af', 'alimiter=limit=0.89:attack=3:release=80:level=disabled:latency=1',
+                          '-f', 'f32le', '-ac', '2', '-ar', str(SR), '-'],
+                         input=pcm, capture_output=True, check=True).stdout
+    y = np.frombuffer(raw, dtype=np.float32).reshape(-1, 2).astype(np.float64)
+    assert len(y) == 3 * L, (len(y), 3 * L)
+    return y[L:2 * L].copy()
+
+
 def encode(x, out, args):
-    # sem clip: o limitador suave (alimiter) segura os picos dos pingos e estalos
-    pcm = x.astype(np.float32).tobytes()
-    subprocess.run([FF, '-v', 'error', '-y', '-f', 'f32le', '-ac', '2', '-ar', str(SR), '-i', '-',
-                    '-af', 'alimiter=limit=0.89:attack=3:release=80:level=disabled', *args, out],
+    pcm = np.clip(x, -1, 1).astype(np.float32).tobytes()
+    subprocess.run([FF, '-v', 'error', '-y', '-f', 'f32le', '-ac', '2', '-ar', str(SR), '-i', '-', *args, out],
                    input=pcm, check=True)
+
+
+def seam_report(y):
+    """Nível em janelas de 2 ms no começo, no fim e no meio do arquivo DECODIFICADO."""
+    w = int(0.002 * SR)
+    head, tail = rms_db(y[:w]), rms_db(y[-w:])
+    mid = np.median([rms_db(y[i:i + w]) for i in range(w * 10, len(y) - w * 10, len(y) // 200)])
+    # salto entre a última e a primeira amostra (como o loop toca), comparado ao passo típico
+    jump = np.abs(y[0] - y[-1]).max()
+    step = np.median(np.abs(np.diff(y, axis=0)).max(axis=1))
+    return head, tail, mid, jump, step
 
 
 def rms_db(x):
@@ -69,12 +99,17 @@ def main(src, dst):
         x = decode(p)
         loop, start, var = make_loop(x, loop_s)
         loop *= 10 ** ((TARGET_RMS_DB - rms_db(loop)) / 20)
+        loop = limit_loop(loop)
         encode(loop, os.path.join(dst, name + '.opus'), ['-c:a', 'libopus', '-b:a', '96k', '-vbr', 'on'])
-        encode(np.concatenate([loop, loop]), os.path.join(dst, name + '-2x.ogg'), ['-c:a', 'libvorbis', '-q:a', '6'])
+        # a prévia para ouvir sai do PRÓPRIO .opus decodificado, tocado duas vezes: é o que o loop faz
+        y = decode(os.path.join(dst, name + '.opus'))
+        encode(np.concatenate([y, y]), os.path.join(dst, name + '-2x.ogg'), ['-c:a', 'libvorbis', '-q:a', '6'])
         corr = np.corrcoef(loop[:, 0], loop[:, 1])[0, 1]
         size = os.path.getsize(os.path.join(dst, name + '.opus'))
-        y = decode(os.path.join(dst, name + '.opus'))
-        print(f'  {name} no opus: rms {rms_db(y):.1f} dB, pico {20*np.log10(np.abs(y).max()):.1f} dB')
+        head, tail, mid, jump, step = seam_report(y)
+        print(f'  {name} no opus: {len(y)} amostras (loop {len(loop)}), rms {rms_db(y):.1f} dB, '
+              f'pico {20*np.log10(np.abs(y).max()):.1f} dB | 2 ms: começo {head:.1f}, fim {tail:.1f}, '
+              f'mediana {mid:.1f} dB | salto na emenda {jump:.4f} (passo típico {step:.4f})')
         print(f'{name}: original {len(x)/SR:.0f}s, trecho de {start:.0f}s, loop {len(loop)/SR:.0f}s, '
               f'rms {rms_db(loop):.1f} dB, pico {20*np.log10(np.abs(loop).max()):.1f} dB, '
               f'variacao {var:.2f}, corr L/R {corr:.2f}, opus {size/1024:.0f} KB')

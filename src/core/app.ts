@@ -12,6 +12,7 @@ import {
   savePosition, saveSettings,
 } from './settings.ts';
 import { SOUNDS } from './sounds.ts';
+import type { SoundStatus } from './sounds.ts';
 import { ISLAND_CLEARANCE_PX, READER_CSS } from './styles.ts';
 import { FONTS, FONT_IDS, THEMES, THEME_IDS, THEME_VARS } from './themes.ts';
 import type { Article, LayerSetting, MessageResult, ReadingModel, Settings, SoundId } from './types.ts';
@@ -42,6 +43,11 @@ export const WORDS_PER_MINUTE = 150;
 export const NOTICE_MS = 4000;
 export const USER_SCROLL_PAUSE_MS = 4000;
 export const NO_VOICE_NOTICE = 'Não encontrei voz em inglês neste navegador.';
+/**
+ * Nota da gaveta sobre o volume do fundo, fiel à conta de ambience.ts: no padrão o fundo fica 10 a 14 dB
+ * abaixo da voz; no máximo, com a voz falando (ducking), ≈ −21 dBFS, perto da voz (−20 a −16 dBFS).
+ */
+export const SOUND_NOTE = 'Enquanto a voz fala, o fundo abaixa um pouco. No padrão ele fica bem abaixo da voz; no máximo, chega perto dela.';
 /** Tocando, sem o ponteiro perto nem foco de teclado nas ilhas por este tempo: ilhas compactas. */
 export const COMPACT_DELAY_MS = 2500;
 /** Ponteiro a menos disto da borda de baixo conta como "perto das ilhas". */
@@ -125,11 +131,38 @@ export function islandProgress(model: ReadingModel, wordIndex: number, rate: num
   return { top, bottom: `${minutesLeft(model, wordIndex, rate)} min` };
 }
 
-/** Botão do som na ilha: "Chuva", "Chuva + 1" (o primeiro ligado na ordem de SOUNDS e quantos mais) ou "Sem som". */
-export function soundShort(layers: Partial<Record<SoundId, LayerSetting>>): string {
-  const on = SOUNDS.filter((s) => layers[s.id]?.on);
-  if (on.length === 0) return 'Sem som';
+/** Estado de carga de cada som, como o Ambience avisa (ausente = nunca pedido). */
+export type SoundStatuses = Partial<Record<SoundId, SoundStatus>>;
+
+/** Ligadas que tocam ou estão carregando (as indisponíveis ficam de fora), na ordem de SOUNDS. */
+function playingLayers(layers: Partial<Record<SoundId, LayerSetting>>, statuses: SoundStatuses) {
+  return SOUNDS.filter((s) => layers[s.id]?.on && statuses[s.id] !== 'error');
+}
+/** Ligadas que não carregaram, na ordem de SOUNDS. */
+function brokenLayers(layers: Partial<Record<SoundId, LayerSetting>>, statuses: SoundStatuses) {
+  return SOUNDS.filter((s) => layers[s.id]?.on && statuses[s.id] === 'error');
+}
+
+/**
+ * Botão do som na ilha: "Chuva", "Chuva + 1" (a primeira que toca, na ordem de SOUNDS, e quantas mais)
+ * ou "Sem som". Ligada que não carregou não conta; se só ela está ligada, "Vento indisponível".
+ */
+export function soundShort(layers: Partial<Record<SoundId, LayerSetting>>, statuses: SoundStatuses = {}): string {
+  const on = playingLayers(layers, statuses);
+  if (on.length === 0) {
+    const broken = brokenLayers(layers, statuses);
+    if (broken.length === 1) return `${broken[0].name} indisponível`;
+    return broken.length > 1 ? 'Sons indisponíveis' : 'Sem som';
+  }
   return on.length === 1 ? on[0].name : `${on[0].name} + ${on.length - 1}`;
+}
+
+/** Linha do painel do som na ilha: "Vento não carregou." / "Vento e Riacho não carregaram." ou "". */
+export function unavailableLine(layers: Partial<Record<SoundId, LayerSetting>>, statuses: SoundStatuses): string {
+  const names = brokenLayers(layers, statuses).map((s) => s.name);
+  if (names.length === 0) return '';
+  if (names.length === 1) return `${names[0]} não carregou.`;
+  return `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]} não carregaram.`;
 }
 
 /** Texto da palavra i como está no bloco (sem a pontuação que o render gruda nela). */
@@ -182,10 +215,18 @@ export function isPointerNear(clientY: number, bottom: number): boolean {
   return bottom - clientY < POINTER_NEAR_PX;
 }
 
-/** "Chuva + Ruído marrom" (na ordem de SOUNDS) ou "Sem som de fundo". */
-export function soundSummary(layers: Partial<Record<SoundId, LayerSetting>>): string {
-  const on = SOUNDS.filter((s) => layers[s.id]?.on).map((s) => s.name);
-  return on.length ? on.join(' + ') : 'Sem som de fundo';
+/**
+ * "Chuva + Ondas" (na ordem de SOUNDS) ou "Sem som de fundo"; as ligadas que não carregaram vêm à parte:
+ * "Chuva; Vento indisponível", "Vento e Riacho indisponíveis".
+ */
+export function soundSummary(layers: Partial<Record<SoundId, LayerSetting>>, statuses: SoundStatuses = {}): string {
+  const on = playingLayers(layers, statuses).map((s) => s.name);
+  const broken = brokenLayers(layers, statuses).map((s) => s.name);
+  const parts: string[] = [];
+  if (on.length) parts.push(on.join(' + '));
+  if (broken.length === 1) parts.push(`${broken[0]} indisponível`);
+  else if (broken.length > 1) parts.push(`${broken.slice(0, -1).join(', ')} e ${broken[broken.length - 1]} indisponíveis`);
+  return parts.length ? parts.join('; ') : 'Sem som de fundo';
 }
 
 /** "0,7×", "1×", "1,2×". */
@@ -575,11 +616,16 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     ensureAudio(); // síncrono: o clique é o gesto que destrava o áudio
   }
 
+  /** Estado de carga de cada som (onStatus do Ambience): "indisponível", "carregando" e o resumo da ilha. */
+  const soundStatus: SoundStatuses = {};
+
   const soundToggles = SOUNDS.map(({ id, name }) => {
+    // "indisponível" embaixo do nome quando o arquivo não carregou (fica vazio no resto do tempo)
+    const state = el(doc, 'span', { class: 'ut-sound-state' });
     const b = el(doc, 'button', { type: 'button', class: 'ut-sound-toggle', 'aria-pressed': 'false', 'data-id': id },
-      icon(doc, id), el(doc, 'span', null, name));
+      icon(doc, id), el(doc, 'span', null, name), state);
     b.addEventListener('click', () => toggleLayer(id));
-    return { id, b };
+    return { id, b, state };
   });
   // Volume de cada camada: só o das ligadas aparece, embaixo da grade.
   const layerRanges = SOUNDS.map(({ id, name }) => {
@@ -602,7 +648,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
       el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-amb' }, 'Som de fundo'),
       el(doc, 'div', { class: 'ut-sounds' }, ...soundToggles.map((t) => t.b))),
     el(doc, 'div', { class: 'ut-ranges' }, ...layerRanges.map((l) => l.r.label), masterRange.label),
-    el(doc, 'p', { class: 'ut-note' }, 'A voz fica sempre por cima: o ambiente vai no máximo a 30% do volume dela.'));
+    el(doc, 'p', { class: 'ut-note' }, SOUND_NOTE));
 
   const drawer = el(doc, 'aside', { class: 'ut-drawer', id: 'ut-drawer', 'aria-label': 'Ajustes', hidden: true }, lookPanel, soundPanel);
   const body = el(doc, 'div', { class: 'ut-body' }, scroller, drawer);
@@ -689,9 +735,11 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   const soundBtn = el(doc, 'button', { type: 'button', class: 'ut-soundbtn', 'aria-expanded': 'false', 'aria-controls': 'ut-pop-sound', title: 'Som de fundo' },
     soundIcon, soundText);
   const popToggles = SOUNDS.map(({ id, name }) => {
-    const b = el(doc, 'button', { type: 'button', class: 'ut-pop-sound-toggle', 'aria-pressed': 'false', 'data-id': id }, name);
+    // No botão de 36 px não cabe a palavra: indisponível fica esmaecido, com o estado no nome acessível e no title.
+    const state = el(doc, 'span', { class: 'ut-sr' });
+    const b = el(doc, 'button', { type: 'button', class: 'ut-pop-sound-toggle', 'aria-pressed': 'false', 'data-id': id }, name, state);
     b.addEventListener('click', () => toggleLayer(id));
-    return { id, b };
+    return { id, b, state };
   });
   const fundoValue = el(doc, 'span', { class: 'ut-fundo-value', 'aria-hidden': 'true' });
   const fundoInput = el(doc, 'input', { type: 'range', min: 0, max: 100, step: 1, value: settings.ambientVolume, 'aria-label': 'Volume do fundo' });
@@ -707,8 +755,11 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     showFundo(v);
     setMaster(v);
   });
+  // O aviso geral fica escondido atrás do painel aberto: a falta de um som aparece também aqui dentro.
+  const popNote = el(doc, 'p', { class: 'ut-pop-sound-note', role: 'status', hidden: true });
   const soundPop = el(doc, 'div', { class: 'ut-pop ut-pop-sound', id: 'ut-pop-sound', role: 'group', 'aria-label': 'Som de fundo', hidden: true },
     el(doc, 'div', { class: 'ut-pop-sounds' }, ...popToggles.map((t) => t.b)),
+    popNote,
     el(doc, 'label', { class: 'ut-fundo' }, el(doc, 'span', null, 'Fundo'), fundoInput, fundoValue));
   const rightWrap = el(doc, 'div', { class: 'ut-isl-wrap ut-isl-wrap-right' },
     ratePop, soundPop, el(doc, 'div', { class: 'ut-island ut-isl-right' }, rateBtn, soundBtn));
@@ -745,7 +796,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   });
   narrator.setRate(settings.rate);
 
-  const ambience = new Ambience();
+  const ambience = new Ambience({ onStatus: (id, status) => showSoundStatus(id, status) });
   ambience.setMaster(settings.ambientVolume);
   for (const { id } of SOUNDS) ambience.setLayer(id, { ...settings.layers[id] });
 
@@ -756,6 +807,39 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     ambience.start().catch(() => {
       audioStarted = false; // o próximo gesto tenta de novo
     });
+  }
+
+  /** O Ambience mudou o estado de carga de um som: guarda, redesenha e, se não carregou, avisa. */
+  function showSoundStatus(id: SoundId, status: SoundStatus): void {
+    if (destroyed) return;
+    soundStatus[id] = status;
+    renderSounds();
+    if (status === 'error') notice(`Não consegui carregar o som ${SOUNDS.find((s) => s.id === id)?.name ?? id}.`);
+  }
+
+  /** Carregando (aria-busy + ponto), indisponível (texto, riscado, linha do painel) e o botão da ilha. */
+  function renderSounds(): void {
+    for (const t of [...soundToggles, ...popToggles]) {
+      const st = soundStatus[t.id];
+      if (st === 'loading') t.b.setAttribute('aria-busy', 'true');
+      else t.b.removeAttribute('aria-busy');
+    }
+    for (const t of soundToggles) t.state.textContent = soundStatus[t.id] === 'error' ? 'indisponível' : '';
+    for (const t of popToggles) {
+      const off = soundStatus[t.id] === 'error';
+      t.state.textContent = off ? ', indisponível' : '';
+      t.b.classList.toggle('ut-unavailable', off);
+      if (off) t.b.setAttribute('title', `${SOUNDS.find((s) => s.id === t.id)?.name ?? t.id}: indisponível`);
+      else t.b.removeAttribute('title');
+    }
+    const line = unavailableLine(settings.layers, soundStatus);
+    popNote.textContent = line;
+    popNote.hidden = !line;
+    soundText.textContent = soundShort(settings.layers, soundStatus);
+    soundBtn.setAttribute('aria-label', `Som de fundo: ${soundSummary(settings.layers, soundStatus)}`);
+    const first = SOUNDS.find((s) => settings.layers[s.id].on && soundStatus[s.id] !== 'error');
+    setIcon(soundIcon, first ? first.id : 'som');
+    soundBtn.classList.toggle('on', !!first);
   }
 
   function setLayer(id: SoundId, layer: LayerSetting): void {
@@ -799,11 +883,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     sizeRange.show(settings.size);
     lhRange.show(settings.lineHeight);
     widthRange.show(settings.width);
-    soundText.textContent = soundShort(settings.layers);
-    soundBtn.setAttribute('aria-label', `Som de fundo: ${soundSummary(settings.layers)}`);
-    const firstOn = SOUNDS.find((s) => settings.layers[s.id].on);
-    setIcon(soundIcon, firstOn ? firstOn.id : 'som');
-    soundBtn.classList.toggle('on', !!firstOn);
+    renderSounds();
     updateProgress();
   }
 

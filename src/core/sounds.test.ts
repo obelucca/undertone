@@ -1,80 +1,116 @@
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { generateSound, LOUDNESS_TRIM, SOUNDS, TARGET_RMS } from './sounds.ts';
+import { fetchSoundBytes, FILE_RMS_DBFS, LOUDNESS_TRIM, SoundLoader, soundPath, SOUNDS } from './sounds.ts';
+import type { SoundStatus } from './sounds.ts';
+import type { SoundId } from './types.ts';
 
-const SR = 48000;
-const SECONDS = 6; // respeita o período de 6 s das ondas
-const ids = SOUNDS.map((s) => s.id);
+test('SOUNDS: os seis sons reais, na ordem e com os nomes da tela', () => {
+  assert.deepEqual(SOUNDS.map((s) => [s.id, s.name]), [
+    ['chuva', 'Chuva'], ['lareira', 'Lareira'], ['ondas', 'Ondas'],
+    ['vento', 'Vento'], ['riacho', 'Riacho'], ['floresta', 'Floresta'],
+  ]);
+  assert.deepEqual(Object.keys(LOUDNESS_TRIM).sort(), SOUNDS.map((s) => s.id).sort());
+  for (const s of SOUNDS) assert.equal(LOUDNESS_TRIM[s.id], 1, 'trim começa em 1,0');
+  assert.equal(FILE_RMS_DBFS, -26);
+});
 
-const rms = (x: Float32Array): number => Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length);
-
-function diff(x: Float32Array): Float32Array {
-  const d = new Float32Array(x.length - 1);
-  for (let i = 0; i < d.length; i++) d[i] = x[i + 1]! - x[i]!;
-  return d;
-}
-
-function corr(a: Float32Array, b: Float32Array): number {
-  let sa = 0, sb = 0, sab = 0, saa = 0, sbb = 0;
-  const n = a.length;
-  for (let i = 0; i < n; i++) {
-    sa += a[i]!; sb += b[i]!; sab += a[i]! * b[i]!; saa += a[i]! * a[i]!; sbb += b[i]! * b[i]!;
+test('cada som tem o seu .opus em assets/sounds e crédito no SOUNDS.md', () => {
+  const credits = readFileSync('assets/sounds/SOUNDS.md', 'utf8');
+  for (const s of SOUNDS) {
+    assert.equal(soundPath(s.id), `sounds/${s.id}.opus`);
+    assert.ok(existsSync(`assets/${soundPath(s.id)}`), `falta assets/sounds/${s.id}.opus`);
+    assert.match(credits, new RegExp('`' + s.id + '\\.opus`.*CC0'), `crédito de ${s.id}`);
   }
-  return (sab - (sa * sb) / n) / Math.sqrt((saa - (sa * sa) / n) * (sbb - (sb * sb) / n));
+});
+
+test('fetchSoundBytes fora da extensão rejeita (não chama fetch)', async () => {
+  await assert.rejects(fetchSoundBytes('chuva'));
+});
+
+// ---- carregador com busca e decodificador falsos
+const fakeBuffer = (id: string) => ({ id, duration: 60 }) as unknown as AudioBuffer;
+
+function harness(fail: Partial<Record<SoundId, 'fetch' | 'decode'>> = {}) {
+  const fetched: string[] = [];
+  const decoded: string[] = [];
+  const statuses: string[] = [];
+  const loader = new SoundLoader({
+    fetchBytes: async (id) => {
+      fetched.push(id);
+      if (fail[id] === 'fetch') throw new Error('404');
+      return new TextEncoder().encode(id).buffer as ArrayBuffer;
+    },
+    decode: async (bytes) => {
+      const id = new TextDecoder().decode(bytes);
+      decoded.push(id);
+      if (fail[id as SoundId] === 'decode') throw new Error('EncodingError');
+      return fakeBuffer(id);
+    },
+    onStatus: (id, st: SoundStatus) => statuses.push(`${id}:${st}`),
+  });
+  return { loader, fetched, decoded, statuses };
 }
 
-function p99(x: Float32Array): number {
-  const a = Float32Array.from(x, Math.abs).sort();
-  return a[Math.floor(a.length * 0.99)]!;
-}
+test('SoundLoader: busca e decodifica uma vez; pedidos simultâneos e repetidos usam o cache', async () => {
+  const { loader, fetched, decoded, statuses } = harness();
+  assert.equal(loader.status('chuva'), 'idle');
+  const a = loader.load('chuva');
+  const b = loader.load('chuva');
+  assert.equal(loader.status('chuva'), 'loading');
+  assert.equal(a, b, 'a mesma promessa durante a carga');
+  const buf = await a;
+  assert.equal((buf as unknown as { id: string }).id, 'chuva');
+  assert.equal(loader.status('chuva'), 'ready');
+  assert.equal(loader.get('chuva'), buf);
+  assert.equal(await loader.load('chuva'), buf);
+  assert.deepEqual(fetched, ['chuva']);
+  assert.deepEqual(decoded, ['chuva']);
+  assert.deepEqual(statuses, ['chuva:loading', 'chuva:ready']);
+  assert.equal(loader.get('ondas'), null);
+});
 
-for (const id of ids) {
-  test(`${id}: formato, pico e RMS`, () => {
-    const ch = generateSound(id, SR, SECONDS);
-    assert.equal(ch.length, 2);
-    for (const x of ch) {
-      assert.equal(x.length, Math.round(SECONDS * SR));
-      let max = 0;
-      for (const v of x) {
-        assert.ok(Number.isFinite(v));
-        max = Math.max(max, Math.abs(v));
-      }
-      assert.ok(max <= 1, `pico ${max}`);
-      const alvo = TARGET_RMS * LOUDNESS_TRIM[id];
-      assert.ok(Math.abs(rms(x) - alvo) <= alvo * 0.1, `rms ${rms(x)} fora de ${alvo}±10%`);
-    }
-  });
+test('SoundLoader: erro de busca ou de decodificação vira indisponível, sem rejeitar', async () => {
+  const { loader, statuses } = harness({ vento: 'fetch', riacho: 'decode' });
+  const [v, r, f] = await Promise.all([loader.load('vento'), loader.load('riacho'), loader.load('floresta')]);
+  assert.equal(v, null);
+  assert.equal(r, null);
+  assert.ok(f);
+  assert.equal(loader.status('vento'), 'error');
+  assert.equal(loader.status('riacho'), 'error');
+  assert.equal(loader.status('floresta'), 'ready', 'um som quebrado não derruba os outros');
+  assert.ok(statuses.includes('vento:error'));
+  assert.ok(statuses.includes('riacho:error'));
+});
 
-  test(`${id}: o laço fecha sem clique`, () => {
-    for (const x of generateSound(id, SR, SECONDS)) {
-      const salto = Math.abs(x[0]! - x[x.length - 1]!);
-      assert.ok(salto <= 1.5 * p99(diff(x)), `salto ${salto} vs p99 ${p99(diff(x))}`);
-    }
-  });
+test('SoundLoader: pedir de novo depois do erro tenta outra vez', async () => {
+  const fail: Partial<Record<SoundId, 'fetch'>> = { lareira: 'fetch' };
+  const { loader, fetched } = harness(fail);
+  assert.equal(await loader.load('lareira'), null);
+  delete fail.lareira;
+  assert.ok(await loader.load('lareira'));
+  assert.equal(loader.status('lareira'), 'ready');
+  assert.deepEqual(fetched, ['lareira', 'lareira']);
+});
 
-  test(`${id}: canais descorrelacionados (primeira diferença)`, () => {
-    const [l, r] = generateSound(id, SR, SECONDS);
-    const c = corr(diff(l), diff(r));
-    assert.ok(Math.abs(c) < 0.3, `correlação ${c}`);
-  });
+test('SoundLoader: dispose descarta a carga em andamento e o cache', async () => {
+  const { loader, statuses } = harness();
+  const p = loader.load('ondas');
+  loader.dispose();
+  assert.equal(await p, null);
+  assert.equal(loader.get('ondas'), null);
+  assert.equal(await loader.load('ondas'), null, 'depois do dispose não carrega mais');
+  assert.deepEqual(statuses, ['ondas:loading'], 'sem aviso depois de fechado');
+});
 
-  test(`${id}: determinismo por seed`, () => {
-    const a = generateSound(id, SR, 2, 7);
-    const b = generateSound(id, SR, 2, 7);
-    const c = generateSound(id, SR, 2, 8);
-    assert.deepEqual(a[0], b[0]);
-    assert.deepEqual(a[1], b[1]);
-    assert.notDeepEqual(a[0], c[0]);
-    assert.notDeepEqual(a[0], a[1]);
-  });
-}
-
-test('tempo de geração: 12 s estéreo a 48 kHz', () => {
-  for (const id of ids) {
-    const t = performance.now();
-    generateSound(id, SR, 12);
-    const ms = performance.now() - t;
-    console.log(`  ${id}: ${ms.toFixed(0)} ms`);
-    assert.ok(ms < 2000, `${id} levou ${ms} ms`);
-  }
+test('SoundLoader: forget solta o buffer (volta a idle) e o próximo load busca de novo', async () => {
+  const { loader, fetched, statuses } = harness();
+  await loader.load('vento');
+  loader.forget('vento');
+  assert.equal(loader.status('vento'), 'idle');
+  assert.equal(loader.get('vento'), null);
+  loader.forget('vento'); // de novo: nada a avisar
+  assert.deepEqual(statuses, ['vento:loading', 'vento:ready', 'vento:idle']);
+  assert.ok(await loader.load('vento'));
+  assert.deepEqual(fetched, ['vento', 'vento']);
 });

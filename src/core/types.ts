@@ -111,7 +111,7 @@ export interface NarratorApi {
 
 // ---------------------------------------------------------------- som ambiente
 
-export type SoundId = 'chuva' | 'lareira' | 'marrom' | 'ondas' | 'vento' | 'rosa';
+export type SoundId = 'chuva' | 'lareira' | 'ondas' | 'vento' | 'riacho' | 'floresta';
 
 export interface LayerSetting {
   on: boolean;

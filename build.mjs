@@ -1,9 +1,9 @@
 // Build da extensão: esbuild empacota cada entrada como IIFE independente (content script não
-// aceita import), copia os arquivos estáticos e as fontes, e gera os ícones PNG.
+// aceita import), copia os arquivos estáticos, as fontes e os sons de fundo, e gera os ícones PNG.
 //   node build.mjs           build único em dist/
 //   node build.mjs --watch   reconstrói a cada mudança (recarregar a extensão em chrome://extensions)
 import * as esbuild from 'esbuild';
-import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { deflateSync } from 'node:zlib';
 import { FONT_FILES, fontFaceCss } from './src/core/fonts.ts';
@@ -15,10 +15,15 @@ const require = createRequire(import.meta.url);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(`${out}/fonts`, { recursive: true });
 mkdirSync(`${out}/icons`, { recursive: true });
+mkdirSync(`${out}/sounds`, { recursive: true });
 
 cpSync('static', out, { recursive: true });
 for (const f of FONT_FILES) cpSync(require.resolve(f.source), `${out}/fonts/${f.file}`);
 writeFileSync(`${out}/fonts.css`, fontFaceCss('fonts/') + '\n');
+// Sons de fundo (F6): os .opus e os créditos (SOUNDS.md) vão juntos; o make_loops.py fica de fora.
+for (const f of readdirSync('assets/sounds')) {
+  if (f.endsWith('.opus') || f === 'SOUNDS.md') cpSync(`assets/sounds/${f}`, `${out}/sounds/${f}`);
+}
 for (const size of [16, 32, 48, 128]) writeFileSync(`${out}/icons/icon-${size}.png`, icon(size));
 
 const options = {

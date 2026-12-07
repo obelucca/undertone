@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import {
-  DEFAULT_SETTINGS, MAX_POSITIONS, MAX_POSITION_URL_CHARS, POSITIONS_KEY, RATES, flushPending, loadPosition, loadSettings,
+  DEFAULT_LAYER_VOLUME, DEFAULT_SETTINGS, MAX_POSITIONS, MAX_POSITION_URL_CHARS, POSITIONS_KEY, RATES, flushPending, loadPosition, loadSettings,
   mergeSettings, nearestRate, positionKey, savePosition, saveSettings, setStorage, type StorageLike,
 } from './settings.ts';
 
@@ -47,8 +47,8 @@ describe('mergeSettings', () => {
       theme: 'sepia', font: 'literata', size: 22, lineHeight: 1.7, width: 720, focus: true, rate: 0.9,
       voiceURI: null, ambientVolume: 60,
       layers: {
-        chuva: { on: false, volume: 55 }, lareira: { on: false, volume: 50 }, marrom: { on: false, volume: 50 },
-        ondas: { on: false, volume: 50 }, vento: { on: false, volume: 50 }, rosa: { on: false, volume: 50 },
+        chuva: { on: false, volume: 55 }, lareira: { on: false, volume: 55 }, ondas: { on: false, volume: 55 },
+        vento: { on: false, volume: 55 }, riacho: { on: false, volume: 55 }, floresta: { on: false, volume: 55 },
       },
     });
     assert.deepEqual(mergeSettings(null), s);
@@ -84,12 +84,37 @@ describe('mergeSettings', () => {
   });
 
   test('camadas: mescla som a som, e campo a campo dentro do som', () => {
-    const s = mergeSettings({ layers: { chuva: { on: true }, marrom: { volume: 80 }, vento: 'x', inexistente: { on: true } } });
+    const s = mergeSettings({ layers: { chuva: { on: true }, ondas: { volume: 80 }, vento: 'x', inexistente: { on: true } } });
     assert.deepEqual(s.layers.chuva, { on: true, volume: 55 });
-    assert.deepEqual(s.layers.marrom, { on: false, volume: 80 });
-    assert.deepEqual(s.layers.vento, { on: false, volume: 50 });
+    assert.deepEqual(s.layers.ondas, { on: false, volume: 80 });
+    assert.deepEqual(s.layers.vento, { on: false, volume: 55 });
     assert.equal('inexistente' in s.layers, false);
     assert.deepEqual(mergeSettings({ layers: null }).layers, DEFAULT_SETTINGS.layers);
+  });
+
+  test('migração F6: marrom e rosa salvos somem; riacho e floresta entram desligados com o padrão', () => {
+    const antigo = {
+      theme: 'noite',
+      ambientVolume: 40,
+      layers: {
+        chuva: { on: true, volume: 70 }, lareira: { on: false, volume: 50 }, marrom: { on: true, volume: 90 },
+        ondas: { on: false, volume: 50 }, vento: { on: true, volume: 30 }, rosa: { on: true, volume: 65 },
+      },
+    };
+    const s = mergeSettings(antigo);
+    assert.deepEqual(Object.keys(s.layers), ['chuva', 'lareira', 'ondas', 'vento', 'riacho', 'floresta']);
+    assert.equal('marrom' in s.layers, false);
+    assert.equal('rosa' in s.layers, false);
+    assert.deepEqual(s.layers.chuva, { on: true, volume: 70 }, 'o que continua existindo fica como estava');
+    assert.deepEqual(s.layers.vento, { on: true, volume: 30 });
+    assert.deepEqual(s.layers.lareira, { on: false, volume: 50 });
+    assert.deepEqual(s.layers.riacho, { on: false, volume: DEFAULT_LAYER_VOLUME });
+    assert.deepEqual(s.layers.floresta, { on: false, volume: DEFAULT_LAYER_VOLUME });
+    assert.equal(s.ambientVolume, 40);
+    assert.deepEqual(mergeSettings(s), s, 'mesclar de novo não muda nada');
+    // só ruído ligado antes: fica sem som (não liga outro no lugar)
+    const soRuido = mergeSettings({ layers: { marrom: { on: true, volume: 80 } } });
+    assert.ok(Object.values(soRuido.layers).every((l) => !l.on));
   });
 
   test('não compartilha objeto com os padrões', () => {
