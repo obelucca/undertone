@@ -1,6 +1,5 @@
 // Ícones SVG de traço, constantes do código (os `path` vêm do canvas). Só estas strings podem ir por
 // innerHTML (ver `icon()` em dom.ts); nada do artigo passa por aqui. O tamanho vem do CSS.
-// "fechar" e "abrir fora" não existem no canvas: desenhados no mesmo traço (2 px, ponta redonda).
 // Sons: chuva, lareira, ondas e vento vêm da prancha "Gaveta centralizada" (F5); riacho (duas margens
 // sinuosas) e floresta (dois pinheiros) entraram na F6 e foram desenhados aqui, no mesmo traço.
 // "voltou" vem da prancha de estados da ilha C; "pulou" é o espelho dele.
@@ -23,8 +22,6 @@ export const ICONS = {
   play: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 5l11 7-11 7z"></path></svg>',
   pausa:
     '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><rect x="6" y="5" width="4" height="14" rx="1"></rect><rect x="14" y="5" width="4" height="14" rx="1"></rect></svg>',
-  fechar: stroke('M6 6l12 12M18 6L6 18'),
-  abrirFora: stroke('M14 4h6v6M20 4l-9 9M19 14v5H5V5h5'),
   chuva: stroke('M7 15l-1 3M12 15l-1 3M17 15l-1 3M6 12a4 4 0 0 1 .5-8A5 5 0 0 1 16 5a4 4 0 0 1 1 7.9'),
   lareira: strokeRound('M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-3 2-4 2-7 2 1 3 3 3 5'),
   ondas: stroke('M2 9c2-2 4-2 6 0s4 2 6 0 4-2 6 0M2 15c2-2 4-2 6 0s4 2 6 0 4-2 6 0'),

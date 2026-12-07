@@ -1,5 +1,5 @@
-// A tela do leitor: monta cabeçalho, texto (opção B), gaveta (opção A, centralizada) e o controlador em
-// três ilhas (opção C, "ilha partida"), e liga texto, voz e som. Os dois modos (aba e sobre a página) usam a mesma montagem.
+// A tela do leitor (reader.html, aba própria): monta cabeçalho, texto (opção B), gaveta (opção A,
+// centralizada) e o controlador em três ilhas (opção C, "ilha partida"), e liga texto, voz e som.
 // Nada do artigo entra por innerHTML: o texto vem do render (textContent) e dos rótulos via dom.ts.
 import { Ambience } from './ambience.ts';
 import { el, icon, setIcon, svgEl } from './dom.ts';
@@ -15,20 +15,7 @@ import { SOUNDS } from './sounds.ts';
 import type { SoundStatus } from './sounds.ts';
 import { ISLAND_CLEARANCE_PX, READER_CSS } from './styles.ts';
 import { FONTS, FONT_IDS, THEMES, THEME_IDS, THEME_VARS } from './themes.ts';
-import type { Article, LayerSetting, MessageResult, ReadingModel, Settings, SoundId } from './types.ts';
-
-export type ReaderMode = 'overlay' | 'tab';
-
-export interface ReaderOptions {
-  mode: ReaderMode;
-  /** × ou Esc no overlay. O app já se destruiu antes de chamar. */
-  onClose?: () => void;
-  /**
-   * Presente => botão "Abrir no Undertone" no cabeçalho. O app grava a posição pendente ANTES de
-   * chamar (para a aba nova abrir na palavra certa). Erro devolvido vira aviso na tela.
-   */
-  onOpenExternal?: () => Promise<MessageResult>;
-}
+import type { Article, LayerSetting, ReadingModel, Settings, SoundId } from './types.ts';
 
 export interface ReaderHandle {
   /** Para voz e som, tira listeners, grava a posição e limpa o DOM. */
@@ -54,7 +41,6 @@ export const COMPACT_DELAY_MS = 2500;
 export const POINTER_NEAR_PX = 160;
 /** Quanto tempo a ilha da esquerda mostra "Voltou para …" depois do duplo clique. */
 export const JUMP_MESSAGE_MS = 2000;
-export const OPEN_EXTERNAL_FAILED = 'Não consegui abrir no Undertone.';
 
 interface ParagraphIndex {
   /** Por bloco: posição 1-based entre os contados (L7), ou 0 se o bloco não conta. */
@@ -249,16 +235,6 @@ export function fractionToWord(f: number, total: number): number {
   return Math.round(Math.min(1, Math.max(0, f)) * (total - 1));
 }
 
-/**
- * Prisão de foco do overlay: índice do próximo focável depois de Tab (ou Shift+Tab, `back`) a partir do
- * índice `index` (-1 se o foco não está em nenhum da lista). Circula nas pontas; -1 se não há focável.
- */
-export function trapIndex(count: number, index: number, back: boolean): number {
-  if (count <= 0) return -1;
-  if (back) return index <= 0 || index >= count ? count - 1 : index - 1;
-  return index < 0 || index >= count - 1 ? 0 : index + 1;
-}
-
 export type KeyAction = 'toggle' | 'backWord' | 'forwardWord' | 'backSentence' | 'forwardSentence' | 'escape';
 
 export interface KeyInput {
@@ -269,7 +245,7 @@ export interface KeyInput {
   metaKey?: boolean;
 }
 
-/** O elemento que tem o foco quando a tecla chega (o alvo real, já fora do shadow root). */
+/** O elemento que tem o foco quando a tecla chega (o alvo real da tecla). */
 export interface KeyTarget {
   tag: string;
   type?: string | null;
@@ -280,7 +256,7 @@ export interface KeyTarget {
 /**
  * Tecla → ação, ou null para deixar a tecla em paz.
  * - Com Ctrl/Alt/Meta: nada (atalhos do navegador e do sistema).
- * - Esc: sempre (fecha a gaveta, depois o overlay).
+ * - Esc: sempre (fecha o painel da ilha, depois a gaveta).
  * - input de texto, select, textarea, contenteditable: nada além do Esc.
  * - Espaço em button, [role=switch], [role=slider] ou range: nativo (L9).
  * - Setas num range: nativas.
@@ -391,18 +367,16 @@ export function createHighlighter(
 type DrawerTab = 'look' | 'sound';
 type PopId = 'progress' | 'rate' | 'sound';
 
-/** Põe o CSS do leitor: adoptedStyleSheets no shadow root (ou no document na aba); <style> de reserva. */
-function installStyles(host: HTMLElement | ShadowRoot, doc: Document): () => void {
-  const isShadow = host.nodeType === 11;
-  const owner = (isShadow ? host : doc) as ShadowRoot | Document;
+/** Põe o CSS do leitor no document: adoptedStyleSheets, com <style> de reserva. */
+function installStyles(doc: Document): () => void {
   const Sheet = (globalThis as { CSSStyleSheet?: typeof CSSStyleSheet }).CSSStyleSheet;
-  if (Sheet && Array.isArray(owner.adoptedStyleSheets) && typeof Sheet.prototype.replaceSync === 'function') {
+  if (Sheet && Array.isArray(doc.adoptedStyleSheets) && typeof Sheet.prototype.replaceSync === 'function') {
     try {
       const sheet = new Sheet();
       sheet.replaceSync(READER_CSS);
-      owner.adoptedStyleSheets = [...owner.adoptedStyleSheets, sheet];
+      doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
       return () => {
-        owner.adoptedStyleSheets = owner.adoptedStyleSheets.filter((s) => s !== sheet);
+        doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((s) => s !== sheet);
       };
     } catch {
       // cai no <style>
@@ -410,15 +384,13 @@ function installStyles(host: HTMLElement | ShadowRoot, doc: Document): () => voi
   }
   const style = el(doc, 'style');
   style.textContent = READER_CSS;
-  (isShadow ? host : (doc.head ?? doc.documentElement)).appendChild(style);
+  (doc.head ?? doc.documentElement).appendChild(style);
   return () => style.remove();
 }
 
-export async function mountReader(host: HTMLElement | ShadowRoot, article: Article, options: ReaderOptions): Promise<ReaderHandle> {
+export async function mountReader(host: HTMLElement, article: Article): Promise<ReaderHandle> {
   const doc: Document = host.ownerDocument ?? document;
   const win = (doc.defaultView ?? globalThis) as Window & typeof globalThis;
-  const isShadow = host.nodeType === 11;
-  const overlay = options.mode === 'overlay';
 
   const [loaded, savedPos] = await Promise.all([loadSettings(), loadPosition(article.url)]);
   const settings: Settings = loaded;
@@ -452,17 +424,9 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     typeof win.requestAnimationFrame === 'function' ? (cb) => void win.requestAnimationFrame(cb) : (cb) => void setTimeout(cb, 16);
 
   // ---------------------------------------------------------------- estrutura
-  const uninstallStyles = installStyles(host, doc);
+  const uninstallStyles = installStyles(doc);
 
-  const root = el(doc, 'div', {
-    class: 'ut-root',
-    lang: 'pt-BR',
-    tabindex: '-1',
-    'data-mode': options.mode,
-    role: overlay ? 'dialog' : null,
-    'aria-modal': overlay ? 'true' : null,
-    'aria-label': overlay ? 'Undertone' : null,
-  });
+  const root = el(doc, 'div', { class: 'ut-root', lang: 'pt-BR', tabindex: '-1' });
 
   const headerButton = (iconName: IconName, label: string, attrs: Record<string, string> = {}): HTMLButtonElement =>
     el(doc, 'button', { type: 'button', class: 'ut-hbtn', 'aria-label': label, title: label, ...attrs },
@@ -470,18 +434,12 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
 
   const lookBtn = headerButton('aparencia', 'Aparência', { 'aria-controls': 'ut-drawer', 'aria-expanded': 'false' });
   const soundHdrBtn = headerButton('som', 'Som', { 'aria-controls': 'ut-drawer', 'aria-expanded': 'false' });
-  const externalBtn = options.onOpenExternal ? headerButton('abrirFora', 'Abrir no Undertone') : null;
-  const closeBtn = overlay
-    ? el(doc, 'button', { type: 'button', class: 'ut-hbtn ut-icon-only', 'aria-label': 'Fechar (Esc)', title: 'Fechar (Esc)' }, icon(doc, 'fechar'))
-    : null;
 
   const header = el(doc, 'header', { class: 'ut-header' },
     el(doc, 'div', { class: 'ut-brand' }, icon(doc, 'logo'), 'Undertone'),
     el(doc, 'div', { class: 'ut-doc-title', title: article.title }, article.title),
     lookBtn,
-    soundHdrBtn,
-    externalBtn,
-    closeBtn);
+    soundHdrBtn);
 
   // Texto
   const articleEl = el(doc, 'article', { class: 'ut-text', lang: model.lang });
@@ -1188,42 +1146,14 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     }, NOTICE_MS);
   }
 
-  function close(): void {
-    handle.destroy();
-    options.onClose?.();
-  }
-
-  /**
-   * "Abrir no Undertone". No sucesso, a casca chama handle.destroy() ANTES de devolver o resultado;
-   * daqui em diante, com `destroyed`, nada mais mexe no DOM, em aviso ou em timer.
-   */
-  async function openExternal(): Promise<void> {
-    if (!options.onOpenExternal || !externalBtn || externalBtn.disabled || destroyed) return;
-    externalBtn.disabled = true;
-    // A aba nova abre na palavra certa: a posição pendente é gravada ANTES de chamar.
-    savePosition(article.url, ended ? 0 : current);
-    await flushPending();
-    if (destroyed) return;
-    let result: MessageResult;
-    try {
-      result = await options.onOpenExternal();
-    } catch {
-      result = { ok: false, error: OPEN_EXTERNAL_FAILED };
-    }
-    if (destroyed) return;
-    externalBtn.disabled = false;
-    if (!result.ok) notice(result.error || OPEN_EXTERNAL_FAILED);
-  }
-
   function activeElement(): Element | null {
-    return isShadow ? (host as ShadowRoot).activeElement : doc.activeElement;
+    return doc.activeElement;
   }
 
-  /** Alvo real da tecla. Shadow root fechado esconde o caminho de quem escuta na window: usa o foco dele. */
+  /** Alvo real da tecla (quem escuta é a window, em captura). */
   function keyTarget(e: KeyboardEvent): Element | null {
     const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-    let t = (path[0] ?? e.target) as Node | null;
-    if (isShadow && t === (host as ShadowRoot).host) t = activeElement() ?? root;
+    const t = (path[0] ?? e.target) as Node | null;
     return t && t.nodeType === 1 ? (t as Element) : null;
   }
 
@@ -1235,31 +1165,16 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
       : null);
   }
 
-  /**
-   * No overlay, só a pessoa manda: o site consegue forjar um KeyboardEvent na window (isTrusted falso),
-   * e esse é ignorado. Na aba (reader.html, página nossa) não há script de terceiro: vale qualquer um.
-   */
-  const forged = (e: Event): boolean => overlay && e.isTrusted !== true;
-  const isPlainTab = (e: KeyboardEvent): boolean => e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey;
-
   function onKeyDown(e: KeyboardEvent): void {
-    if (destroyed || forged(e)) return;
+    if (destroyed) return;
     lastInput = 'keyboard';
-    if (overlay && isPlainTab(e)) {
-      // Diálogo modal: Tab e Shift+Tab circulam dentro do leitor; o site nem vê a tecla.
-      trapTab(e.shiftKey);
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
     const action = actionFor(e);
     if (!action) return;
     if (action === 'escape') {
-      // Primeiro o painel da ilha, depois a gaveta, depois o overlay.
+      // Primeiro o painel da ilha, depois a gaveta.
       if (openPop) setPop(null); // o foco volta ao botão só se estava dentro do painel
       else if (drawerTab) setDrawer(null);
-      else if (overlay) close();
-      else return; // na aba, Esc sem gaveta aberta não é nosso
+      else return; // Esc sem nada aberto não é nosso
     } else if (action === 'toggle') {
       if (!e.repeat) togglePlay();
     } else if (action === 'backWord') jump(() => narrator.backWord());
@@ -1269,69 +1184,6 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     e.preventDefault();
     e.stopPropagation();
   }
-
-  /**
-   * keyup/keypress no overlay: as teclas que o keydown trata (e o Tab da prisão de foco) param aqui,
-   * sem ação nenhuma; a ação é só do keydown.
-   */
-  function onKeyEcho(e: KeyboardEvent): void {
-    if (destroyed || forged(e)) return;
-    if (!isPlainTab(e) && !actionFor(e)) return;
-    e.preventDefault();
-    e.stopPropagation();
-  }
-
-  /**
-   * No overlay, nenhuma tecla que nasce dentro do leitor sai dele: os nossos elementos já a receberam
-   * (bolha, depois do alvo), e o document/window do site em bolha não a recebem. Sem preventDefault:
-   * o comportamento nativo do nosso campo (digitar, mexer no range, ativar o botão) continua.
-   * Listener de captura que o site registrou antes na window/document não dá para impedir.
-   */
-  const stopAtReader = (e: Event): void => e.stopPropagation();
-
-  const TABBABLE = 'button, input, select, textarea, a[href], [tabindex]';
-
-  /** Focáveis por Tab dentro do leitor, na ordem do documento: habilitados, sem tabindex negativo, visíveis. */
-  function tabbables(): HTMLElement[] {
-    return [...root.querySelectorAll<HTMLElement>(TABBABLE)].filter(isTabbable);
-  }
-
-  function isTabbable(n: HTMLElement): boolean {
-    if ((n as HTMLButtonElement).disabled === true) return false;
-    const ti = n.getAttribute('tabindex');
-    if (ti !== null && Number(ti) < 0) return false;
-    if (n.closest('[hidden]')) return false;
-    // No navegador, também o que o CSS esconde (rótulo que some abaixo de 700 px, gaveta fechada).
-    const check = (n as HTMLElement & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
-    if (typeof check === 'function' && !check.call(n, { visibilityProperty: true, checkVisibilityCSS: true })) return false;
-    return true;
-  }
-
-  /** O shadow root é fechado: o foco atual vem do próprio shadow root (activeElement), não do document. */
-  function trapTab(back: boolean): void {
-    const list = tabbables();
-    const active = activeElement();
-    const i = trapIndex(list.length, active ? list.indexOf(active as HTMLElement) : -1, back);
-    const next = i >= 0 ? list[i] : root;
-    if (typeof next.focus === 'function') next.focus();
-  }
-
-  // Último elemento nosso que teve o foco: é para ele que o foco volta se escapar para o site.
-  let lastFocused: HTMLElement | null = null;
-  const onFocusInside = (e: Event): void => {
-    const t = e.target as Node | null;
-    if (t && t.nodeType === 1 && root.contains(t)) lastFocused = t as HTMLElement;
-  };
-  /** Elemento da página que hospeda o leitor (o host do shadow root, ou o próprio contêiner). */
-  const hostEl: Element = isShadow ? (host as ShadowRoot).host : (host as HTMLElement);
-  /** Foco caiu no site com o overlay aberto (script do site, Tab que escapou): devolve ao leitor. */
-  const onFocusOutside = (e: Event): void => {
-    if (destroyed) return;
-    const t = e.target as Node | null;
-    if (!t || t === hostEl || (typeof hostEl.contains === 'function' && hostEl.contains(t))) return;
-    const back = lastFocused && lastFocused !== root && root.contains(lastFocused) && isTabbable(lastFocused) ? lastFocused : root;
-    if (typeof back.focus === 'function') back.focus({ preventScroll: true });
-  };
 
   const onPageHide = (): void => {
     if (destroyed) return;
@@ -1355,8 +1207,6 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   root.addEventListener('pointerleave', onPointerLeave);
   dock.addEventListener('focusin', onDockFocusIn);
   dock.addEventListener('focusout', onDockFocusOut);
-  externalBtn?.addEventListener('click', () => void openExternal());
-  closeBtn?.addEventListener('click', close);
 
   playBtn.addEventListener('click', togglePlay);
   backSentenceBtn.addEventListener('click', () => jump(() => narrator.backSentence()));
@@ -1408,19 +1258,11 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   });
 
   win.addEventListener('keydown', onKeyDown, true);
-  const ECHO_KEYS = ['keyup', 'keypress'] as const;
-  const BUBBLE_KEYS = ['keydown', 'keyup', 'keypress'] as const;
-  if (overlay) {
-    for (const t of ECHO_KEYS) win.addEventListener(t, onKeyEcho, true);
-    for (const t of BUBBLE_KEYS) host.addEventListener(t, stopAtReader);
-    host.addEventListener('focusin', onFocusInside);
-    doc.addEventListener('focusin', onFocusOutside, true);
-  }
   win.addEventListener('pagehide', onPageHide);
   doc.addEventListener('visibilitychange', onVisibility);
 
   const handle: ReaderHandle = {
-    /** Idempotente: a casca pode chamar de novo sem efeito. */
+    /** Idempotente: chamar de novo não tem efeito. */
     destroy() {
       if (destroyed) return;
       destroyed = true;
@@ -1432,12 +1274,6 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
       if (jumpTimer !== null) clearTimeout(jumpTimer);
       jumpTimer = null;
       win.removeEventListener('keydown', onKeyDown, true);
-      if (overlay) {
-        for (const t of ECHO_KEYS) win.removeEventListener(t, onKeyEcho, true);
-        for (const t of BUBBLE_KEYS) host.removeEventListener(t, stopAtReader);
-        host.removeEventListener('focusin', onFocusInside);
-        doc.removeEventListener('focusin', onFocusOutside, true);
-      }
       win.removeEventListener('pagehide', onPageHide);
       doc.removeEventListener('visibilitychange', onVisibility);
       narrator.destroy();

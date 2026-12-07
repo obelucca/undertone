@@ -18,23 +18,26 @@ centralizada" do mesmo canvas.
 | empacotamento | TypeScript + esbuild (IIFE por entrada), sem framework de UI |
 | testes | `node --test` com type stripping do Node 24 e `linkedom` para DOM |
 
-## Os dois modos
+## Abrir no Undertone
 
-1. **Abrir no Undertone** (principal): o background injeta `extract.js` na aba (`activeTab`), recebe o
-   `Article`, grava em `chrome.storage.local` como `article:<id>` e abre `reader.html#<id>` numa aba nova.
-   Guardar no máximo os 30 artigos mais recentes (lista `articles` com os ids).
-2. **Ouvir nesta página**: o background injeta `content.js`, que extrai o artigo e abre o leitor por
-   cima do site, num shadow root fechado preso a um `div[data-undertone-reader]` (um `div`, para o site não
-   poder registrá-lo como custom element), `position: fixed; inset: 0`, z-index máximo.
-   Botão "Abrir no Undertone" no cabeçalho manda o artigo ao background (`open-article`) e fecha o
-   overlay. `Esc` fecha. Injetar de novo com o overlay aberto fecha (toggle). Trava o scroll da página
-   enquanto aberto e devolve ao fechar.
+O background injeta `extract.js` na aba (`activeTab`), recebe o `Article`, grava em
+`chrome.storage.local` como `article:<id>` e abre `reader.html#<id>` numa aba nova. Guardar no máximo os
+30 artigos mais recentes (lista `articles` com os ids). A página do leitor monta a tela com
+`mountReader(host, article)`.
 
-Os dois modos montam a mesma UI: `mountReader(host, article, { mode, onClose?, onOpenExternal? })`.
+O modo "Ouvir nesta página" (leitor por cima do site, num shadow root) existiu até a F6 e foi
+**removido na F7**, com o `content.ts`, a trava de scroll, o comando `Alt+Shift+L`, a mensagem
+`open-article` e os `web_accessible_resources`.
 
-Entradas: popup (dois botões) e atalhos `Alt+Shift+U` (abrir no Undertone) e `Alt+Shift+L` (ouvir aqui).
-Página onde não dá para injetar (chrome://, Web Store, PDF) ou sem artigo: mensagem clara no popup
-("Não encontrei um artigo nesta página." / "O Chrome não deixa extensões lerem esta página.").
+Entradas: o popup (um botão) e o atalho `Alt+Shift+U`; a única mensagem é `open-reader`, e só a aceita
+quem é página da extensão sem aba (o popup). Página onde não dá para injetar (chrome://, Web Store, PDF)
+ou sem artigo: mensagem clara no popup ("Não achei um artigo nesta página. Abra a página do texto e tente
+de novo." / "O Chrome não deixa extensões lerem esta página.").
+
+### Popup
+
+Um botão, "Abrir no Undertone", com o título da aba atual e o atalho `Alt+Shift+U`. (Texto provisório:
+a seção definitiva vem com o pacote do popup.)
 
 ## Extração (`core/extract.ts`)
 
@@ -130,7 +133,7 @@ multiplica o ganho da camada; todos em 1,0) e o carregador.
   `AudioContext` continua nascendo síncrono no gesto (`start()`), e o primeiro play já acha o buffer pronto.
   Camada ligada depois do play busca na hora (fora do gesto, assíncrono) e a fonte nasce quando decodificar.
 - Memória: o PCM decodificado ocupa ~23 MB por minuto de som (estéreo, float, 48 kHz; os seis juntos,
-  ~150 MB, no renderer do site quando é o overlay). Só fica no cache o que está ligado (ou pré-aquecido):
+  ~150 MB). Só fica no cache o que está ligado (ou pré-aquecido):
   camada desligada solta o buffer quando a fonte termina o fade-out (`forget`), e a que foi desligada durante
   a carga solta ao decodificar. Religar refaz busca e decodificação, local: 0,2–0,7 s medidos no Chromium.
   Fechar o leitor solta tudo.
@@ -274,12 +277,7 @@ ficam os ícones com `aria-label`.
 
 **Teclado** (ignora quando o foco está em input/select/textarea; setas não são capturadas num range):
 `Espaço` play/pausa · `←`/`→` palavra · `Shift+←`/`Shift+→` frase · `Esc` fecha o painel da ilha, depois a
-gaveta, depois o overlay.
-No overlay, o listener é de captura na `window` e para a propagação das teclas tratadas. Além disso,
-**nenhuma tecla nascida dentro do leitor sai para o site** (keydown, keyup e keypress param no host, desde a
-F3), e isso é intencional: atalhos do site (o `k` do YouTube, o `s` do GitHub) não podem disparar por baixo
-do leitor. Sem `preventDefault` nesse ponto: o comportamento nativo dos nossos campos continua. Para pegar o
-alvo real dentro do shadow root, usar `composedPath()[0]`.
+gaveta.
 
 **Ambiente e gestos:** o primeiro play, duplo clique ou toque num som chama `ambience.start()`. Ducking
 liga quando a voz toca e desliga ao pausar. Pausar a voz **não** para o ambiente. Fechar o leitor para tudo.
@@ -309,10 +307,9 @@ Fontes de leitura: `'Undertone Literata', Georgia, serif` · `'Undertone Atkinso
 
 - O conteúdo do artigo é **não confiável**: só texto (`textContent`) e `src` de imagem http(s). Nada de
   `innerHTML` com dado do artigo. Os SVG de ícone são constantes do código e podem usar `innerHTML`.
-- Permissões mínimas: `activeTab`, `scripting`, `storage`. **Sem host permissions.** Fontes e sons
-  (`fonts/*`, `sounds/*`) como `web_accessible_resources` (necessário no overlay: o content script busca
-  os `.opus` por `chrome.runtime.getURL`; a CSP do site não se aplica a ele — conferido no Chromium com um
-  site de `default-src 'none'`).
+- Permissões mínimas: `activeTab`, `scripting`, `storage`. **Sem host permissions** e, desde a F7, sem
+  `web_accessible_resources`: a `reader.html` carrega fontes (`fonts.css`) e sons (`fetch` de
+  `chrome.runtime.getURL`) da própria origem. `src/manifest.test.ts` confere permissões e comandos.
 - CSP das páginas da extensão com `connect-src 'self'` (desde a F6, era `'none'`): `'self'` ali é só o
   próprio pacote, `chrome-extension://<id>/`, para a `reader.html` buscar os sons. Continua sem rede:
   `fetch` para qualquer outro endereço é recusado.
@@ -351,7 +348,7 @@ Respostas às lacunas que o plano do arquiteto levantou. Valem como parte da spe
 | L19 | quota do `storage.local` | no erro de quota, despejar o mais antigo e tentar de novo; sem permissão nova |
 | L20 | contraste de `--upcoming` (~3,4:1) | **exceção registrada**: só aparece no bloco atual do modo foco, a ×1,18 do tamanho (26 px no padrão), que é texto grande (3:1). Não entra no teste de 4,5:1; `--muted` e `--on-accent` entram |
 | L21 | chave de "voz confiável" com voz nula | `'default:' + lang` |
-| — | gravar a posição antes de "Abrir no Undertone" | **o app** (P4a) chama o flush da posição antes de `onOpenExternal`; a casca não importa `settings.ts` |
+| — | gravar a posição antes de "Abrir no Undertone" | **removida na F7**, com o modo sobre a página (era: o app chamava o flush da posição antes de `onOpenExternal`) |
 
 ### Pacotes e donos de arquivo
 
@@ -364,5 +361,5 @@ necessidade vai no relatório. Assinaturas exportadas: as dos stubs do P0 (finai
 | P2 voz | `core/narrator.ts` (+ testes) |
 | P3 som | `core/sounds.ts` (menos `SOUNDS`, que é final), `core/ambience.ts` (+ testes) |
 | P4a tela | `core/settings.ts`, `core/themes.ts`, `core/icons.ts`, `core/dom.ts`, `core/styles.ts`, `core/app.ts` (+ testes) |
-| P4b casca | `background.ts`, `content.ts`, `extract-entry.ts`, `reader-page.ts`, `popup.ts`, `core/library.ts` (+ testes) |
+| P4b casca | `background.ts`, `extract-entry.ts`, `reader-page.ts`, `popup.ts`, `core/library.ts` (+ testes) |
 | F6 sons reais | `core/sounds.ts` (lista nova e carregador), `core/ambience.ts` (carga, níveis, limitador e teto), `SoundId` em `types.ts`, `build.mjs` (copia `assets/sounds/*.opus` e `SOUNDS.md` para `dist/sounds/`), `static/manifest.json` (`sounds/*` acessível e `connect-src 'self'`), ícones de riacho e floresta, nota e estado "indisponível" na tela, migração das preferências (+ testes) |

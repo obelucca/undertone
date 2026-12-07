@@ -1,8 +1,7 @@
-// CSS do leitor. Vai por adoptedStyleSheets (no shadow root do overlay ou no document da aba), com
-// <style> de reserva. Regras que valem nos dois modos:
-// - as variáveis de tema moram na .ut-root (`:root` não casa dentro do shadow root);
-// - nada de `rem` (apontaria para o <html> do site); tudo em px, em, % ou vh;
-// - a .ut-root fixa as propriedades herdadas, porque a herança atravessa o shadow root;
+// CSS do leitor. Vai por adoptedStyleSheets no document da reader.html, com <style> de reserva.
+// - as variáveis de tema moram na .ut-root (o tema troca só nela);
+// - tudo em px, em, % ou vh;
+// - a .ut-root fixa as propriedades herdadas: o leitor não depende do que está acima dele;
 // - no texto, só a opacidade tem transição: tamanho animado faria a conta de centralizar errar.
 import { UI_FONT } from './themes.ts';
 
@@ -34,7 +33,6 @@ export const ISLAND_CLEARANCE_PX = 112;
 const ISLAND_CSS_VARS = Object.entries(ISLAND_VARS).map(([k, v]) => `${k}:${v};`).join('');
 
 export const READER_CSS = `
-:host{all:initial;display:block;position:fixed;inset:0;z-index:2147483647}
 .ut-root{
   --font:'Undertone Literata',Georgia,serif;--size:22px;--lh:1.7;--width:720px;
   position:relative;display:flex;flex-direction:column;width:100%;height:100%;overflow:hidden;

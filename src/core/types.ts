@@ -5,7 +5,7 @@
 
 /** Artigo extraído da página pelo Readability. */
 export interface Article {
-  /** Gerado ao guardar para a tela externa; vazio enquanto só existe na página. */
+  /** Gerado ao guardar; vazio enquanto não foi guardado. */
   id: string;
   url: string;
   title: string;
@@ -154,9 +154,6 @@ export interface Settings {
 
 // ---------------------------------------------------------------- mensagens (popup/página → background)
 
-export type Message =
-  | { type: 'listen-here'; tabId: number }
-  | { type: 'open-reader'; tabId: number }
-  | { type: 'open-article'; article: Article };
+export type Message = { type: 'open-reader'; tabId: number };
 
 export type MessageResult = { ok: true } | { ok: false; error: string };

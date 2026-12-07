@@ -1,9 +1,11 @@
 // Extração do artigo da página com o Readability, sempre sobre um clone: o Readability mexe no
 // documento que recebe, e a página da pessoa não pode mudar.
 import { Readability } from '@mozilla/readability';
+import { NO_ARTICLE } from './library.ts';
 import type { ExtractResult } from './types.ts';
 
-export const NO_ARTICLE = 'Não encontrei um artigo nesta página.';
+// A frase mora em library.ts: o popup a compara com o erro que volta para escolher a dica.
+export { NO_ARTICLE };
 export const MIN_TEXT_LENGTH = 200;
 
 function hostnameOf(url: string): string | null {

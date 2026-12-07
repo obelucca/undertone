@@ -1,5 +1,5 @@
 // Temas e fontes de leitura. Os valores são os da tabela "Temas" da spec (fonte de verdade).
-// As variáveis vão para a `.ut-root` por style.setProperty: `:root` não casa dentro do shadow root.
+// As variáveis vão para a `.ut-root` por style.setProperty: o tema troca só nela.
 import type { FontId, ThemeId } from './types.ts';
 
 export type ThemeVar =

@@ -5,7 +5,7 @@ import { Ambience } from './ambience.ts';
 import {
   COMPACT_DELAY_MS, JUMP_MESSAGE_MS, NO_VOICE_NOTICE, POINTER_NEAR_PX, SOUND_NOTE, canCompact, createHighlighter, formatRate,
   fractionToWord, isPointerNear, islandProgress, jumpMessage, keyAction, metaMinutes, minutesLeft, mountReader, nearestRate,
-  paragraphStarts, progressButtonLabel, progressLabel, soundShort, soundSummary, statusText, trapIndex, unavailableLine, wordFraction,
+  paragraphStarts, progressButtonLabel, progressLabel, soundShort, soundSummary, statusText, unavailableLine, wordFraction,
   wordInView, wordText, type KeyTarget,
 } from './app.ts';
 import { Narrator } from './narrator.ts';
@@ -81,18 +81,6 @@ describe('escala da barra: preenchimento, marcas e clique', () => {
     }
     // Na escala antiga (start / total) a marca do 4º parágrafo caía na última palavra do 3º.
     assert.equal(fractionToWord(14 / total, total), 13);
-  });
-});
-
-describe('prisão de foco (índices)', () => {
-  test('Tab circula, Shift+Tab volta, fora da lista entra pela ponta', () => {
-    assert.equal(trapIndex(4, 3, false), 0, 'Tab no último volta ao primeiro');
-    assert.equal(trapIndex(4, 0, true), 3, 'Shift+Tab no primeiro vai ao último');
-    assert.equal(trapIndex(4, 1, false), 2);
-    assert.equal(trapIndex(4, 2, true), 1);
-    assert.equal(trapIndex(4, -1, false), 0);
-    assert.equal(trapIndex(4, -1, true), 3);
-    assert.equal(trapIndex(0, -1, false), -1);
   });
 });
 
@@ -423,8 +411,6 @@ function article(paragraphs: string[], url = 'https://ex.com/artigo'): Article {
 
 interface KeyInit {
   shiftKey?: boolean;
-  /** Tecla de verdade (padrão) ou forjada por script (false). */
-  isTrusted?: boolean;
   /** Onde nasce o evento; padrão: a window. */
   target?: EventTarget;
 }
@@ -434,7 +420,6 @@ function key(type: 'keydown' | 'keyup' | 'keypress', k: string, init: KeyInit = 
   const e = new dom.window.Event(type, { bubbles: true, cancelable: true }) as Event & { key: string; stopped: boolean };
   Object.defineProperty(e, 'key', { value: k });
   Object.defineProperty(e, 'shiftKey', { value: !!init.shiftKey });
-  Object.defineProperty(e, 'isTrusted', { value: init.isTrusted ?? true });
   e.stopped = false;
   const stop = e.stopPropagation.bind(e);
   e.stopPropagation = () => {
@@ -473,18 +458,18 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
 
   test('aba: monta parado no título, com cabeçalho, gaveta fechada e as três ilhas', async () => {
     const host = dom.document.getElementById('app') as HTMLElement;
-    const handle = await mountReader(host, article(['One two three four.', 'Five six seven.']), { mode: 'tab' });
+    const handle = await mountReader(host, article(['One two three four.', 'Five six seven.']));
     await tick();
     const root = host.querySelector('.ut-root') as HTMLElement;
     assert.ok(root);
-    assert.equal(root.getAttribute('role'), null, 'na aba não é diálogo');
+    assert.equal(root.getAttribute('role'), null, 'não é diálogo: é a página inteira');
     assert.ok(root.classList.contains('ut-focus'), 'modo foco ligado por padrão');
     assert.equal(root.style.getPropertyValue('--bg'), '#F4ECD8', 'tema sépia nas variáveis da .ut-root');
     assert.equal(root.style.getPropertyValue('--size'), '22px');
 
     // cabeçalho
     const hbtns = [...root.querySelectorAll('.ut-header button')].map((b) => b.getAttribute('aria-label'));
-    assert.deepEqual(hbtns, ['Aparência', 'Som'], 'sem fechar nem abrir fora na aba');
+    assert.deepEqual(hbtns, ['Aparência', 'Som'], 'sem fechar nem abrir fora');
     assert.equal(root.querySelector('.ut-doc-title')?.textContent, 'Why your mind wanders');
 
     // texto: título marcado, primeira palavra atual
@@ -539,7 +524,7 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     assert.equal(drawer.hidden, true);
     assert.equal(esc.defaultPrevented, true);
     const esc2 = keydown('Escape');
-    assert.equal(esc2.defaultPrevented, false, 'na aba, Esc sem gaveta não é nosso');
+    assert.equal(esc2.defaultPrevented, false, 'Esc sem gaveta não é nosso');
 
     // aparência: tema, switch de foco
     const themes = [...root.querySelectorAll('.ut-theme')];
@@ -600,7 +585,7 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     const host = dom.document.createElement('div');
     dom.document.body.appendChild(host);
     saved.set('positions', { 'https://ex.com/salvo': { i: 6, t: 1 } });
-    const h1 = await mountReader(host, article(['One two three four.', 'Five six seven.'], 'https://ex.com/salvo#ancora'), { mode: 'tab' });
+    const h1 = await mountReader(host, article(['One two three four.', 'Five six seven.'], 'https://ex.com/salvo#ancora'));
     const on = host.querySelector('.ut-w.on');
     assert.equal(on?.getAttribute('data-w'), '6');
     assert.equal(host.querySelector('[role=slider]')?.getAttribute('aria-valuenow'), '0', 'com o painel fechado o slider não anda');
@@ -610,80 +595,15 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     h1.destroy();
 
     saved.set('positions', { 'https://ex.com/longe': { i: 9999, t: 1 } });
-    const h2 = await mountReader(host, article(['One two three.'], 'https://ex.com/longe'), { mode: 'tab' });
+    const h2 = await mountReader(host, article(['One two three.'], 'https://ex.com/longe'));
     assert.equal(host.querySelector('.ut-w.on')?.getAttribute('data-w'), '0');
     h2.destroy();
     host.remove();
   });
 
-  test('overlay em shadow root: diálogo, fechar, Esc chama onClose depois de destruir', async () => {
-    const el = dom.document.createElement('undertone-reader');
-    dom.document.body.appendChild(el);
-    const shadow = el.attachShadow({ mode: 'closed' });
-    let closed = 0;
-    let handle: { destroy(): void } | null = null;
-    handle = await mountReader(shadow, article(['One two three.']), {
-      mode: 'overlay',
-      onClose: () => {
-        closed++;
-        assert.equal(shadow.querySelector('.ut-root'), null, 'já destruído quando onClose roda');
-      },
-      onOpenExternal: async () => ({ ok: true }),
-    });
-    const root = shadow.querySelector('.ut-root') as HTMLElement;
-    assert.equal(root.getAttribute('role'), 'dialog');
-    assert.equal(root.getAttribute('aria-modal'), 'true');
-    const labels = [...root.querySelectorAll('.ut-header button')].map((b) => b.getAttribute('aria-label'));
-    assert.deepEqual(labels, ['Aparência', 'Som', 'Abrir no Undertone', 'Fechar (Esc)']);
-    // CSS: sem adoptedStyleSheets no linkedom, cai no <style> dentro do shadow root
-    assert.ok(shadow.querySelector('style')?.textContent?.includes('.ut-root'));
-
-    const esc = keydown('Escape');
-    assert.equal(esc.defaultPrevented, true);
-    assert.equal(closed, 1);
-    assert.equal(shadow.querySelector('style'), null, 'CSS removido');
-    handle.destroy();
-    assert.equal(closed, 1);
-    el.remove();
-  });
-
-  test('Abrir no Undertone: grava a posição antes, aceita destroy da casca e mostra erro', async () => {
-    const el = dom.document.createElement('undertone-reader');
-    dom.document.body.appendChild(el);
-    const shadow = el.attachShadow({ mode: 'open' });
-    saved.set('positions', { 'https://ex.com/ext': { i: 3, t: 1 } });
-    let handle: { destroy(): void } | null = null;
-    let posAtCall: unknown;
-    let result: { ok: true } | { ok: false; error: string } = { ok: false, error: 'Falhou ao abrir.' };
-    let closes = 0;
-    handle = await mountReader(shadow, article(['One two three four five.'], 'https://ex.com/ext'), {
-      mode: 'overlay',
-      onClose: () => closes++,
-      onOpenExternal: async () => {
-        posAtCall = (saved.get('positions') as Record<string, { i: number }> | undefined)?.['https://ex.com/ext']?.i;
-        if (result.ok) handle?.destroy(); // como a casca faz no sucesso
-        return result;
-      },
-    });
-    saved.delete('positions');
-    const ext = [...shadow.querySelectorAll('.ut-header button')].find((b) => b.getAttribute('aria-label') === 'Abrir no Undertone') as HTMLElement;
-
-    click(ext);
-    await new Promise((r) => setTimeout(r, 10));
-    assert.equal(posAtCall, 3, 'posição gravada antes de chamar');
-    assert.equal(shadow.querySelector('.ut-notice')?.textContent, 'Falhou ao abrir.');
-    assert.equal(shadow.querySelector('[role=status]'), shadow.querySelector('.ut-notice'));
-
-    result = { ok: true };
-    click(ext);
-    await new Promise((r) => setTimeout(r, 10));
-    assert.equal(shadow.querySelector('.ut-root'), null, 'a casca destruiu');
-    assert.equal(closes, 0, 'o app não chama onClose de novo nesse caminho');
-    el.remove();
-  });
 });
 
-// ---------------------------------------------------------------- overlay: teclado, foco e gesto
+// ---------------------------------------------------------------- espiões
 
 /** Troca métodos de protótipo por espiões e devolve quem desfaz. */
 function spyOn<T extends object>(proto: T, name: keyof T & string, fn: (orig: (...a: unknown[]) => unknown, self: unknown, args: unknown[]) => unknown) {
@@ -695,168 +615,6 @@ function spyOn<T extends object>(proto: T, name: keyof T & string, fn: (orig: (.
     (proto as Record<string, unknown>)[name] = orig;
   };
 }
-
-describe('overlay: as teclas não escapam para o site', () => {
-  async function mountOverlay(onShadow = true) {
-    const hostEl = dom.document.createElement('undertone-reader');
-    dom.document.body.appendChild(hostEl);
-    const target = onShadow ? hostEl.attachShadow({ mode: 'closed' }) : hostEl;
-    const handle = await mountReader(target, article(['One two three four.', 'Five six seven.']), { mode: 'overlay' });
-    const root = target.querySelector('.ut-root') as HTMLElement;
-    return { hostEl, target, root, handle, done: () => (handle.destroy(), hostEl.remove()) };
-  }
-
-  test('keydown + keyup + keypress do Espaço: uma ação só; keyup/keypress das teclas tratadas param', async () => {
-    let toggles = 0;
-    const undo = spyOn(Narrator.prototype, 'toggle', () => void toggles++);
-    try {
-      const { done } = await mountOverlay();
-      const down = keydown(' ');
-      assert.equal(toggles, 1);
-      assert.equal(down.defaultPrevented, true);
-      for (const [type, k] of [['keyup', ' '], ['keypress', ' '], ['keyup', 'ArrowRight'], ['keyup', 'ArrowLeft'], ['keyup', 'Escape']] as const) {
-        const e = key(type, k);
-        assert.equal(e.defaultPrevented, true, `${type} ${k} prevenido`);
-        assert.equal(e.stopped, true, `${type} ${k} parado`);
-      }
-      assert.equal(toggles, 1, 'keyup/keypress não disparam a ação de novo');
-      const other = key('keyup', 'a');
-      assert.equal(other.defaultPrevented, false, 'tecla não tratada: sem preventDefault na window');
-      done();
-      assert.equal(key('keyup', ' ').defaultPrevented, false, 'listeners de keyup saem no destroy');
-    } finally {
-      undo();
-    }
-  });
-
-  test('tecla não tratada com alvo dentro do leitor não chega à bolha do document (e chega na aba)', async () => {
-    const seen: string[] = [];
-    const onDoc = (e: Event) => seen.push(`${e.type}:${(e as KeyboardEvent).key}`);
-    for (const t of ['keydown', 'keyup', 'keypress']) dom.document.addEventListener(t, onDoc);
-    try {
-      // Host comum (sem shadow): no linkedom a bolha não atravessa o shadow root, e assim o teste mede algo.
-      const { root, done } = await mountOverlay(false);
-      const btn = root.querySelector('.ut-header button') as HTMLElement;
-      let inner = 0;
-      btn.addEventListener('keydown', () => inner++);
-      for (const k of ['/', 's', 'k']) {
-        key('keydown', k, { target: btn });
-        key('keypress', k, { target: btn });
-        key('keyup', k, { target: btn });
-      }
-      assert.equal(inner, 3, 'o nosso elemento recebeu a tecla');
-      assert.deepEqual(seen, [], 'o document do site não recebeu nada');
-      done();
-
-      // Controle: na aba a mesma tecla sobe até o document.
-      const tabHost = dom.document.createElement('div');
-      dom.document.body.appendChild(tabHost);
-      const h = await mountReader(tabHost, article(['One two.']), { mode: 'tab' });
-      key('keydown', 's', { target: tabHost.querySelector('.ut-header button') as HTMLElement });
-      assert.deepEqual(seen, ['keydown:s']);
-      h.destroy();
-      tabHost.remove();
-    } finally {
-      for (const t of ['keydown', 'keyup', 'keypress']) dom.document.removeEventListener(t, onDoc);
-    }
-  });
-
-  test('evento forjado (isTrusted falso) é ignorado no overlay e aceito na aba', async () => {
-    let toggles = 0;
-    const undo = spyOn(Narrator.prototype, 'toggle', () => void toggles++);
-    try {
-      const { root, done } = await mountOverlay();
-      const forged = keydown(' ', { isTrusted: false });
-      assert.equal(toggles, 0);
-      assert.equal(forged.defaultPrevented, false);
-      assert.equal(keydown('Escape', { isTrusted: false }).defaultPrevented, false);
-      assert.ok(root.isConnected !== false && root.parentNode, 'Esc forjado não fecha');
-      assert.equal(key('keyup', ' ', { isTrusted: false }).defaultPrevented, false);
-      done();
-
-      // Na aba (reader.html, página nossa, sem script de terceiro) o evento sintético vale.
-      const tabHost = dom.document.createElement('div');
-      dom.document.body.appendChild(tabHost);
-      const h = await mountReader(tabHost, article(['One two.']), { mode: 'tab' });
-      keydown(' ', { isTrusted: false });
-      assert.equal(toggles, 1);
-      h.destroy();
-      tabHost.remove();
-    } finally {
-      undo();
-    }
-  });
-
-  test('prisão de foco: Tab no último volta ao primeiro, Shift+Tab no primeiro vai ao último; foco no site volta', async () => {
-    let focused: Element | null = null;
-    const undoFocus = spyOn(dom.HTMLElement.prototype as unknown as { focus(): void }, 'focus', (_o, self) => {
-      focused = self as Element;
-    });
-    const hostEl = dom.document.createElement('undertone-reader');
-    dom.document.body.appendChild(hostEl);
-    const shadow = hostEl.attachShadow({ mode: 'closed' });
-    // linkedom não acompanha o foco: o shadow root devolve o que o espião registrou.
-    Object.defineProperty(shadow, 'activeElement', { configurable: true, get: () => focused });
-    const siteInput = dom.document.createElement('input');
-    dom.document.body.appendChild(siteInput);
-    try {
-      const handle = await mountReader(shadow, article(['One two three.']), { mode: 'overlay', onOpenExternal: async () => ({ ok: true }) });
-      const root = shadow.querySelector('.ut-root') as HTMLElement;
-      assert.equal(focused, root, 'abre com o foco no leitor');
-      const first = root.querySelector('.ut-header button');
-      const last = root.querySelector('.ut-soundbtn'); // o último das ilhas (os painéis estão fechados)
-
-      const e = keydown('Tab');
-      assert.equal(focused, first, 'do root, Tab entra no primeiro');
-      assert.equal(e.defaultPrevented, true);
-      assert.equal(e.stopped, true);
-      keydown('Tab', { shiftKey: true });
-      assert.equal(focused, last, 'Shift+Tab no primeiro vai ao último');
-      keydown('Tab');
-      assert.equal(focused, first, 'Tab no último volta ao primeiro');
-      assert.equal(key('keyup', 'Tab').stopped, true, 'keyup do Tab também para');
-
-      // A gaveta fechada (hidden) não entra; aberta, entra entre o cabeçalho e as ilhas.
-      const drawer = root.querySelector('.ut-drawer') as HTMLElement;
-      const islandFirst = root.querySelector('.ut-isl-progress') as HTMLElement;
-      focused = islandFirst;
-      keydown('Tab', { shiftKey: true });
-      assert.ok(!drawer.contains(focused), 'gaveta fechada fica fora da volta');
-      click(first as HTMLElement); // abre Aparência
-      focused = islandFirst;
-      keydown('Tab', { shiftKey: true });
-      assert.equal(focused, root.querySelector('[role=switch]'), 'aberta, Shift+Tab da primeira ilha cai no último dela');
-      click(first as HTMLElement); // fecha
-
-      // Painel de ilha aberto entra na volta; fechado, não.
-      const slider = root.querySelector('[role=slider]') as HTMLElement;
-      focused = islandFirst;
-      keydown('Tab');
-      assert.notEqual(focused, slider, 'painel fechado fica fora');
-      keyClick(islandFirst);
-      assert.equal(focused, slider, 'ao abrir pelo teclado, o foco vai para a barra');
-      keydown('Escape');
-      assert.equal(focused, islandFirst, 'Esc fecha o painel e o foco volta ao botão');
-      assert.ok(root.parentNode, 'o Esc fechou só o painel, não o overlay');
-
-      // Foco escapa para o site (script do site, ou um caminho que o Tab não cobre): volta ao último nosso.
-      const ours = root.querySelector('.ut-play') as HTMLElement;
-      ours.dispatchEvent(new dom.window.Event('focusin', { bubbles: true }));
-      focused = siteInput;
-      siteInput.dispatchEvent(new dom.window.Event('focusin', { bubbles: true }));
-      assert.equal(focused, ours, 'o foco volta ao último elemento nosso');
-
-      handle.destroy();
-      focused = siteInput;
-      siteInput.dispatchEvent(new dom.window.Event('focusin', { bubbles: true }));
-      assert.equal(focused, siteInput, 'fechado, o leitor não segura mais o foco');
-    } finally {
-      undoFocus();
-      hostEl.remove();
-      siteInput.remove();
-    }
-  });
-});
 
 describe('ordem dentro do gesto: a voz antes do som', () => {
   async function withSpies(run: (log: string[]) => Promise<void>) {
@@ -882,7 +640,7 @@ describe('ordem dentro do gesto: a voz antes do som', () => {
   async function mountTab() {
     const host = dom.document.createElement('div');
     dom.document.body.appendChild(host);
-    const h = await mountReader(host, article(['One two three.']), { mode: 'tab' });
+    const h = await mountReader(host, article(['One two three.']));
     return { host, done: () => (h.destroy(), host.remove()) };
   }
 
@@ -1004,7 +762,7 @@ describe('ilhas no linkedom', () => {
     saved.delete('settings');
     const host = dom.document.createElement('div');
     dom.document.body.appendChild(host);
-    const h = await mountReader(host, article(paragraphs), { mode: 'tab' });
+    const h = await mountReader(host, article(paragraphs));
     const root = host.querySelector('.ut-root') as HTMLElement;
     const q = <T extends Element = HTMLElement>(sel: string) => root.querySelector(sel) as unknown as T;
     return { host, root, q, done: () => (h.destroy(), host.remove()) };

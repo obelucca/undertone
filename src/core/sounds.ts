@@ -46,9 +46,8 @@ export type FetchBytes = (id: SoundId) => Promise<ArrayBuffer>;
 export type DecodeAudio = (bytes: ArrayBuffer) => Promise<AudioBuffer>;
 
 /**
- * Busca os bytes no próprio pacote: `chrome-extension://<id>/sounds/<id>.opus`. Na aba, a CSP das
- * páginas da extensão libera (`connect-src 'self'`); no overlay, o content script lê pelo
- * `web_accessible_resources` ("sounds/*").
+ * Busca os bytes no próprio pacote: `chrome-extension://<id>/sounds/<id>.opus`, da mesma origem da
+ * reader.html (a CSP das páginas da extensão libera com `connect-src 'self'`).
  */
 export const fetchSoundBytes: FetchBytes = async (id) => {
   if (typeof chrome === 'undefined' || !chrome.runtime?.getURL) throw new Error('fora da extensão');

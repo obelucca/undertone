@@ -9,7 +9,7 @@ export type Child = Node | string | null | undefined | false;
 /**
  * Cria um elemento. Atributo com valor null/undefined/false sai; true vira atributo vazio
  * (para ARIA use as strings 'true'/'false'). `style` e `on*` são recusados: estilo dinâmico vai
- * por style.setProperty (CSP do site) e evento por addEventListener.
+ * por style.setProperty e evento por addEventListener.
  */
 export function el<K extends keyof HTMLElementTagNameMap>(
   doc: Document,
