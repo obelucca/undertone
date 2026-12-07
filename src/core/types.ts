@@ -106,6 +106,8 @@ export interface NarratorApi {
   forwardSentence(): void;
   setRate(rate: number): void;
   setVoice(voice: SpeechSynthesisVoice | null): void;
+  /** Volume da voz, 0–1. Tocando, recomeça da palavra atual com o volume novo (como setRate). */
+  setVolume(volume: number): void;
   destroy(): void;
 }
 
@@ -113,18 +115,13 @@ export interface NarratorApi {
 
 export type SoundId = 'chuva' | 'lareira' | 'ondas' | 'vento' | 'riacho' | 'floresta';
 
-export interface LayerSetting {
-  on: boolean;
-  /** 0–100, posição do controle da pessoa */
-  volume: number;
-}
-
 export interface AmbienceApi {
   /** Cria/retoma o AudioContext. Só funciona dentro de um gesto da pessoa (clique, tecla). */
   start(): Promise<void>;
-  /** Volume geral do ambiente, 0–100. */
-  setMaster(volume: number): void;
-  setLayer(id: SoundId, setting: LayerSetting): void;
+  /** O som que toca (um só), ou null para nenhum. Trocar faz crossfade: o velho sai, o novo entra. */
+  setSound(id: SoundId | null): void;
+  /** Volume do som ambiente, 0–100 (posição do controle; a curva de ganho está em sounds.ts). */
+  setVolume(volume: number): void;
   /** Abaixa o fundo enquanto a voz fala. */
   duck(on: boolean): void;
   destroy(): void;
@@ -147,9 +144,12 @@ export interface Settings {
   focus: boolean;
   rate: number;
   voiceURI: string | null;
-  /** 0–100 */
-  ambientVolume: number;
-  layers: Record<SoundId, LayerSetting>;
+  /** 0–100, volume da voz (a utterance recebe voiceVolume/100). */
+  voiceVolume: number;
+  /** Som ambiente escolhido (um só), ou null: sem som. */
+  sound: SoundId | null;
+  /** 0–100, volume do som ambiente (posição do controle; a curva de ganho está em sounds.ts). */
+  soundVolume: number;
 }
 
 // ---------------------------------------------------------------- mensagens (popup/página → background)

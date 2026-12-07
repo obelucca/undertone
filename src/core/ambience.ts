@@ -1,31 +1,34 @@
-// Som ambiente: camadas em loop -> ganho da camada -> bus -> limitador -> teto de pico -> saída.
-import { DECODE_SAMPLE_RATE, FILE_RMS_DBFS, LOUDNESS_TRIM, SOUNDS, SoundLoader } from './sounds.ts';
+// Som ambiente: um som em loop -> fade -> bus -> limitador -> teto de pico -> saída. Um som por vez
+// (F9); na troca, o velho faz fade-out enquanto o novo faz fade-in.
+import { DECODE_SAMPLE_RATE, FILE_RMS_DBFS, LOUDNESS_TRIM, SoundLoader, soundVolumeGain } from './sounds.ts';
 import type { DecodeAudio, FetchBytes, SoundStatus } from './sounds.ts';
-import type { AmbienceApi, LayerSetting, SoundId } from './types.ts';
+import { DEFAULT_SOUND_VOLUME } from './settings.ts';
+import type { AmbienceApi, SoundId } from './types.ts';
 
-// ---------------------------------------------------------------- níveis (F6)
+// ---------------------------------------------------------------- níveis (F6, controle único na F9)
 //
-// A conta, em dBFS RMS na saída, com uma camada:
+// A conta, em dBFS RMS na saída:
 //
-//   saída = arquivo (−26) + 20·log10(trim × camada/100) + 20·log10(GANHO × geral/100)
-//           − 10·log10(camadas ligadas) + (falando ? 20·log10(0,7) = −3,1 : 0)
+//   saída = arquivo (−26) + 20·log10(trim) + 20·log10(GANHO × (v/100)²) + (falando ? 20·log10(0,7) = −3,1 : 0)
 //
-// GANHO = AMBIENT_NET_GAIN = 2,6 (+8,3 dB) é o ganho líquido do bus com o volume geral em 100, já
-// contando o ganho de compensação que o limitador aplica sozinho (ver LIMITER_MAKEUP):
+// v é o controle "Som ambiente" (0–100) e (v/100)² a curva dele (soundVolumeGain, em sounds.ts).
+// GANHO = AMBIENT_NET_GAIN = 2,6 (+8,3 dB) é o ganho líquido do bus com o controle em 100, já contando o
+// ganho de compensação que o limitador aplica sozinho (ver LIMITER_MAKEUP):
 //
-//   padrão (geral 60, camada 55), voz falando: −26 − 5,2 + 8,3 − 4,4 − 3,1 ≈ −30,4 dBFS
-//   padrão, voz parada:                        −26 − 5,2 + 8,3 − 4,4       ≈ −27,3 dBFS
-//   geral 100, camada 100, voz parada:         −26       + 8,3             ≈ −17,7 dBFS
+//   padrão (57), voz falando: −26 − 9,8 + 8,3 − 3,1 ≈ −30,6 dBFS
+//   padrão (57), voz parada:  −26 − 9,8 + 8,3       ≈ −27,5 dBFS
+//   máximo (100), voz parada: −26       + 8,3       ≈ −17,7 dBFS
 //
+// O padrão 57 é o que soa como o padrão de antes (camada 55 × geral 60 = 0,33 linear; 57² = 0,3249).
 // A voz do sistema fica tipicamente entre −20 e −16 dBFS RMS: no padrão o fundo fica 10 a 14 dB
 // abaixo dela; no máximo, enquanto ela fala (com o ducking), ≈ −20,8 dBFS, ainda por baixo.
-// Duas ou mais camadas dividem por √camadas: ruídos independentes somam em potência, então o total
-// fica no mesmo nível de uma camada só.
+// Na troca de som os dois se cruzam (fade exponencial): no meio, 0,5 + 0,5 em amplitude de ruídos
+// independentes dá −3 dB, então a troca nunca soma acima do nível de um som só.
 
 /** RMS linear dos arquivos (−26 dBFS ≈ 0,0501). */
 export const FILE_RMS = 10 ** (FILE_RMS_DBFS / 20);
 
-/** Ganho líquido (arquivo → saída) com volume geral 100, uma camada, sem ducking: +8,3 dB. */
+/** Ganho líquido (arquivo → saída) com o controle em 100, sem ducking: +8,3 dB. */
 export const AMBIENT_NET_GAIN = 2.6;
 /** Ducking enquanto a voz fala: −3,1 dB. */
 export const DUCK_FACTOR = 0.7;
@@ -68,42 +71,34 @@ export function ceilingCurve(points = 2049): Float32Array<ArrayBuffer> {
 }
 
 /**
- * Ganho do bus do ambiente (antes do limitador, que soma LIMITER_MAKEUP). 0 sem camada ligada.
- * Saída de uma camada = FILE_RMS × trim × camada/100 × busGain × LIMITER_MAKEUP.
+ * Ganho do bus do ambiente (antes do limitador, que soma LIMITER_MAKEUP), pelo controle "Som ambiente"
+ * (0–100). Saída = FILE_RMS × trim × busGain × LIMITER_MAKEUP.
  */
-export function busGain(master: number, layersOn: number, ducking: boolean): number {
-  if (layersOn <= 0) return 0;
-  const m = Math.max(0, Math.min(100, master)) / 100;
-  return ((AMBIENT_NET_GAIN * m) / Math.sqrt(layersOn)) * (ducking ? DUCK_FACTOR : 1) / LIMITER_MAKEUP;
+export function busGain(volume: number, ducking: boolean): number {
+  return (AMBIENT_NET_GAIN * soundVolumeGain(volume) * (ducking ? DUCK_FACTOR : 1)) / LIMITER_MAKEUP;
 }
 
 /**
- * Referência de nível para quem põe a voz por cima: RMS linear da saída do fundo com volume geral 100,
- * camada a 100 e sem ducking (≈ 0,130, −17,7 dBFS). Vale para qualquer número de camadas (√camadas).
+ * Referência de nível para quem põe a voz por cima: RMS linear da saída do fundo com o controle em 100
+ * e sem ducking (≈ 0,130, −17,7 dBFS).
  */
-export const AMBIENT_MAX_RMS = FILE_RMS * Math.max(...Object.values(LOUDNESS_TRIM)) * busGain(100, 1, false) * LIMITER_MAKEUP;
+export const AMBIENT_MAX_RMS = FILE_RMS * Math.max(...Object.values(LOUDNESS_TRIM)) * busGain(100, false) * LIMITER_MAKEUP;
 
 // ---------------------------------------------------------------- tempos
 
 /** Constante de tempo (s) das mudanças de volume e do ducking: ~95% em 0,3 s. */
 const FAST_TC = 0.1;
-/** Constante de tempo (s) de ligar/desligar camada: ~98% em 0,8 s. */
-const LAYER_TC = 0.2;
+/** Constante de tempo (s) do fade de entrada e de saída de um som (e da troca): ~98% em 0,8 s. */
+const FADE_TC = 0.2;
 
 /** A fonte só para depois do fade (5 constantes de tempo, 99,3%). */
-const LAYER_STOP_MS = Math.round(LAYER_TC * 5 * 1000);
+const FADE_STOP_MS = Math.round(FADE_TC * 5 * 1000);
 
 interface Voice {
   id: SoundId;
   source: AudioBufferSourceNode;
   fade: GainNode;
   timer: ReturnType<typeof setTimeout> | null;
-}
-
-interface Layer {
-  setting: LayerSetting;
-  level: GainNode | null;
-  voice: Voice | null;
 }
 
 export interface AmbienceOptions {
@@ -121,14 +116,17 @@ export class Ambience implements AmbienceApi {
   private limiter: DynamicsCompressorNode | null = null;
   private shaper: WaveShaperNode | null = null;
   private destroyed = false;
-  private master = 60;
+  /** O som escolhido (null: nenhum). */
+  private sound: SoundId | null = null;
+  private volume = DEFAULT_SOUND_VOLUME;
   private ducking = false;
+  /** A fonte do som escolhido, quando ele está soando (sempre do `sound`; null carregando ou indisponível). */
+  private voice: Voice | null = null;
   private readonly loader: SoundLoader;
-  /** Pré-aquecimentos esperando um momento ocioso, por som. */
-  private readonly idle = new Map<SoundId, () => void>();
-  /** Fontes já desligadas que ainda terminam o fade-out; o destroy as para. */
+  /** Pré-aquecimento esperando um momento ocioso: o som e como cancelar. */
+  private idle: { id: SoundId; cancel: () => void } | null = null;
+  /** Fontes que saíram (troca ou desligar) e ainda terminam o fade-out; o destroy as para. */
   private readonly retiring = new Set<Voice>();
-  private readonly layers: Record<SoundId, Layer>;
   private readonly onStatus: (id: SoundId, status: SoundStatus) => void;
 
   constructor(opts: AmbienceOptions = {}) {
@@ -140,7 +138,7 @@ export class Ambience implements AmbienceApi {
         if (this.destroyed) return;
         // Primeiro o áudio, depois a tela: um erro em quem escuta não pode impedir a fonte de nascer.
         if (status === 'ready') this.onReady(id);
-        // onReady pode ter soltado o buffer (camada desligada): o 'idle' já foi avisado, este ficou velho.
+        // onReady pode ter soltado o buffer (som trocado): o 'idle' já foi avisado, este ficou velho.
         if (this.loader.status(id) !== status) return;
         try {
           this.onStatus(id, status);
@@ -149,9 +147,6 @@ export class Ambience implements AmbienceApi {
         }
       },
     });
-    const layers = {} as Record<SoundId, Layer>;
-    for (const s of SOUNDS) layers[s.id] = { setting: { on: false, volume: 50 }, level: null, voice: null };
-    this.layers = layers;
   }
 
   /** Estado de carga do som (`error` = indisponível). */
@@ -168,24 +163,28 @@ export class Ambience implements AmbienceApi {
     if (ctx && ctx.state === 'suspended') await ctx.resume();
   }
 
-  setMaster(volume: number): void {
-    this.master = Math.max(0, Math.min(100, volume));
+  setVolume(volume: number): void {
+    if (!Number.isFinite(volume)) return;
+    this.volume = Math.max(0, Math.min(100, volume));
     this.updateBus(false);
   }
 
-  setLayer(id: SoundId, setting: LayerSetting): void {
-    const layer = this.layers[id];
-    const wasOn = layer.setting.on;
-    layer.setting = { on: setting.on, volume: Math.max(0, Math.min(100, setting.volume)) };
-    if (this.ctx && !this.destroyed) {
-      const now = this.ctx.currentTime;
-      if (layer.level) layer.level.gain.setTargetAtTime(this.levelGain(id), now, FAST_TC);
-      if (layer.setting.on && !wasOn) this.startVoice(id);
-      else if (!layer.setting.on && wasOn) this.stopVoice(layer);
-    } else if (layer.setting.on && !this.destroyed) {
+  /**
+   * Troca o som. O que tocava sai com fade-out (e solta o buffer depois dele); o novo entra com fade-in
+   * assim que tiver buffer (do cache na hora; senão, quando decodificar). null: nenhum.
+   */
+  setSound(id: SoundId | null): void {
+    if (this.destroyed || id === this.sound) return;
+    const old = this.sound;
+    this.sound = id;
+    this.cancelIdle();
+    if (this.ctx) {
+      this.stopVoice();
+      if (id) this.startVoice(id);
+    } else if (id) {
       this.prewarm(id); // preferência salva: carrega em ocioso, para o primeiro play já achar pronto
     }
-    this.updateBus(false);
+    if (old) this.release(old);
   }
 
   duck(on: boolean): void {
@@ -195,16 +194,11 @@ export class Ambience implements AmbienceApi {
 
   destroy(): void {
     this.destroyed = true;
-    for (const layer of Object.values(this.layers)) {
-      if (layer.voice) this.killVoice(layer.voice);
-      layer.voice = null;
-      layer.level?.disconnect();
-      layer.level = null;
-    }
+    if (this.voice) this.killVoice(this.voice);
+    this.voice = null;
     for (const v of this.retiring) this.killVoice(v);
     this.retiring.clear();
-    for (const cancel of this.idle.values()) cancel();
-    this.idle.clear();
+    this.cancelIdle();
     this.bus?.disconnect();
     this.limiter?.disconnect();
     this.shaper?.disconnect();
@@ -219,23 +213,9 @@ export class Ambience implements AmbienceApi {
 
   // ---------------------------------------------------------------- internos
 
-  /**
-   * Camadas que estão de fato soando (com fonte). Ligada mas carregando ou indisponível não conta: senão
-   * a √camadas abaixaria 3 dB a que toca por causa de uma que não toca.
-   */
-  private layersSounding(): number {
-    let n = 0;
-    for (const l of Object.values(this.layers)) if (l.voice) n++;
-    return n;
-  }
-
-  private levelGain(id: SoundId): number {
-    return (this.layers[id].setting.volume / 100) * LOUDNESS_TRIM[id];
-  }
-
   private updateBus(immediate: boolean): void {
     if (!this.ctx || !this.bus) return;
-    const target = busGain(this.master, this.layersSounding(), this.ducking);
+    const target = busGain(this.volume, this.ducking);
     if (immediate) this.bus.gain.value = target;
     else this.bus.gain.setTargetAtTime(target, this.ctx.currentTime, FAST_TC);
   }
@@ -258,97 +238,95 @@ export class Ambience implements AmbienceApi {
     this.bus = bus;
     this.limiter = limiter;
     this.shaper = shaper;
-    for (const s of SOUNDS) if (this.layers[s.id].setting.on) this.startVoice(s.id);
     this.updateBus(true);
+    if (this.sound) this.startVoice(this.sound);
+  }
+
+  private cancelIdle(): void {
+    this.idle?.cancel();
+    this.idle = null;
   }
 
   /** Carrega o som num momento ocioso (antes do start, sem contexto: decodifica no OfflineAudioContext). */
   private prewarm(id: SoundId): void {
     const st = this.loader.status(id);
-    if (this.idle.has(id) || st === 'loading' || st === 'ready') return; // 'error' tenta de novo
+    if (st === 'loading' || st === 'ready') return; // 'error' tenta de novo
     const run = () => {
-      this.idle.delete(id);
-      if (!this.destroyed && this.layers[id].setting.on) void this.loader.load(id);
+      this.idle = null;
+      if (!this.destroyed && this.sound === id) void this.loader.load(id);
     };
     const ric = (globalThis as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
     const cic = (globalThis as { cancelIdleCallback?: (h: number) => void }).cancelIdleCallback;
     if (typeof ric === 'function') {
       const h = ric(run, { timeout: 2000 });
-      this.idle.set(id, () => cic?.(h));
+      this.idle = { id, cancel: () => cic?.(h) };
     } else {
       const h = setTimeout(run, 0);
-      this.idle.set(id, () => clearTimeout(h));
+      this.idle = { id, cancel: () => clearTimeout(h) };
     }
   }
 
   /**
-   * O som acabou de decodificar. Desligada (a pessoa desistiu durante a carga): o buffer não fica
-   * ocupando memória. Ligada e com contexto: a fonte nasce agora. Ligada sem contexto é o
+   * O som acabou de decodificar. Não é mais o escolhido (a pessoa trocou durante a carga): o buffer não
+   * fica ocupando memória. É o escolhido e há contexto: a fonte nasce agora. Sem contexto é o
    * pré-aquecimento, e o buffer espera o start().
    */
   private onReady(id: SoundId): void {
-    const layer = this.layers[id];
-    if (!layer.setting.on) {
-      if (!this.isRetiring(id)) this.loader.forget(id);
+    if (this.sound !== id) {
+      this.release(id);
       return;
     }
-    if (this.ctx && this.bus && !layer.voice) this.startVoice(id);
+    if (this.ctx && this.bus && !this.voice) this.startVoice(id);
   }
 
-  private isRetiring(id: SoundId): boolean {
-    for (const v of this.retiring) if (v.id === id) return true;
-    return false;
+  /** Solta o buffer de um som que não é o escolhido, se nenhuma fonte dele ainda termina o fade-out. */
+  private release(id: SoundId): void {
+    if (this.destroyed || this.sound === id) return;
+    for (const v of this.retiring) if (v.id === id) return;
+    this.loader.forget(id);
   }
 
   private startVoice(id: SoundId): void {
     const ctx = this.ctx;
     const bus = this.bus;
     if (!ctx || !bus) return;
-    const layer = this.layers[id];
     const buffer = this.loader.get(id);
     if (!buffer) {
       // Busca fora do gesto (fetch + decodeAudioData são assíncronos); onReady cria a fonte depois.
-      this.idle.get(id)?.();
-      this.idle.delete(id);
       void this.loader.load(id);
       return;
     }
-    // Aqui layer.voice é sempre null: setLayer só chama ao ligar (desligar já tirou a fonte, que termina o
-    // fade-out em `retiring`), onReady só sem fonte, e build parte de um contexto novo.
-    if (!layer.level) {
-      layer.level = ctx.createGain();
-      layer.level.gain.value = this.levelGain(id);
-      layer.level.connect(bus);
-    }
+    // Aqui this.voice é sempre null: setSound tirou a fonte do anterior antes (ela termina o fade-out em
+    // `retiring`), onReady só chama sem fonte, e build parte de um contexto novo.
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.loop = true;
     const fade = ctx.createGain();
     fade.gain.value = 0;
     source.connect(fade);
-    fade.connect(layer.level);
+    fade.connect(bus);
     source.start(0, Math.random() * buffer.duration);
-    fade.gain.setTargetAtTime(1, ctx.currentTime, LAYER_TC);
-    layer.voice = { id, source, fade, timer: null };
-    this.updateBus(false);
+    // O trim de ouvido do som é o alvo do fade (1,0 em todos hoje).
+    fade.gain.setTargetAtTime(LOUDNESS_TRIM[id], ctx.currentTime, FADE_TC);
+    this.voice = { id, source, fade, timer: null };
   }
 
-  /** Fade-out e, só depois dele, para a fonte. */
-  private stopVoice(layer: Layer): void {
+  /** Fade-out da fonte que toca e, só depois dele, para a fonte e solta o buffer (se não voltou a ser o escolhido). */
+  private stopVoice(): void {
     const ctx = this.ctx;
-    const voice = layer.voice;
-    layer.voice = null;
+    const voice = this.voice;
+    this.voice = null;
     if (!ctx || !voice || voice.timer) return;
-    voice.fade.gain.setTargetAtTime(0, ctx.currentTime, LAYER_TC);
+    voice.fade.gain.setTargetAtTime(0, ctx.currentTime, FADE_TC);
     this.retiring.add(voice);
     voice.timer = setTimeout(() => {
       voice.timer = null;
       this.killVoice(voice);
       this.retiring.delete(voice);
-      // Continua desligada depois do fade: solta o PCM (até ~150 MB com os seis no renderer do site).
-      // Religar refaz a busca e a decodificação, local, em 0,1–0,7 s.
-      if (!this.destroyed && !this.layers[voice.id].setting.on && !this.isRetiring(voice.id)) this.loader.forget(voice.id);
-    }, LAYER_STOP_MS);
+      // Solta o PCM (~23 MB por minuto de som no renderer). Voltar a ele refaz a busca e a
+      // decodificação, local, em 0,1–0,7 s.
+      this.release(voice.id);
+    }, FADE_STOP_MS);
   }
 
   private killVoice(voice: Voice): void {

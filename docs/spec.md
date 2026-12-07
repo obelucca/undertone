@@ -153,8 +153,14 @@ O popup é um cartão preto no estilo das ilhas do leitor; numa janela de popup,
   Voz calibrada mais lenta que o padrão alonga o prazo na mesma proporção; mais rápida não encurta.
 - **Pausar = cancelar** e lembrar a palavra; **continuar = falar de novo a partir dela** (o `pause()`
   nativo do Chrome trava com algumas vozes).
-- Saltos (palavra, frase, duplo clique, barra de progresso, troca de velocidade ou voz): cancela e
+- Saltos (palavra, frase, duplo clique, barra de progresso, troca de velocidade, voz ou volume): cancela e
   recomeça da palavra nova com atraso de 140 ms, que absorve cliques repetidos.
+- **Volume da voz** (F9): `setVolume(volume)` (0–1, fora da faixa vem para dentro, não finito é ignorado)
+  vai em `utterance.volume`. A Web Speech API não muda o volume de uma utterance que já fala, então,
+  tocando, a troca **recomeça a frase da palavra atual**, como a de velocidade. Escolhido em vez de "vale
+  na próxima utterance" porque a frase pode durar 10 s e quem mexe num volume precisa ouvir o efeito na
+  hora; o atraso de 140 ms junta os passos de quem arrasta o controle numa retomada só. (Para a voz
+  neural, que virá depois: o volume da voz multiplica o ganho de normalização dela.)
 - Contador de geração: todo evento de utterance velha (o `cancel()` dispara `onend`/`onerror`
   `interrupted`) é ignorado.
 - Guardar a utterance atual num campo (o Chrome perde eventos de utterance coletada pelo GC).
@@ -179,7 +185,7 @@ receita do `make_loops.py`). O pacote fica com ~4,4 MB de som.
 | floresta | Floresta | Forest, Winter, Light Wind, 49 s |
 
 **`sounds.ts`**: `SOUNDS` (id e nome, nesta ordem), `LOUDNESS_TRIM` (ajuste fino de ouvido por som,
-multiplica o ganho da camada; todos em 1,0) e o carregador.
+multiplica o ganho do som; todos em 1,0), `soundVolumeGain` (a curva do controle "Som ambiente") e o carregador.
 
 - **Carga**: `fetch(chrome.runtime.getURL('sounds/<id>.opus'))` → `decodeAudioData` num
   `OfflineAudioContext` (48 kHz, 2 canais), criado na primeira decodificação. `SoundLoader` guarda um
@@ -187,54 +193,79 @@ multiplica o ganho da camada; todos em 1,0) e o carregador.
   48 kHz), junta pedidos simultâneos numa promessa só e nunca rejeita: erro de busca ou de
   decodificação deixa o som `error` (**indisponível**) e a próxima tentativa (ligar de novo) busca outra vez.
   Busca e decodificador são injetáveis (teste).
-- **Pré-aquecimento**: camada salva como ligada é carregada antes do play, num momento ocioso
+- **Pré-aquecimento**: o som salvo como escolhido é carregado antes do play, num momento ocioso
   (`requestIdleCallback`, ou `setTimeout` 0), sem `AudioContext` — por isso o decodificador é offline. O
   `AudioContext` continua nascendo síncrono no gesto (`start()`), e o primeiro play já acha o buffer pronto.
-  Camada ligada depois do play busca na hora (fora do gesto, assíncrono) e a fonte nasce quando decodificar.
-- Memória: o PCM decodificado ocupa ~23 MB por minuto de som (estéreo, float, 48 kHz; os seis juntos,
-  ~150 MB). Só fica no cache o que está ligado (ou pré-aquecido):
-  camada desligada solta o buffer quando a fonte termina o fade-out (`forget`), e a que foi desligada durante
-  a carga solta ao decodificar. Religar refaz busca e decodificação, local: 0,2–0,7 s medidos no Chromium.
-  Fechar o leitor solta tudo.
+  Trocar de som antes do play cancela o aquecimento agendado e solta o já aquecido. Som escolhido depois do
+  play busca na hora (fora do gesto, assíncrono) e a fonte nasce quando decodificar.
+- Memória: o PCM decodificado ocupa ~23 MB por minuto de som (estéreo, float, 48 kHz). Só fica no cache o
+  som escolhido (e, por 1 s, o que acabou de sair e ainda faz o fade-out): o que saiu solta o buffer quando a
+  fonte termina o fade-out (`forget`), e o que deixou de ser o escolhido durante a carga solta ao
+  decodificar. Voltar a ele refaz busca e decodificação, local: 0,2–0,7 s medidos no Chromium. Fechar o
+  leitor solta tudo.
 
-**`ambience.ts`: `class Ambience implements AmbienceApi`.** Opções do construtor: `fetchBytes` e `decode`
+**`ambience.ts`: `class Ambience implements AmbienceApi`.** **Um som por vez** (F9; até a F8 eram camadas
+somadas): `setSound(id | null)` escolhe o som (null: nenhum) e `setVolume(v)` (0–100) é o controle "Som
+ambiente"; `duck(on)`, `start()` e `destroy()` como antes. Opções do construtor: `fetchBytes` e `decode`
 (teste) e `onStatus(id, status)`, que a tela usa para "carregando" e "indisponível" (erro de quem escuta não
 volta para o áudio: vai para o console). `status(id)` devolve o estado. O `AudioContext` nasce com
 `sampleRate: 48000`, a taxa dos buffers: a fonte toca sem reamostrar, e se a placa rodar a 44,1 kHz quem
 reamostra é a saída.
 
-- Cadeia: camada (`AudioBufferSourceNode`, `loop = true`, começa num ponto aleatório) → Gain da camada
-  (volume/100 × trim) → bus → limitador (DynamicsCompressor: threshold −6 dB, knee 0, ratio 20, attack
-  3 ms, release 250 ms) → teto de pico (WaveShaper: identidade até −3 dBFS, satura suave até no máximo
-  −1 dBFS) → saída.
+- Cadeia: som (`AudioBufferSourceNode`, `loop = true`, começa num ponto aleatório) → fade (Gain de 0 até o
+  trim do som) → bus (ganho do controle e do ducking) → limitador (DynamicsCompressor: threshold −6 dB,
+  knee 0, ratio 20, attack 3 ms, release 250 ms) → teto de pico (WaveShaper: identidade até −3 dBFS, satura
+  suave até no máximo −1 dBFS) → saída.
+- **Troca com crossfade**: escolher outro som põe a fonte que tocava em fade-out (~0,8 s; ela só para
+  depois dele) e a nova em fade-in ao mesmo tempo. Os dois são ruídos independentes e se cruzam em 0,5 +
+  0,5 de amplitude: no meio da troca o total fica 3 dB **abaixo** de um som só, nunca acima. Escolher o mesmo
+  som não faz nada; null faz só o fade-out. Voltar ao som que ainda faz o fade-out cria uma fonte nova (do
+  cache) e a velha termina de sair.
 - **O DynamicsCompressor soma um ganho de compensação sozinho** (spec do Web Audio:
   `(1 / curva(0 dBFS))^0,6`): +3,4 dB com threshold −6 (o limitador antigo, threshold −18, somava +10,3 dB
   sem estar na conta). `busGain` já desconta isso.
-- **Níveis** (dBFS RMS na saída, uma camada): `−26 + 20·log10(trim × camada/100) + 20·log10(2,6 × geral/100)
-  − 10·log10(camadas) + (voz falando ? −3,1 : 0)`, em que "camadas" são as que **estão soando** (com
-  fonte): ligada carregando ou indisponível não conta, senão abaixaria 3 dB a que toca. Com os padrões (geral 60, camada 55): ≈ −30 com a voz
-  falando e ≈ −27 com ela parada; geral 100 e camada 100 sem ducking: ≈ −18. A voz do sistema fica
-  tipicamente entre −20 e −16 dBFS RMS: no padrão o fundo fica 10 a 14 dB abaixo dela; no máximo, com a voz
-  falando, ≈ −21. Picos nunca passam de −1 dBFS.
+- **Níveis** (dBFS RMS na saída): `−26 + 20·log10(trim) + 20·log10(2,6 × (v/100)²) + (voz falando ? −3,1 : 0)`,
+  em que v é o controle "Som ambiente" e **(v/100)² a curva dele** (`soundVolumeGain` em `sounds.ts`): metade
+  do curso é −12 dB, um décimo é −40 dB. A curva quadrada substitui os dois controles lineares de antes
+  (camada × geral); um controle só e linear espremeria o uso real (o padrão cairia em 33 e, dali para baixo,
+  o som iria de −10 dB a −∞ em um terço do curso).
+- **A conta do padrão**: antes, camada 55 × geral 60 = ganho 0,33 (−9,63 dB). Agora, o padrão é **57**:
+  0,57² = 0,3249 (−9,77 dB), **0,13 dB** abaixo, menos do que se ouve (`DEFAULT_SOUND_VOLUME =
+  legacySoundVolume(55, 60)`, testado). Com o padrão: ≈ −30,6 com a voz falando e ≈ −27,5 com ela parada;
+  controle em 100 sem ducking: ≈ −17,7, o mesmo máximo de antes. A voz do sistema fica tipicamente entre −20
+  e −16 dBFS RMS: no padrão o fundo fica 10 a 14 dB abaixo dela; no máximo, com a voz falando, ≈ −21. Picos
+  nunca passam de −1 dBFS. A divisão por √camadas saiu com as camadas.
 - **"A voz por cima do fundo" é garantido pela voz neural** (pacote seguinte): ela normaliza o próprio
-  nível contra `AMBIENT_MAX_RMS` (RMS linear da saída do fundo com geral 100, camada 100 e sem ducking,
-  ≈ 0,130, −17,7 dBFS). **Com a voz do navegador, o nível dela não é medido** (a Web Speech API não passa
+  nível contra `AMBIENT_MAX_RMS` (RMS linear da saída do fundo com o controle em 100 e sem ducking,
+  ≈ 0,130, −17,7 dBFS; o mesmo valor de antes da F9). **Com a voz do navegador, o nível dela não é medido** (a Web Speech API não passa
   pelo Web Audio): o que vale é a conta acima — no padrão o fundo fica bem abaixo de uma voz típica; no
   máximo pode chegar perto dela.
-  Medido no Chromium com os arquivos (render offline da mesma cadeia): padrão falando −31,0 a −30,2;
-  padrão parado −27,9 a −27,1; 100/100 −20,7 (chuva, a mais cheia de picos, perde no limitador) a −17,5;
-  seis camadas a 100 −17,9; pico máximo −1,1 dBFS.
-- Mudanças de ganho com `setTargetAtTime` (fade ~0,3 s; ligar/desligar camada ~0,8 s, e a fonte para
-  depois do fade).
+  Medido no Chromium com os arquivos (render offline da mesma cadeia, F6, padrão antigo 55 × 60, 0,13 dB
+  acima do novo): padrão falando −31,0 a −30,2; padrão parado −27,9 a −27,1; máximo −20,7 (chuva, a mais
+  cheia de picos, perde no limitador) a −17,5; pico máximo −1,1 dBFS.
+- Mudanças de ganho com `setTargetAtTime` (volume e ducking ~0,3 s; entrada e saída de som ~0,8 s, e a
+  fonte para depois do fade). Desligar o som não zera o bus: quem some é o fade do som.
 - Configurar antes do `start()` só guarda o estado (e pré-aquece); o `start()` (gesto da pessoa) aplica.
 
 ## Preferências (`core/settings.ts`)
 
 `chrome.storage.local`, chave `settings`. Padrões: tema `sepia`, fonte `literata`, tamanho 22 px,
-entrelinha 1,7, largura 720 px, foco ligado, velocidade 0,9, voz nula, ambiente 60, camadas todas
-desligadas com volume 55. Camada salva que não existe mais (os ruídos `marrom` e `rosa`, que saíram na
-F6) é descartada; camada nova entra com o padrão. `loadSettings()` mescla o salvo com os padrões (campo novo não
-quebra preferência velha); `saveSettings(s)` com debounce de 300 ms.
+entrelinha 1,7, largura 720 px, foco ligado, velocidade 0,9, voz nula, **volume da voz 100**
+(`voiceVolume`), **sem som** (`sound: null`) e **som ambiente 57** (`soundVolume`). `loadSettings()` mescla o
+salvo com os padrões (campo novo não quebra preferência velha; número fora da faixa entra nela, os volumes
+inteiros de 0 a 100); `saveSettings(s)` com debounce de 300 ms.
+
+**Migração do formato de camadas (F9).** Até a F8 a preferência guardava `layers` (`{ on, volume }` por
+som) e `ambientVolume` (o volume geral). Na leitura:
+- `sound` e `soundVolume` do formato novo valem primeiro (`sound: null` salvo vale mais que camada velha).
+- Sem `sound` válido: fica a **primeira camada ligada na ordem de `SOUNDS`** (chuva, lareira, ondas, vento,
+  riacho, floresta), não a ordem em que foram salvas; `on` precisa ser `true`. Camada que não existe mais
+  (os ruídos `marrom` e `rosa`, que saíram na F6) não conta: só ruído ligado vira "sem som".
+- Sem `soundVolume` válido: a posição que soa igual a camada × geral salvos, `round(100 × √(camada/100 ×
+  geral/100))` (`legacySoundVolume`), com a camada da que ficou (ou 55, se nenhuma estava ligada) e o geral
+  salvo (ou 60). Nada salvo dá 57, o padrão; 100 × 100 dá 100; geral 0 dá 0.
+- `voiceVolume` ausente entra com 100. `layers` e `ambientVolume` não voltam: a próxima gravação já sai no
+  formato novo.
 Posição por URL num objeto só, `positions` = `{ [urlSemHash]: { i, t } }`, com no máximo 200 entradas
 (sai a de `t` mais antigo); URL com mais de 2048 caracteres não grava nem lê; posição 0 sem entrada
 não grava (`loadPosition(url)`, `savePosition(url, i)`, janela de 1 s que não reinicia). Ao abrir de
@@ -288,13 +319,13 @@ com reticências. Sem botões e sem borda embaixo: os ajustes ficam no "Aa" da i
   palavra, próxima frase (38 px cada), com `aria-label` e `title` com o atalho.
 - **Direita** (56 px, raio 28): `[velocidade][som][Aa]`. O botão da velocidade mostra o valor ("0,9×") e
   abre um painel com as 5 velocidades `0,7× 0,8× 0,9× 1× 1,2×` (`aria-pressed`; escolher fecha o
-  painel). O botão do som mostra o resumo ("Chuva", "Chuva + 1" ou "Sem som", com o ícone do primeiro som
-  que toca; `aria-label` com o resumo inteiro) e **abre o painel de ajustes na aba Som** (fechado ou na
+  painel). O botão do som mostra o som escolhido ("Chuva" ou "Sem som", com o ícone do som; `aria-label`
+  "Som de fundo: Chuva" ou "Som de fundo: Sem som de fundo") e **abre o painel de ajustes na aba Som** (fechado ou na
   Aparência, abre ou troca para a Som; já na Som, fecha); `aria-controls="ut-drawer"` e `aria-expanded`
-  verdadeiro com o painel aberto na aba Som. O resumo conta só os sons que tocam ou carregam: ligado que
-  não carregou fica de fora ("Vento indisponível" se é o único; "Sons indisponíveis" se são vários; no
-  `aria-label`, "Chuva; Vento indisponível"). O rótulo só aparece a partir de 744 px, onde cabe inteiro
-  (referência "Floresta + 1"; a conta está em `styles.ts`); abaixo, fica só o ícone. O **"Aa"** (40×40, raio 20, Literata 14/600,
+  verdadeiro com o painel aberto na aba Som. Carregando conta como tocando; o escolhido que não carregou
+  vira "Vento indisponível" (e o ícone volta ao genérico, sem o acento). O rótulo só aparece a partir de
+  744 px (a conta, feita para o "Floresta + 1" da F8, está em `styles.ts` e ficou com folga); abaixo, fica
+  só o ícone. O **"Aa"** (40×40, raio 20, Literata 14/600,
   `aria-label="Aparência"`, `aria-controls="ut-drawer"`) abre o painel na Aparência; com ele aberto, em
   qualquer aba, fica aceso (fundo #E4E4E7, texto #0A0A0C, `aria-expanded="true"`) e clicar fecha.
 - **Painéis das ilhas** (progresso e velocidade): só um aberto por vez, para cima, ancorado na sua ilha;
@@ -328,24 +359,46 @@ variável de tema (testado).
   tem fundo #E4E4E7 e texto #0A0A0C. Tabindex itinerante (só a selecionada no Tab); `←`/`→` trocam de aba
   (circulando), `Home`/`End` vão às pontas, e o foco acompanha. Cada aba controla um `section[role=tabpanel]`.
 - Rótulos de seção (TEMA, FONTE, SOM DE FUNDO, VOZ): 11 px, caixa alta por CSS, `letter-spacing .08em`,
-  #A0A0A8. Escolhido (tema, fonte, som ligado): fundo #2E3B5E, texto #FFFFFF e anel 1 px #8FA8E0; não
-  escolhido: #1E1F24.
-- **Aparência**, duas colunas (gap 22): à esquerda TEMA em 4 colunas (botão de 60 px, raio 16, amostra
-  "Aa" redonda de 28 px com anel #2A2B30 em cima do nome, `aria-pressed`) e FONTE em 3 (Literata,
-  Atkinson, Georgia; pílula de 38 px); à direita os ranges com o rótulo de 12 px centralizado em cima, no
-  formato "Tamanho do texto · 22 px" (16–34), "Entrelinha · 1,7" (1,4–2,1) e "Largura da coluna · 720 px"
-  (520–960) — o valor muda ao mexer e é `aria-hidden` (vai no `aria-valuetext`); `accent-color` #8FA8E0 —,
-  e o cartão **Modo foco** (fundo #1E1F24, raio 18; o cartão inteiro é o `role="switch"` de 40×24). A
+  #A0A0A8. Escolhido (fonte, som que toca): fundo #2E3B5E, texto #FFFFFF e anel 1 px #8FA8E0; não
+  escolhido: #1E1F24. O tema tem desenho próprio (abaixo).
+- **Ranges** (F9; todos os do painel: Tamanho do texto, Entrelinha, Largura da coluna, Volume da voz, Som
+  ambiente), desenhados no estilo da ilha, sem o `accent-color` do navegador: `appearance: none`, caixa de
+  24 px de altura (área de toque); trilho de 6 px, raio 3, #2A2B30 (`--isl-line`), preenchido até o valor em
+  #8FA8E0 (`--isl-accent`) por um `linear-gradient` que lê a variável `--fill` (0–1), posta pelo app a cada
+  mudança e acabando no centro da bolinha (`9px + (100% − 18px) × fill`); bolinha de 18 px #E4E4E7
+  (`--isl-text`) com sombra leve (`0 1px 3px rgba(0,0,0,.5)`) e, no `:focus-visible`, anel #8FA8E0 por fora
+  (com 2 px do cartão entre os dois). Regras para `::-webkit-slider-thumb` e
+  `::-webkit-slider-runnable-track` (só Chrome). Cabeçalho numa linha, 12 px: ícone de 14 px #A0A0A8 (só nos
+  volumes: microfone na voz, alto-falante no som ambiente; os de texto ficam sem, para a Aparência não ganhar
+  ruído) e o rótulo à esquerda, o valor à direita em #A0A0A8 ("22 px", "1,7", "80%"). O valor é
+  `aria-hidden` e vai no `aria-valuetext`; o nome do range vem do `<label>` que o envolve.
+- **Aparência**, duas colunas (gap 22): à esquerda TEMA em 4 colunas e FONTE em 3 (Literata, Atkinson,
+  Georgia; pílula de 38 px); à direita os ranges Tamanho do texto (16–34 px), Entrelinha (1,4–2,1) e Largura
+  da coluna (520–960 px), e o cartão **Modo foco** (fundo #1E1F24, raio 18; o cartão inteiro é o `role="switch"` de 40×24). A
   descrição "Apaga os parágrafos fora da leitura" não aparece: fica só para leitor de tela, no
   `aria-describedby`.
+- **Tema como amostra** (F9; até a F8 era um tile #1E1F24 com uma amostra redonda "Aa" dentro): o próprio
+  botão é a amostra. Fundo na cor de fundo do tema e texto na cor de texto dele (inline, dos valores de
+  `THEMES`), "Aa" em Literata 16 px e o nome (11 px) embaixo, dentro do tile; 60 px de altura (56 abaixo de
+  420 px), raio 16, grade de 4 colunas como antes. Contorno fino 1 px #2A2B30 (`--isl-line`), para o Noite
+  (#16171A) não sumir no cartão #0A0A0C; escolhido com **anel de 2 px #8FA8E0 por fora** (`box-shadow`, sem
+  trocar as cores da amostra) e `aria-pressed`; hover, anel de 2 px #2A2B30. "Aa" e nome sobre o fundo do
+  tema ≥ 4,5:1 nos 4 temas (testado). O nome acessível segue "Tema Sépia"; o "Aa" é `aria-hidden`.
 - **Som**, duas colunas: à esquerda SOM DE FUNDO em grade 3×2 (64 px, raio 16, ícone de traço em cima do
-  nome, `aria-pressed`); à direita VOZ (select centralizado com as vozes do idioma, fundo #1E1F24, borda
-  #2A2B30; as online marcadas "(online)"), o volume de cada camada ligada ("Chuva · 55%", só aparece
-  ligada), "Volume do fundo · 60%" e a nota "Enquanto a voz fala, o fundo abaixa um pouco. No padrão ele
-  fica bem abaixo da voz; no máximo, chega perto dela."
-- Som que não carregou: "indisponível" (11 px) embaixo do nome, só no bloco do painel; com o som ligado
+  nome); à direita VOZ (select centralizado com as vozes do idioma, fundo #1E1F24, borda #2A2B30; as online
+  marcadas "(online)"), **"Volume da voz"** (0–100, padrão 100%), **"Som ambiente"** (0–100, padrão 57%) e a
+  nota "Enquanto a voz fala, o fundo abaixa um pouco. No padrão ele fica bem abaixo da voz; no máximo, chega
+  perto dela."
+- **Um som por vez** (F9): tocar num som liga ele e desliga o que tocava (troca com crossfade); tocar de
+  novo no que toca desliga ("Sem som"). Os seis são `button` com `aria-pressed`, num `role="group"` rotulado
+  "Som de fundo", com no máximo um apertado. Não é `radiogroup`: rádio não se desmarca, e aqui "nenhum" é um
+  estado real e se chega a ele tocando de novo no escolhido; o botão alternado diz exatamente isso ("Chuva,
+  apertado" / "não apertado"), sem precisar de uma opção "Sem som" a mais nem de setas com foco itinerante.
+- O "Som ambiente" fica **visível e habilitado** mesmo sem som: mexer nele só guarda o volume (não liga som
+  nem cria o `AudioContext`); com um som escolhido, ele também vale como gesto que destrava o áudio.
+- Som que não carregou: "indisponível" (11 px) embaixo do nome, só no bloco do painel; com o som escolhido
   (fundo #2E3B5E) ele vai na cor do texto, porque o secundário cairia para ~4,4:1. O bloco mantém o
-  `aria-pressed` (é a intenção da pessoa) e ligar de novo tenta carregar outra vez. O aviso (L10) "Não
+  `aria-pressed` (é a intenção da pessoa) e escolher de novo (ou trocar e voltar) tenta carregar outra vez. O aviso (L10) "Não
   consegui carregar o som Riacho." aparece acima do painel aberto.
 - Som carregando (a primeira vez leva 0,2–0,7 s): `aria-busy="true"` no bloco e um ponto pequeno que
   pulsa; com `prefers-reduced-motion`, o ponto fica parado.
@@ -359,8 +412,8 @@ variável de tema (testado).
   ao "Aa"). Com o foco num controle do painel (tema, fonte, som, Modo foco, abas), as setas não saltam
   palavra. Com ele aberto as ilhas não compactam.
 - Com o painel aberto, a rolagem automática centraliza a palavra **na área acima do cartão** (medida pelo
-  topo dele, com 12 px de respiro). Ao abrir, trocar de aba ou ligar um som (o cartão cresce com o range
-  da camada), a palavra que ficou atrás dele sobe para essa área; trocar a fonte ou mexer em tamanho,
+  topo dele, com 12 px de respiro). Ao abrir ou trocar de aba, a palavra que ficou atrás dele sobe para essa
+  área (escolher um som não rola mais: desde a F9 o cartão não cresce com o range da camada); trocar a fonte ou mexer em tamanho,
   entrelinha e largura recentraliza. A faixa visível desconta **uma linha** embaixo, para a palavra subir
   uma linha antes de chegar ao cartão (tocando, ela não pisca atrás dele na troca de linha). O texto ganha
   `padding-bottom: 100vh` com o painel aberto, para o fim do artigo também poder subir até lá.
@@ -377,7 +430,8 @@ painel de ajustes. Numa aba do painel (`role=tab`), `←`/`→` trocam a aba e n
 controle do painel, as setas não fazem nada nosso. Com o foco no próprio painel (aberto pelo mouse), as setas
 e o Espaço são da leitura. O listener é de captura na `window`.
 
-**Ambiente e gestos:** o primeiro play, duplo clique ou toque num som chama `ambience.start()`. Ducking
+**Ambiente e gestos:** o primeiro play, duplo clique, toque num som ou mexida no "Som ambiente" com um som
+escolhido chama `ambience.start()`. Ducking
 liga quando a voz toca e desliga ao pausar. Pausar a voz **não** para o ambiente. Fechar o leitor para tudo.
 
 ### Temas (variáveis CSS na raiz `.ut-root`)
@@ -459,4 +513,5 @@ necessidade vai no relatório. Assinaturas exportadas: as dos stubs do P0 (finai
 | P4a tela | `core/settings.ts`, `core/themes.ts`, `core/icons.ts`, `core/dom.ts`, `core/styles.ts`, `core/app.ts` (+ testes) |
 | P4b casca | `background.ts`, `extract-entry.ts`, `reader-page.ts`, `popup.ts`, `core/library.ts` (+ testes) |
 | F7 painel e casca | remoção do overlay (`content.ts`, `core/scroll-lock.ts`, `listen-here`, `open-article`, `web_accessible_resources`), `Message` em `types.ts`, `core/library.ts`, `background.ts`, `build.mjs`, `static/manifest.json` (+ `manifest.test.ts`); painel de ajustes P2 em `core/app.ts`, `core/styles.ts`, `core/icons.ts` (+ testes). O popup (`popup.ts`, `popup-view.ts`, `static/popup.html`) é pacote à parte |
+| F9 som e volumes | tema como amostra (`core/app.ts`, `core/styles.ts`); um som por vez com crossfade e controle único (`core/ambience.ts`, `core/sounds.ts`: curva do volume); volume da voz (`core/narrator.ts`, `setVolume` no `NarratorApi`); `Settings` com `voiceVolume`, `sound` e `soundVolume` no lugar de `layers`/`ambientVolume`, e `AmbienceApi` com `setSound`/`setVolume` no lugar de `setLayer`/`setMaster` (`core/types.ts`, aprovado pelo coordenador), migração em `core/settings.ts`; ranges no estilo da ilha e ícones de voz e alto-falante (`core/icons.ts`) (+ testes) |
 | F6 sons reais | `core/sounds.ts` (lista nova e carregador), `core/ambience.ts` (carga, níveis, limitador e teto), `SoundId` em `types.ts`, `build.mjs` (copia `assets/sounds/*.opus` e `SOUNDS.md` para `dist/sounds/`), `static/manifest.json` (`sounds/*` acessível e `connect-src 'self'`), ícones de riacho e floresta, nota e estado "indisponível" na tela, migração das preferências (+ testes) |

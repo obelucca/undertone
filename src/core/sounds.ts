@@ -19,7 +19,26 @@ export const SOUNDS: readonly { id: SoundId; name: string }[] = [
 export const FILE_RMS_DBFS = -26;
 
 /**
- * Ajuste fino de ouvido por som, multiplicando o ganho da camada. Os arquivos já saem com o mesmo RMS,
+ * Curva do controle "Som ambiente" (F9): o ganho é o quadrado da posição, (v/100)². Até a F8 eram dois
+ * controles lineares multiplicados (volume da camada × volume do fundo); um controle só e linear
+ * espremeria o uso real: o padrão (ganho 0,33) cairia em 33, e do padrão para baixo o som iria de −10 dB
+ * a −∞ em um terço do curso. O quadrado espalha o curso em dB: 100 → 0 dB, 57 → −9,8 dB (o padrão),
+ * 30 → −21 dB, 10 → −40 dB.
+ */
+export function soundVolumeGain(volume: number): number {
+  if (!Number.isFinite(volume)) return 0;
+  const v = Math.max(0, Math.min(100, volume)) / 100;
+  return v * v;
+}
+
+/** O inverso da curva, arredondado: a posição inteira (0–100) mais perto da que dá o ganho `gain` (0–1). */
+export function soundVolumeForGain(gain: number): number {
+  if (!Number.isFinite(gain) || gain <= 0) return 0;
+  return Math.min(100, Math.round(100 * Math.sqrt(gain)));
+}
+
+/**
+ * Ajuste fino de ouvido por som, multiplicando o ganho do som. Os arquivos já saem com o mesmo RMS,
  * então todos começam em 1,0; mexer aqui só se um deles soar mais alto ou mais baixo que os outros.
  */
 export const LOUDNESS_TRIM: Record<SoundId, number> = {

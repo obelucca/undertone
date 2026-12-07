@@ -9,7 +9,7 @@ import {
   wordInView, wordText, type KeyTarget,
 } from './app.ts';
 import { Narrator } from './narrator.ts';
-import { DEFAULT_SETTINGS, LINE_HEIGHT_RANGE, SIZE_RANGE, WIDTH_RANGE, flushPending, setStorage, type StorageLike } from './settings.ts';
+import { LINE_HEIGHT_RANGE, SIZE_RANGE, WIDTH_RANGE, flushPending, setStorage, type StorageLike } from './settings.ts';
 import { ISLAND_CLEARANCE_PX, ISLAND_VARS, READER_CSS } from './styles.ts';
 import { THEMES, THEME_IDS } from './themes.ts';
 import type { Article, Block, BlockKind, ReadingModel, Sentence, Word } from './types.ts';
@@ -110,34 +110,21 @@ describe('minutos', () => {
   });
 });
 
-describe('resumo do som', () => {
-  test('na ordem de SOUNDS, ou "Sem som de fundo"', () => {
-    const layers = structuredClone(DEFAULT_SETTINGS.layers);
-    assert.equal(soundSummary(layers), 'Sem som de fundo');
-    layers.riacho.on = true;
-    layers.chuva.on = true;
-    assert.equal(soundSummary(layers), 'Chuva + Riacho');
-    layers.floresta.on = true;
-    assert.equal(soundSummary(layers), 'Chuva + Riacho + Floresta');
+describe('rótulo do som (um por vez)', () => {
+  test('o nome do escolhido, ou "Sem som" / "Sem som de fundo"', () => {
+    assert.equal(soundShort(null), 'Sem som');
+    assert.equal(soundSummary(null), 'Sem som de fundo');
+    assert.equal(soundShort('riacho'), 'Riacho');
+    assert.equal(soundSummary('riacho'), 'Riacho');
   });
 
-  test('ligada que não carregou fica de fora do resumo e aparece à parte', () => {
-    const layers = structuredClone(DEFAULT_SETTINGS.layers);
-    layers.vento.on = true;
-    assert.equal(soundShort(layers, { vento: 'error' }), 'Vento indisponível', 'a única ligada');
-    assert.equal(soundSummary(layers, { vento: 'error' }), 'Vento indisponível');
-    assert.equal(soundShort(layers, { vento: 'loading' }), 'Vento', 'carregando conta');
-    layers.chuva.on = true;
-    assert.equal(soundShort(layers, { vento: 'error' }), 'Chuva', 'a indisponível não conta no "+ N"');
-    assert.equal(soundSummary(layers, { vento: 'error' }), 'Chuva; Vento indisponível');
-    layers.riacho.on = true;
-    assert.equal(soundSummary(layers, { vento: 'error', riacho: 'error' }), 'Chuva; Vento e Riacho indisponíveis');
-    layers.chuva.on = false;
-    assert.equal(soundShort(layers, { vento: 'error', riacho: 'error' }), 'Sons indisponíveis');
-    layers.vento.on = false;
-    assert.equal(soundShort(layers, { vento: 'error', riacho: 'ready' }), 'Riacho', 'desligada com erro não aparece');
+  test('carregando conta como tocando; o que não carregou diz "indisponível"', () => {
+    assert.equal(soundShort('vento', { vento: 'loading' }), 'Vento');
+    assert.equal(soundShort('vento', { vento: 'error' }), 'Vento indisponível');
+    assert.equal(soundSummary('vento', { vento: 'error' }), 'Vento indisponível');
+    assert.equal(soundShort('chuva', { vento: 'error' }), 'Chuva', 'o erro de outro som não conta');
+    assert.equal(soundShort(null, { vento: 'error' }), 'Sem som');
   });
-
 });
 
 describe('ilhas: textos e regras puras', () => {
@@ -147,17 +134,6 @@ describe('ilhas: textos e regras puras', () => {
     assert.deepEqual(islandProgress(big, 5, 0.9), { top: '¶ 1 de 1', bottom: '7 min' });
     assert.deepEqual(islandProgress(model, 10, 1), { top: '¶ 3 de 4', bottom: '1 min' });
     assert.deepEqual(islandProgress(big, 5, 1, true), { top: 'Fim', bottom: '' });
-  });
-
-  test('botão do som: o primeiro ligado e quantos mais, ou "Sem som"', () => {
-    const layers = structuredClone(DEFAULT_SETTINGS.layers);
-    assert.equal(soundShort(layers), 'Sem som');
-    layers.ondas.on = true;
-    assert.equal(soundShort(layers), 'Ondas');
-    layers.chuva.on = true;
-    assert.equal(soundShort(layers), 'Chuva + 1', 'na ordem de SOUNDS, não na ordem de ligar');
-    layers.floresta.on = true;
-    assert.equal(soundShort(layers), 'Chuva + 2');
   });
 
   test('salto do duplo clique: "Voltou" para trás (ou a mesma), "Pulou" para frente, com a palavra sem pontuação', () => {
@@ -565,7 +541,7 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     assert.equal(sw.getAttribute('aria-checked'), 'false');
     assert.equal(root.classList.contains('ut-focus'), false);
 
-    // som (aba Som): blocos 3×2 com ícone; liga dois, resumo na ordem de SOUNDS
+    // som (aba Som): blocos 3×2 com ícone; um som por vez
     const toggles = [...root.querySelectorAll('.ut-sound-toggle')] as HTMLElement[];
     assert.equal(toggles.length, 6);
     assert.deepEqual(toggles.map((t) => t.textContent), ['Chuva', 'Lareira', 'Ondas', 'Vento', 'Riacho', 'Floresta']);
@@ -574,16 +550,20 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     for (const t of toggles) assert.ok(t.querySelector('.ut-ico svg'), 'ícone de traço em cima do nome');
     assert.equal(root.querySelector('.ut-drawer .ut-note')?.textContent, SOUND_NOTE);
     assert.doesNotMatch(SOUND_NOTE, /30%/, 'a nota antiga do teto de 30% saiu');
-    const layerRange = (id: string) => root.querySelector(`.ut-layer-range[data-id=${id}]`) as HTMLElement;
-    assert.equal(layerRange('chuva').hidden, true, 'volume da camada só aparece ligada');
+    assert.equal(root.querySelector('.ut-layer-range'), null, 'o volume por camada saiu');
+    assert.equal(root.querySelector('.ut-master'), null, 'o "Volume do fundo" virou o "Som ambiente"');
+    const pressed = () => toggles.filter((t) => t.getAttribute('aria-pressed') === 'true').map((t) => t.dataset.id);
+    assert.deepEqual(pressed(), []);
     click(toggles[2]);
+    assert.deepEqual(pressed(), ['ondas']);
     click(toggles[0]);
-    assert.equal(toggles[0].getAttribute('aria-pressed'), 'true');
-    assert.equal(root.querySelector('.ut-soundbtn-text')?.textContent, 'Chuva + 1');
-    assert.equal(root.querySelector('.ut-soundbtn')?.getAttribute('aria-label'), 'Som de fundo: Chuva + Ondas');
-    assert.equal(layerRange('chuva').hidden, false);
-    assert.equal(layerRange('ondas').hidden, false);
-    assert.equal(layerRange('vento').hidden, true);
+    assert.deepEqual(pressed(), ['chuva'], 'escolher outro desliga o que tocava: um aria-pressed só');
+    assert.equal(root.querySelector('.ut-soundbtn-text')?.textContent, 'Chuva');
+    assert.equal(root.querySelector('.ut-soundbtn')?.getAttribute('aria-label'), 'Som de fundo: Chuva');
+    click(toggles[0]);
+    assert.deepEqual(pressed(), [], 'tocar de novo no que toca desliga');
+    assert.equal(root.querySelector('.ut-soundbtn-text')?.textContent, 'Sem som');
+    click(toggles[0]);
 
     // velocidade
     click(rates[4]);
@@ -599,11 +579,12 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     assert.equal(host.querySelector('.ut-root'), null);
     assert.equal(keydown('Escape').defaultPrevented, false, 'listener removido');
     await flushPending();
-    const s = saved.get('settings') as { theme: string; rate: number; focus: boolean; layers: { chuva: { on: boolean } } };
+    const s = saved.get('settings') as Record<string, unknown>;
     assert.equal(s.theme, 'noite');
     assert.equal(s.rate, 1.2);
     assert.equal(s.focus, false);
-    assert.equal(s.layers.chuva.on, true);
+    assert.equal(s.sound, 'chuva');
+    assert.equal('layers' in s, false);
     saved.delete('settings');
   });
 
@@ -652,8 +633,8 @@ describe('ordem dentro do gesto: a voz antes do som', () => {
         return orig.apply(self, args);
       }),
       spyOn(Ambience.prototype, 'start', () => (log.push('ambience.start'), Promise.resolve())),
-      spyOn(Ambience.prototype, 'setLayer', (orig, self, args) => {
-        log.push(`ambience.setLayer(${String(args[0])})`);
+      spyOn(Ambience.prototype, 'setSound', (orig, self, args) => {
+        log.push(`ambience.setSound(${String(args[0])})`);
         return orig.apply(self, args);
       }),
     ];
@@ -679,16 +660,16 @@ describe('ordem dentro do gesto: a voz antes do som', () => {
       done();
     }));
 
-  test('toque num som: ambience.setLayer antes de ambience.start', () =>
+  test('toque num som: ambience.setSound antes de ambience.start', () =>
     withSpies(async (log) => {
       const { host, done } = await mountTab();
       log.length = 0;
       click(host.querySelector('.ut-sound-toggle[data-id=chuva]') as HTMLElement);
-      assert.deepEqual(log, ['ambience.setLayer(chuva)', 'ambience.start']);
+      assert.deepEqual(log, ['ambience.setSound(chuva)', 'ambience.start']);
       done();
     }));
 
-  test('som ligado pelo botão da ilha: abre o painel na aba Som; o toque no som faz setLayer e start', () =>
+  test('som ligado pelo botão da ilha: abre o painel na aba Som; o toque no som faz setSound e start', () =>
     withSpies(async (log) => {
       await flushPending(); // começa das preferências padrão (o teste anterior ligou a chuva)
       saved.delete('settings');
@@ -699,7 +680,7 @@ describe('ordem dentro do gesto: a voz antes do som', () => {
       assert.equal((host.querySelector('#ut-panel-sound') as HTMLElement).hidden, false, 'na aba Som');
       const chuva = host.querySelector('.ut-sound-toggle[data-id=chuva]') as HTMLElement;
       click(chuva);
-      assert.deepEqual(log, ['ambience.setLayer(chuva)', 'ambience.start'], 'ensureAudio síncrono dentro do clique');
+      assert.deepEqual(log, ['ambience.setSound(chuva)', 'ambience.start'], 'ensureAudio síncrono dentro do clique');
       assert.equal(chuva.getAttribute('aria-pressed'), 'true');
       assert.equal(host.querySelector('.ut-soundbtn-text')?.textContent, 'Chuva');
       done();
@@ -716,7 +697,7 @@ describe('ordem dentro do gesto: a voz antes do som', () => {
       click(drawerBtn);
       await new Promise((r) => setTimeout(r, 50));
       assert.equal(drawerBtn.querySelector('.ut-sound-state')?.textContent, 'indisponível');
-      assert.equal(drawerBtn.getAttribute('aria-pressed'), 'true', 'a preferência continua ligada');
+      assert.equal(drawerBtn.getAttribute('aria-pressed'), 'true', 'a preferência continua escolhida');
       assert.equal(host.querySelector('.ut-notice')?.textContent, 'Não consegui carregar o som Riacho.');
       assert.equal(host.querySelector('.ut-sound-toggle[data-id=chuva] .ut-sound-state')?.textContent, '', 'só o que falhou');
       // o botão da ilha não finge que toca
@@ -891,20 +872,30 @@ describe('ilhas no linkedom', () => {
     }
   });
 
-  test('ranges do painel de ajustes: rótulo centralizado com o valor, que muda ao mexer', async () => {
+  test('ranges do painel de ajustes: rótulo à esquerda, valor à direita, --fill e aria-valuetext acompanham', async () => {
     const { q, root, done } = await mountTab();
-    const labels = [...root.querySelectorAll('[aria-labelledby=ut-look-title] .ut-range-label')].map((l) => l.textContent);
-    assert.deepEqual(labels, ['Tamanho do texto · 22 px', 'Entrelinha · 1,7', 'Largura da coluna · 720 px']);
-    const size = root.querySelector('[aria-labelledby=ut-look-title] .ut-range input') as HTMLInputElement;
+    const heads = [...root.querySelectorAll('#ut-panel-look .ut-range-head')];
+    assert.deepEqual(heads.map((h) => [h.querySelector('.ut-range-label')?.textContent, h.querySelector('.ut-range-value')?.textContent]),
+      [['Tamanho do texto', '22 px'], ['Entrelinha', '1,7'], ['Largura da coluna', '720 px']]);
+    for (const h of heads) assert.equal(h.querySelector('.ut-ico'), null, 'os de texto sem ícone');
+    const size = root.querySelector('#ut-panel-look .ut-range input') as HTMLInputElement;
+    assert.equal(size.style.getPropertyValue('--fill'), String((22 - 16) / (34 - 16)).slice(0, 6));
     size.value = '25';
     size.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-    assert.equal(root.querySelector('.ut-range-label')?.textContent, 'Tamanho do texto · 25 px');
+    assert.equal(q('.ut-range-value').textContent, '25 px');
     assert.equal(size.getAttribute('aria-valuetext'), '25 px');
+    assert.equal(size.style.getPropertyValue('--fill'), '0.5', '25 é o meio de 16–34');
     assert.equal(root.style.getPropertyValue('--size'), '25px');
     assert.equal(q('.ut-range-value').getAttribute('aria-hidden'), 'true', 'o valor não entra no nome do controle');
-    // volume da camada ligada: "Chuva · 55%"
-    click(q('.ut-sound-toggle[data-id=chuva]'));
-    assert.equal(q('.ut-layer-range[data-id=chuva] .ut-range-label').textContent, 'Chuva · 55%');
+    assert.equal(size.hasAttribute('aria-label'), false, 'o nome vem do <label> que envolve o range');
+    assert.equal(size.closest('label')?.querySelector('.ut-range-label')?.textContent, 'Tamanho do texto');
+    // aba Som: volume da voz e som ambiente, com ícone, nesta ordem
+    const sound = [...root.querySelectorAll('#ut-panel-sound .ut-range-head')];
+    assert.deepEqual(sound.map((h) => [h.querySelector('.ut-range-label')?.textContent, h.querySelector('.ut-range-value')?.textContent]),
+      [['Volume da voz', '100%'], ['Som ambiente', '57%']]);
+    for (const h of sound) assert.ok(h.querySelector('.ut-ico svg'), 'ícone pequeno no cabeçalho');
+    assert.equal(q('.ut-sound-volume input').getAttribute('aria-valuetext'), '57%');
+    assert.equal(q('.ut-sound-volume input').style.getPropertyValue('--fill'), '0.57');
     done();
     await flushPending();
     saved.delete('settings');
@@ -1303,7 +1294,8 @@ describe('painel de ajustes (P2) no linkedom', () => {
     assert.equal(cols.length, 2);
     assert.ok(cols[0].querySelector('.ut-sounds'));
     assert.ok(cols[1].querySelector('#ut-voice'));
-    assert.ok(cols[1].querySelector('.ut-master'));
+    assert.ok(cols[1].querySelector('.ut-voice-volume'));
+    assert.ok(cols[1].querySelector('.ut-sound-volume'));
     assert.equal(cols[1].querySelector('.ut-note')?.textContent, SOUND_NOTE);
     done();
   });
@@ -1562,7 +1554,7 @@ describe('painel de ajustes (P2): foco, setas, rolagem e destroy', () => {
     done();
   });
 
-  test('abrir o painel, trocar de aba e ligar um som recentralizam a palavra que ficou atrás do cartão', async () => {
+  test('abrir o painel e trocar de aba recentralizam a palavra que ficou atrás do cartão; escolher um som não', async () => {
     const { q, done } = await mountTab();
     await frame(); // a rolagem da montagem passa antes dos falsos
     const scroller = q('.ut-scroll') as HTMLElement & { scrollTo: (o: ScrollToOptions) => void };
@@ -1589,7 +1581,7 @@ describe('painel de ajustes (P2): foco, setas, rolagem e destroy', () => {
     calls.length = 0;
     click(q('.ut-sound-toggle[data-id=chuva]'));
     await frame();
-    assert.equal(calls.length, 1, 'ligar um som (o cartão cresce) recentraliza');
+    assert.deepEqual(calls, [], 'escolher um som não muda a altura do cartão (desde a F9 não há volume por camada)');
 
     // Fechado, a mesma palavra está dentro da faixa: nada rola.
     keydown('Escape');
@@ -1743,7 +1735,7 @@ describe('contraste das ilhas (pretas em qualquer tema)', () => {
       ['texto sobre o acento (play, velocidade escolhida)', v['--isl-on-accent'], v['--isl-accent']],
       ['texto/botão da ilha', v['--isl-text'], v['--isl-raised']],
       ['secundário/botão da ilha', v['--isl-muted'], v['--isl-raised']],
-      ['escolhido no painel (tema, fonte, som ligado)', v['--isl-on-text'], v['--isl-on']],
+      ['escolhido no painel (fonte, som que toca)', v['--isl-on-text'], v['--isl-on']],
       ['aba selecionada', v['--isl-bg'], v['--isl-text']],
       ['"indisponível" num som ligado (currentColor)', v['--isl-on-text'], v['--isl-on']],
     ];
@@ -1771,7 +1763,7 @@ describe('contraste das ilhas (pretas em qualquer tema)', () => {
       assert.match(m[2], /color:currentColor/);
       assert.doesNotMatch(m[2], /--isl-muted/);
     }
-    const selected = /\.ut-drawer \.ut-theme\[aria-pressed="true"\],[^{]*\{([^}]*)\}/.exec(READER_CSS)?.[1] ?? '';
+    const selected = /\.ut-drawer \.ut-font\[aria-pressed="true"\],[^{]*\{([^}]*)\}/.exec(READER_CSS)?.[1] ?? '';
     assert.match(selected, /color:var\(--isl-on-text\)/, 'o currentColor do som ligado é o --isl-on-text');
   });
 
@@ -1791,5 +1783,199 @@ describe('contraste das ilhas (pretas em qualquer tema)', () => {
   test('painel de ajustes: botões de fonte com o texto centralizado', () => {
     const rule = /\.ut-drawer \.ut-font\{([^}]*)\}/.exec(READER_CSS)?.[1] ?? '';
     assert.match(rule, /text-align:center/);
+  });
+});
+
+// ---------------------------------------------------------------- F9: tema como amostra, ranges da ilha, volumes
+
+describe('tema: o tile é a amostra (F9)', () => {
+  const css = READER_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = (sel: string): string => {
+    const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|\\})\\s*${esc}\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+  };
+
+  test('sem amostra redonda: o botão tem o fundo e o texto do tema, "Aa" e o nome dentro', async () => {
+    await flushPending();
+    saved.delete('settings');
+    const host = dom.document.createElement('div');
+    dom.document.body.appendChild(host);
+    const h = await mountReader(host, article(['One two three.']));
+    const tiles = [...host.querySelectorAll('.ut-theme')] as HTMLElement[];
+    assert.equal(tiles.length, 4);
+    assert.equal(host.querySelector('.ut-swatch'), null, 'a amostra redonda saiu');
+    for (const [i, id] of THEME_IDS.entries()) {
+      const t = tiles[i];
+      assert.equal(t.style.getPropertyValue('background'), THEMES[id].vars['--bg']);
+      assert.equal(t.style.getPropertyValue('color'), THEMES[id].vars['--text']);
+      assert.equal(t.querySelector('.ut-theme-aa')?.textContent, 'Aa');
+      assert.equal(t.querySelector('.ut-theme-aa')?.getAttribute('aria-hidden'), 'true');
+      assert.equal(t.querySelector('.ut-theme-name')?.textContent, THEMES[id].name);
+      assert.equal(t.getAttribute('aria-label'), `Tema ${THEMES[id].name}`);
+    }
+    const pressed = () => tiles.filter((t) => t.getAttribute('aria-pressed') === 'true').map((t) => t.dataset.id);
+    assert.deepEqual(pressed(), ['sepia']);
+    click(tiles[0]);
+    assert.deepEqual(pressed(), ['papel']);
+    h.destroy();
+    host.remove();
+    await flushPending();
+    saved.delete('settings');
+  });
+
+  test('CSS: contorno fino --isl-line, anel de 2 px --isl-accent por fora no escolhido, tamanho e grade de antes', () => {
+    assert.doesNotMatch(css, /\.ut-swatch/);
+    const tile = rule('.ut-drawer .ut-theme');
+    assert.match(tile, /height:60px/);
+    assert.match(tile, /border:1px solid var\(--isl-line\)/, 'o Noite não some no cartão preto');
+    assert.doesNotMatch(tile, /background/, 'o fundo é o do tema, inline');
+    const on = rule('.ut-drawer .ut-theme[aria-pressed="true"],.ut-drawer .ut-theme[aria-pressed="true"]:hover');
+    assert.match(on, /box-shadow:0 0 0 2px var\(--isl-accent\)/, 'anel por fora (sem inset)');
+    assert.doesNotMatch(on, /background|color:/, 'escolher não troca as cores da amostra');
+    assert.match(rule('.ut-drawer .ut-themes'), /grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
+    assert.match(rule('.ut-drawer .ut-theme-aa'), /font-family:'Undertone Literata'/);
+    assert.match(READER_CSS, /@media \(max-width:419px\)\{[\s\S]*?\.ut-drawer \.ut-theme\{height:56px\}/);
+    // o --isl-on (escolhido da fonte e do som) não pinta o tema
+    const shared = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[2].includes('var(--isl-on)'));
+    for (const m of shared) assert.doesNotMatch(m[1], /\.ut-theme/, m[1]);
+  });
+
+  test('contraste: "Aa" e o nome (texto do tema sobre o fundo do tema) ≥ 4,5:1 nos 4 temas', () => {
+    for (const id of THEME_IDS) {
+      const v = THEMES[id].vars;
+      const c = contrast(channels(v['--text']), channels(v['--bg']));
+      assert.ok(c >= 4.5, `${id}: ${c.toFixed(2)}:1`);
+    }
+  });
+
+  test('contorno: o --isl-line separa o Noite do cartão mais do que o fundo dele sozinho', () => {
+    const card = channels(ISLAND_VARS['--isl-bg']);
+    assert.ok(contrast(channels(ISLAND_VARS['--isl-line']), card) > contrast(channels(THEMES.noite.vars['--bg']), card));
+  });
+});
+
+describe('ranges no estilo da ilha (F9)', () => {
+  const css = READER_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = (sel: string): string => {
+    const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|\\})\\s*${esc}\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+  };
+  const R = '.ut-drawer input[type=range]';
+
+  test('appearance none, caixa de 24 px (área de toque), sem accent-color', () => {
+    const box = rule(R);
+    assert.match(box, /-webkit-appearance:none/);
+    assert.match(box, /(?:^|;)appearance:none/);
+    assert.match(box, /height:24px/);
+    assert.match(box, /--fill:0/, 'tem valor de partida');
+    assert.doesNotMatch(css, /accent-color/, 'o desenho é nosso, não o do navegador');
+  });
+
+  test('trilho de 6 px, raio 3, --isl-line, preenchido até o centro da bolinha pelo --fill em --isl-accent', () => {
+    const track = rule(`${R}::-webkit-slider-runnable-track`);
+    assert.match(track, /height:6px/);
+    assert.match(track, /border-radius:3px/);
+    assert.match(track, /linear-gradient\(to right,var\(--isl-accent\) 0 calc\(9px \+ \(100% - 18px\) \* var\(--fill\)\),var\(--isl-line\) 0\)/);
+  });
+
+  test('bolinha de 18 px --isl-text com sombra leve, centrada no trilho; anel --isl-accent no :focus-visible', () => {
+    const thumb = rule(`${R}::-webkit-slider-thumb`);
+    assert.match(thumb, /-webkit-appearance:none/);
+    assert.match(thumb, /width:18px/);
+    assert.match(thumb, /height:18px/);
+    assert.match(thumb, /margin-top:-6px/, '(6 − 18) / 2');
+    assert.match(thumb, /border-radius:50%/);
+    assert.match(thumb, /background:var\(--isl-text\)/);
+    assert.match(thumb, /box-shadow:0 1px 3px/);
+    const focus = rule(`${R}:focus-visible::-webkit-slider-thumb`);
+    assert.match(focus, /0 0 0 4px var\(--isl-accent\)/);
+    assert.match(rule(`${R}:focus-visible`), /outline:none/, 'o anel vai na bolinha, não na caixa');
+  });
+
+  test('cabeçalho numa linha: rótulo à esquerda, valor à direita', () => {
+    assert.match(rule('.ut-drawer .ut-range-head'), /display:flex/);
+    assert.match(rule('.ut-drawer .ut-range-label'), /flex:1/);
+    assert.match(rule('.ut-drawer .ut-range-value'), /flex:none/);
+  });
+
+  test('a bolinha e o preenchimento ≥ 3:1 contra o cartão e o trilho (componente de interface)', () => {
+    const v = ISLAND_VARS;
+    assert.ok(contrast(channels(v['--isl-text']), channels(v['--isl-bg'])) >= 3);
+    assert.ok(contrast(channels(v['--isl-accent']), channels(v['--isl-line'])) >= 3);
+  });
+});
+
+describe('volumes na aba Som (F9)', () => {
+  async function mountWith(settings: Record<string, unknown> | null) {
+    await flushPending();
+    saved.delete('settings');
+    if (settings) saved.set('settings', settings);
+    const host = dom.document.createElement('div');
+    dom.document.body.appendChild(host);
+    const h = await mountReader(host, article(['One two three.']));
+    const q = (sel: string) => host.querySelector(sel) as HTMLElement;
+    return { host, q, done: async () => { h.destroy(); host.remove(); await flushPending(); saved.delete('settings'); } };
+  }
+  const input = (node: HTMLElement, v: number) => {
+    const i = node.querySelector('input') as HTMLInputElement;
+    i.value = String(v);
+    i.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  };
+
+  test('volume da voz: narrator.setVolume(v/100) na montagem e ao mexer; grava voiceVolume', async () => {
+    const calls: number[] = [];
+    const undo = spyOn(Narrator.prototype, 'setVolume', (orig, self, args) => (calls.push(args[0] as number), orig.apply(self, args)));
+    try {
+      const { q, done } = await mountWith({ voiceVolume: 40 });
+      assert.deepEqual(calls, [0.4], 'a preferência salva chega ao narrador');
+      assert.equal(q('.ut-voice-volume .ut-range-value').textContent, '40%');
+      input(q('.ut-voice-volume'), 75);
+      assert.deepEqual(calls, [0.4, 0.75]);
+      await flushPending();
+      assert.equal((saved.get('settings') as { voiceVolume: number }).voiceVolume, 75);
+      await done();
+    } finally {
+      undo();
+    }
+  });
+
+  test('som ambiente sem som escolhido: guarda o volume, não liga som nem cria o áudio', async () => {
+    const log: string[] = [];
+    const undos = [
+      spyOn(Ambience.prototype, 'start', () => (log.push('start'), Promise.resolve())),
+      spyOn(Ambience.prototype, 'setSound', (orig, self, args) => (log.push(`setSound(${String(args[0])})`), orig.apply(self, args))),
+      spyOn(Ambience.prototype, 'setVolume', (orig, self, args) => (log.push(`setVolume(${String(args[0])})`), orig.apply(self, args))),
+    ];
+    try {
+      const { q, done } = await mountWith(null);
+      assert.deepEqual(log, ['setVolume(57)', 'setSound(null)'], 'montagem: o volume, depois o som (nenhum)');
+      log.length = 0;
+      const range = q('.ut-sound-volume');
+      assert.equal((range.querySelector('input') as HTMLInputElement).disabled, false, 'habilitado mesmo sem som');
+      input(range, 30);
+      assert.deepEqual(log, ['setVolume(30)'], 'nem setSound nem start');
+      assert.equal(q('.ut-soundbtn-text').textContent, 'Sem som');
+      click(q('.ut-sound-toggle[data-id=vento]'));
+      assert.deepEqual(log, ['setVolume(30)', 'setSound(vento)', 'start'], 'o som escolhido liga com o volume já guardado');
+      log.length = 0;
+      input(range, 35);
+      assert.deepEqual(log, ['setVolume(35)'], 'o áudio já subiu: só o volume');
+      await flushPending();
+      const s = saved.get('settings') as Record<string, unknown>;
+      assert.equal(s.soundVolume, 35);
+      assert.equal(s.sound, 'vento');
+      await done();
+    } finally {
+      for (const u of undos) u();
+    }
+  });
+
+  test('preferência antiga com várias camadas abre com um som só e o volume convertido', async () => {
+    const { q, host, done } = await mountWith({ ambientVolume: 60, layers: { chuva: { on: true, volume: 55 }, ondas: { on: true, volume: 80 } } });
+    const pressed = [...host.querySelectorAll('.ut-sound-toggle[aria-pressed="true"]')].map((b) => (b as HTMLElement).dataset.id);
+    assert.deepEqual(pressed, ['chuva']);
+    assert.equal(q('.ut-sound-volume .ut-range-value').textContent, '57%');
+    assert.equal(q('.ut-voice-volume .ut-range-value').textContent, '100%');
+    await done();
   });
 });
