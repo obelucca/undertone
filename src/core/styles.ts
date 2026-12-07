@@ -1,8 +1,7 @@
-// CSS do leitor. Vai por adoptedStyleSheets (no shadow root do overlay ou no document da aba), com
-// <style> de reserva. Regras que valem nos dois modos:
-// - as variáveis de tema moram na .ut-root (`:root` não casa dentro do shadow root);
-// - nada de `rem` (apontaria para o <html> do site); tudo em px, em, % ou vh;
-// - a .ut-root fixa as propriedades herdadas, porque a herança atravessa o shadow root;
+// CSS do leitor. Vai por adoptedStyleSheets no document da reader.html, com <style> de reserva.
+// - as variáveis de tema moram na .ut-root (o tema troca só nela);
+// - tudo em px, em, % ou vh;
+// - a .ut-root fixa as propriedades herdadas: o leitor não depende do que está acima dele;
 // - no texto, só a opacidade tem transição: tamanho animado faria a conta de centralizar errar.
 import { UI_FONT } from './themes.ts';
 
@@ -15,11 +14,11 @@ export const ISLAND_VARS = {
   '--isl-text': '#E4E4E7',
   '--isl-muted': '#A0A0A8',
   '--isl-line': '#2A2B30',
-  /** Botão de dentro da ilha (o do som, os sons do painel) e hover. */
+  /** Botão de dentro da ilha e do painel de ajustes (o do som, tema, fonte, sons, abas) e hover. */
   '--isl-raised': '#1E1F24',
   '--isl-accent': '#8FA8E0',
   '--isl-on-accent': '#14181F',
-  /** Som ligado no painel da ilha. */
+  /** Escolhido no painel de ajustes (tema, fonte, som ligado). */
   '--isl-on': '#2E3B5E',
   '--isl-on-text': '#FFFFFF',
   '--isl-shadow': '0 10px 30px rgba(0,0,0,.55),0 0 0 1px #2A2B30',
@@ -34,7 +33,6 @@ export const ISLAND_CLEARANCE_PX = 112;
 const ISLAND_CSS_VARS = Object.entries(ISLAND_VARS).map(([k, v]) => `${k}:${v};`).join('');
 
 export const READER_CSS = `
-:host{all:initial;display:block;position:fixed;inset:0;z-index:2147483647}
 .ut-root{
   --font:'Undertone Literata',Georgia,serif;--size:22px;--lh:1.7;--width:720px;
   position:relative;display:flex;flex-direction:column;width:100%;height:100%;overflow:hidden;
@@ -55,19 +53,13 @@ export const READER_CSS = `
 .ut-ico svg{width:100%;height:100%;display:block}
 .ut-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 
-/* ---------------------------------------------------------------- cabeçalho */
-.ut-header{height:56px;flex:none;display:flex;align-items:center;gap:16px;padding:0 20px;border-bottom:1px solid var(--line)}
+/* ---------------------------------------------------------------- cabeçalho: só marca e título */
+.ut-header{height:56px;flex:none;display:flex;align-items:center;gap:16px;padding:0 20px}
 .ut-brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px;flex:none}
 .ut-brand .ut-ico{width:22px;height:22px;color:var(--accent)}
 .ut-doc-title{flex:1;min-width:0;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ut-hbtn{display:flex;align-items:center;gap:6px;height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--line);flex:none;white-space:nowrap}
-.ut-hbtn .ut-ico{width:16px;height:16px}
-.ut-hbtn[aria-expanded="true"]{background:var(--sentence)}
-.ut-hbtn:hover{background:var(--chip)}
-.ut-hbtn[aria-expanded="true"]:hover{background:var(--sentence)}
-.ut-hbtn.ut-icon-only{width:36px;padding:0;justify-content:center}
 
-/* ---------------------------------------------------------------- corpo: texto + gaveta */
+/* ---------------------------------------------------------------- corpo: texto */
 .ut-body{flex:1;min-height:0;display:flex;position:relative}
 .ut-scroll{flex:1;min-width:0;height:100%;overflow:auto;padding:0 32px;overscroll-behavior:contain;scroll-padding-bottom:${ISLAND_CLEARANCE_PX}px}
 .ut-text{max-width:var(--width);margin:0 auto;padding:28vh 0 max(50vh,120px);font-family:var(--font);font-size:var(--size);line-height:var(--lh);color:var(--text)}
@@ -97,44 +89,6 @@ export const READER_CSS = `
 /* Karaokê: palavra lida e frase terminada (com a pontuação solta dela, fora de .ut-w) em --text. */
 .ut-root.ut-focus .ut-text .ut-b.on .ut-w.read,.ut-root.ut-focus .ut-text .ut-b.on .ut-s.read{color:var(--text)}
 
-/* ---------------------------------------------------------------- gaveta (painel centralizado) */
-.ut-drawer{flex:none;width:340px;height:100%;overflow:auto;padding:24px 24px 32px;background:var(--surface);border-left:1px solid var(--line);text-align:center}
-.ut-panel{display:flex;flex-direction:column;align-items:center;gap:22px}
-.ut-drawer h2{margin:0;font-size:16px;font-weight:600;line-height:1.3;text-align:center}
-.ut-group{width:100%;display:flex;flex-direction:column;align-items:center;gap:10px}
-.ut-sec{display:block;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0;text-align:center}
-.ut-themes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;width:100%}
-.ut-theme{height:72px;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:12px;text-align:center}
-.ut-theme:hover{background:var(--chip)}
-.ut-theme[aria-pressed="true"]{background:var(--chip);box-shadow:inset 0 0 0 2px var(--accent);font-weight:600}
-.ut-swatch{width:36px;height:36px;border-radius:10px;box-shadow:0 0 0 1px var(--line);display:grid;place-items:center;font-family:'Undertone Literata',Georgia,serif;font-size:14px;font-weight:400}
-.ut-theme-name{display:block;text-align:center}
-.ut-fonts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%}
-.ut-root .ut-font{height:44px;border-radius:10px;background:var(--chip);font-size:15px;text-align:center;justify-content:center;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ut-font[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--accent)}
-.ut-ranges{width:100%;display:flex;flex-direction:column;gap:14px}
-.ut-range{width:100%;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:13px}
-.ut-range-label{text-align:center}
-.ut-root input[type=range]{width:100%;accent-color:var(--accent);background:transparent}
-.ut-switch{width:100%;display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;border:1px solid var(--line);text-align:left}
-.ut-switch-text{flex:1;min-width:0}
-.ut-switch-title{display:block;font-size:13px;font-weight:600}
-.ut-switch-desc{display:block;font-size:12px;color:var(--muted);margin-top:2px}
-.ut-track{width:44px;height:26px;border-radius:999px;background:var(--line);position:relative;flex:none}
-.ut-knob{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:999px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25)}
-.ut-switch[aria-checked="true"] .ut-track{background:var(--accent)}
-.ut-switch[aria-checked="true"] .ut-knob{left:21px;background:var(--on-accent)}
-.ut-select{width:100%;height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--chip);color:var(--text);font-size:14px;text-align:center;text-align-last:center}
-.ut-voice-hint{font-size:12px;color:var(--muted);margin:0}
-.ut-sounds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%}
-.ut-sound-toggle{height:72px;border-radius:14px;background:var(--chip);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:0 4px;font-size:12px;text-align:center}
-.ut-sound-toggle .ut-ico{width:20px;height:20px;color:var(--muted)}
-.ut-sound-toggle[aria-pressed="true"]{background:var(--sentence);box-shadow:inset 0 0 0 2px var(--accent);font-weight:600}
-.ut-sound-toggle[aria-pressed="true"] .ut-ico{color:var(--accent)}
-.ut-sound-state{font-size:11px;line-height:1;color:var(--muted);font-weight:400}
-.ut-sound-state:empty{display:none}
-.ut-drawer .ut-note{margin:0;font-size:12px;color:var(--muted);line-height:1.45;text-align:center}
-
 /* ---------------------------------------------------------------- ilhas (opção C) */
 /* Sempre pretas, em qualquer tema: tokens próprios, não os do tema. */
 .ut-dock{
@@ -145,7 +99,9 @@ export const READER_CSS = `
 }
 .ut-dock>*{pointer-events:auto}
 .ut-dock :focus-visible{outline-color:var(--isl-accent)}
-.ut-isl-wrap{position:relative;min-width:0;display:flex;transition:opacity .2s ease,transform .2s ease}
+/* max-width: sem ele a ilha teria ao menos o min-content (o texto inteiro do som, que não quebra) e vazaria
+   da tela; com ele, a ilha encolhe com a coluna e o texto do som ganha reticências. */
+.ut-isl-wrap{position:relative;min-width:0;max-width:100%;display:flex;transition:opacity .2s ease,transform .2s ease}
 .ut-isl-wrap-left{justify-self:end;transform-origin:right center}
 .ut-isl-wrap-right{justify-self:start;transform-origin:left center}
 .ut-island{background:var(--isl-bg);color:var(--isl-text);box-shadow:var(--isl-shadow);display:flex;align-items:center}
@@ -182,6 +138,10 @@ export const READER_CSS = `
 .ut-soundbtn.on .ut-ico{color:var(--isl-accent)}
 .ut-soundbtn[aria-expanded="true"]{box-shadow:inset 0 0 0 1px var(--isl-accent)}
 .ut-soundbtn-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+/* "Aa": abre o painel de ajustes; aceso enquanto ele está aberto (qualquer aba). */
+.ut-lookbtn{width:40px;height:40px;border-radius:20px;flex:none;display:grid;place-items:center;text-align:center;font-family:'Undertone Literata',Georgia,serif;font-size:14px;font-weight:600;line-height:1}
+.ut-lookbtn:hover{background:var(--isl-raised)}
+.ut-lookbtn[aria-expanded="true"],.ut-lookbtn[aria-expanded="true"]:hover{background:var(--isl-text);color:var(--isl-bg)}
 
 /* Painéis: abrem para cima, ancorados na ilha. */
 .ut-pop:focus{outline:none}
@@ -196,18 +156,54 @@ export const READER_CSS = `
 .ut-rate{height:36px;min-width:72px;padding:0 12px;border-radius:18px;font-size:13px;font-weight:600;text-align:center}
 .ut-rate:hover{background:var(--isl-raised)}
 .ut-rate[aria-pressed="true"]{background:var(--isl-accent);color:var(--isl-on-accent)}
-.ut-pop-sound{right:0;width:320px;display:flex;flex-direction:column;gap:10px}
-.ut-pop-sounds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-.ut-pop-sound-toggle{height:36px;border-radius:18px;background:var(--isl-raised);font-size:12px;text-align:center;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ut-pop-sound-toggle[aria-pressed="true"]{background:var(--isl-on);color:var(--isl-on-text);box-shadow:inset 0 0 0 1px var(--isl-accent)}
-.ut-pop-sound-toggle.ut-unavailable{text-decoration:line-through}
-.ut-pop-sound-note{margin:0;font-size:12px;color:var(--isl-text);text-align:center}
-.ut-sound-toggle[aria-busy="true"]::after,.ut-pop-sound-toggle[aria-busy="true"]::after{content:'';display:inline-block;width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.7;animation:ut-busy 1s ease-in-out infinite alternate}
-.ut-pop-sound-toggle[aria-busy="true"]::after{margin-left:6px;vertical-align:middle}
+
+/* ---------------------------------------------------------------- painel de ajustes (prancha P2) */
+/* Cartão que sobe das ilhas, dentro da .ut-dock: só tokens --isl-*, nunca as variáveis do tema.
+   Altura máxima: a tela menos 230 px. Embaixo ficam 100 (ilhas a 24 + 64 + 12 de respiro); em cima, 130:
+   o aviso (L10) em 72 px, com ~30 de altura, e uma linha de texto acima do cartão. */
+.ut-drawer{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(100% + 12px);z-index:2;width:640px;max-width:calc(100% - 32px);max-height:calc(100vh - 230px);overflow:auto;overscroll-behavior:contain;border-radius:32px;padding:16px 22px 20px;display:flex;flex-direction:column;gap:16px;background:var(--isl-bg);color:var(--isl-text);box-shadow:0 14px 40px rgba(0,0,0,.6),0 0 0 1px var(--isl-line);text-align:center}
+.ut-drawer:focus{outline:none}
+.ut-drawer .ut-tabs{align-self:center;flex:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;width:260px;padding:4px;border-radius:20px;background:var(--isl-raised)}
+.ut-drawer .ut-tab{height:32px;border-radius:16px;font-size:13px;text-align:center;color:var(--isl-text)}
+.ut-drawer .ut-tab[aria-selected="true"]{background:var(--isl-text);color:var(--isl-bg);font-weight:600}
+.ut-drawer .ut-panel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;text-align:center}
+.ut-drawer .ut-col{display:flex;flex-direction:column;gap:14px;min-width:0}
+.ut-drawer .ut-group{width:100%;display:flex;flex-direction:column;align-items:center;gap:8px}
+.ut-drawer .ut-sec{display:block;margin:0;font-size:11px;font-weight:400;letter-spacing:.08em;text-transform:uppercase;color:var(--isl-muted);text-align:center}
+.ut-drawer .ut-themes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;width:100%}
+.ut-drawer .ut-theme{height:60px;border-radius:16px;background:var(--isl-raised);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11px;text-align:center}
+.ut-drawer .ut-swatch{width:28px;height:28px;border-radius:14px;box-shadow:0 0 0 1px var(--isl-line);display:grid;place-items:center;font-family:'Undertone Literata',Georgia,serif;font-size:12px;font-weight:400}
+.ut-drawer .ut-theme-name{display:block;text-align:center}
+.ut-drawer .ut-fonts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%}
+.ut-drawer .ut-font{height:38px;border-radius:19px;background:var(--isl-raised);font-size:14px;text-align:center;justify-content:center;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ut-drawer .ut-ranges{width:100%;display:flex;flex-direction:column;gap:10px}
+.ut-drawer .ut-range{width:100%;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:12px}
+.ut-drawer .ut-range-label{text-align:center}
+.ut-drawer input[type=range]{width:100%;accent-color:var(--isl-accent);background:transparent}
+.ut-drawer .ut-switch{width:100%;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;border-radius:18px;background:var(--isl-raised);text-align:left}
+.ut-drawer .ut-switch-text{flex:1;min-width:0}
+.ut-drawer .ut-switch-title{display:block;font-size:12px;font-weight:600}
+.ut-drawer .ut-track{width:40px;height:24px;border-radius:12px;background:var(--isl-line);position:relative;flex:none}
+.ut-drawer .ut-knob{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:9px;background:var(--isl-text)}
+.ut-drawer .ut-switch[aria-checked="true"] .ut-track{background:var(--isl-accent)}
+.ut-drawer .ut-switch[aria-checked="true"] .ut-knob{left:19px;background:var(--isl-bg)}
+.ut-drawer .ut-select{width:100%;height:40px;padding:0 12px;border-radius:20px;border:1px solid var(--isl-line);background:var(--isl-raised);color:var(--isl-text);font-size:13px;text-align:center;text-align-last:center}
+.ut-drawer .ut-voice-hint{font-size:12px;color:var(--isl-muted);margin:0}
+.ut-drawer .ut-sounds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%}
+.ut-drawer .ut-sound-toggle{height:64px;border-radius:16px;background:var(--isl-raised);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:0 4px;font-size:12px;text-align:center}
+.ut-drawer .ut-sound-toggle .ut-ico{width:18px;height:18px;color:var(--isl-muted)}
+.ut-drawer .ut-sound-toggle[aria-pressed="true"] .ut-ico{color:var(--isl-accent)}
+.ut-drawer .ut-sound-state{font-size:11px;line-height:1;color:var(--isl-muted);font-weight:400}
+.ut-drawer .ut-sound-state:empty{display:none}
+/* Ligado, o fundo é --isl-on: o secundário cairia para ~4,4:1. O "indisponível" vai na cor do texto. */
+.ut-drawer .ut-sound-toggle[aria-pressed="true"] .ut-sound-state{color:currentColor}
+.ut-drawer .ut-note{margin:0;font-size:12px;color:var(--isl-muted);line-height:1.45;text-align:center}
+/* Escolhido (tema, fonte, som ligado): fundo --isl-on, texto branco e anel do acento. */
+.ut-drawer .ut-theme[aria-pressed="true"],.ut-drawer .ut-font[aria-pressed="true"],.ut-drawer .ut-sound-toggle[aria-pressed="true"]{background:var(--isl-on);color:var(--isl-on-text);box-shadow:inset 0 0 0 1px var(--isl-accent)}
+.ut-drawer .ut-theme:hover,.ut-drawer .ut-font:hover,.ut-drawer .ut-sound-toggle:hover,.ut-drawer .ut-switch:hover,.ut-drawer .ut-tab:hover{box-shadow:inset 0 0 0 1px var(--isl-line)}
+.ut-drawer .ut-theme[aria-pressed="true"]:hover,.ut-drawer .ut-font[aria-pressed="true"]:hover,.ut-drawer .ut-sound-toggle[aria-pressed="true"]:hover{box-shadow:inset 0 0 0 1px var(--isl-accent)}
+.ut-drawer .ut-sound-toggle[aria-busy="true"]::after{content:'';display:inline-block;width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.7;animation:ut-busy 1s ease-in-out infinite alternate}
 @keyframes ut-busy{from{opacity:.25}to{opacity:.9}}
-.ut-fundo{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--isl-muted)}
-.ut-root .ut-fundo input[type=range]{flex:1;width:auto;min-width:0;accent-color:var(--isl-accent)}
-.ut-fundo-value{color:var(--isl-text);min-width:3.2em;text-align:right}
 
 /* Compacto: tocando e longe. As laterais somem e o centro vira só o play com o anel em volta.
    Nada sai da ordem do Tab: um foco de teclado nas ilhas desfaz o compacto. */
@@ -216,28 +212,44 @@ export const READER_CSS = `
 .ut-root.ut-compact .ut-tbtn{width:0;opacity:0;pointer-events:none}
 .ut-root.ut-compact .ut-ring-big{opacity:1}
 
-/* Aviso (L10): logo acima das ilhas. */
+/* Aviso (L10): logo acima das ilhas. Com o painel de ajustes aberto (que ocupa esse lugar), no alto da
+   tela; nenhum ancestral da .ut-dock tem transform, então o fixed é relativo à janela. */
 .ut-notice{position:absolute;left:50%;bottom:calc(100% + 14px);transform:translateX(-50%);max-width:calc(100% - 48px);padding:6px 14px;border-radius:999px;background:var(--chip);color:var(--text);font-size:13px;text-align:center;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.18)}
 .ut-notice:empty{display:none}
+.ut-root.ut-drawer-open .ut-notice{position:fixed;top:72px;bottom:auto;z-index:3}
+/* Com o painel aberto, o fim do artigo também precisa poder subir até a área acima do cartão. */
+.ut-root.ut-drawer-open .ut-text{padding-bottom:100vh}
 
-@media (min-width:900px){
-  /* Gaveta encostada: as ilhas centralizam no espaço do texto, sem passar por baixo dela. */
-  .ut-root.ut-drawer-open .ut-dock{right:340px}
+/* O rótulo do botão do som só aparece quando cabe inteiro. Referência: "Floresta + 1" (63 px a 12 px; os
+   nomes sozinhos e "Sem som" são menores). A ilha da direita pede então
+     padding 8 + 8 + velocidade 50 ("0,9×" 25 + 12 + 12) + 4 + som (14 + ícone 14 + 6 + 64 + 14 = 112)
+     + 4 + "Aa" 40 = 226 px,
+   e a coluna 1fr ao lado do transporte (240) tem (largura − 32 − 240 − 20) / 2 a partir de 700 px
+   (padding 16, gap 10): 226 pede 744 px. Abaixo de 700 (padding 8, gap 6) seria (largura − 268) / 2,
+   que só chega a 226 em 720 px: também não cabe. Então abaixo de 744 px fica só o ícone; o aria-label
+   continua com o resumo inteiro. */
+@media (max-width:743px){
+  .ut-soundbtn-text{display:none}
 }
-@media (max-width:899px){
-  .ut-drawer{position:absolute;top:0;right:0;bottom:0;max-width:calc(100% - 24px);z-index:2;box-shadow:0 16px 40px rgba(0,0,0,.28)}
+
+@media (max-width:671px){
+  .ut-drawer{width:calc(100% - 32px)}
+}
+@media (max-width:639px){
+  /* Uma coluna: Aparência = tema, fonte, ranges, foco; Som = grade, depois voz e volumes. Rola dentro do cartão. */
+  .ut-drawer .ut-panel{grid-template-columns:minmax(0,1fr);gap:14px}
 }
 @media (max-width:699px){
-  .ut-hbtn .ut-label{display:none}
-  .ut-hbtn{width:36px;padding:0;justify-content:center}
   .ut-header{gap:10px;padding:0 12px}
   .ut-scroll{padding:0 20px}
   .ut-dock{bottom:16px;gap:6px;padding:0 8px}
   .ut-isl-progress{padding:0 14px 0 10px}
   .ut-soundbtn{max-width:120px}
 }
-@media (max-width:540px){
-  /* Sem folga para centralizar só o do meio: o conjunto todo centraliza. */
+@media (max-width:599px){
+  /* Sem folga para centralizar só o do meio (com o "Aa", a ilha da direita pede ≥ 162 px, e a coluna
+     1fr só chega a isso a partir de 592 px): o conjunto todo centraliza. Aqui ele mede
+     56 + 208 + 154 (padding 16 + velocidade 50 + 4 + som 40 + 4 + "Aa" 40) + 12 = 430 px. */
   .ut-dock{grid-template-columns:auto auto auto;justify-content:center}
   .ut-isl-lines,.ut-soundbtn-text{display:none}
   .ut-isl-progress{padding:0 10px}
@@ -247,14 +259,9 @@ export const READER_CSS = `
   /* A ilha da esquerda fica perto da borda: a confirmação do salto cresce para a direita. */
   .ut-jump{left:0;right:auto}
 }
-@media (max-width:419px){
-  /* Telas de 360 px: 344 px úteis (padding 8 + 8). A conta, com gap 6 entre as ilhas (2 × 6 = 12):
-     esquerda  = anel 36 + padding 8 + 8                                  =  52
-     centro    = play 40 + 4 botões × 30 + 4 gaps × 2 + padding 6 + 6     = 180
-     direita   = padding 6 + 6 + velocidade (8 + ~26 do "1,2×" + 8 = 42)
-                 + gap 4 + som só com ícone (11 + 14 + 11 = 36)           =  94
-     total     = 52 + 180 + 94 + 12                                       = 338 ≤ 344
-     A velocidade fica: ela não está na gaveta nem tem atalho. */
+@media (max-width:459px){
+  /* Ilhas encolhidas. Entre 420 e 459 px (404 a 443 úteis), com o som ainda à vista, a conta dá
+     52 + 180 + 138 (padding 12 + velocidade 42 + 4 + som 36 + 4 + "Aa" 40) + 12 = 382 ≤ 404. */
   .ut-isl-progress{padding:0 8px}
   .ut-isl-transport{padding:0 6px}
   .ut-tbtn{width:30px;height:30px}
@@ -263,9 +270,23 @@ export const READER_CSS = `
   .ut-ratebtn{padding:0 8px}
   .ut-soundbtn{padding:0 11px}
 }
+@media (max-width:419px){
+  /* Telas de 360 px: 344 px úteis (padding 8 + 8). A conta, com gap 6 entre as ilhas (2 × 6 = 12):
+     esquerda  = anel 36 + padding 8 + 8                                  =  52
+     centro    = play 40 + 4 botões × 30 + 4 gaps × 2 + padding 6 + 6     = 180
+     direita   = padding 6 + 6 + velocidade (8 + ~26 do "1,2×" + 8 = 42)
+                 + gap 4 + "Aa" 40                                         =  98
+     total     = 52 + 180 + 98 + 12                                       = 342 ≤ 344
+     O botão do som sai: o "Aa" fica no lugar e o som está na aba Som do painel. A velocidade fica: ela
+     não está no painel nem tem atalho. */
+  .ut-soundbtn{display:none}
+  .ut-drawer{width:calc(100% - 16px);max-width:calc(100% - 16px);border-radius:24px;padding:14px}
+  .ut-drawer .ut-tabs{width:100%}
+  .ut-drawer .ut-theme{height:56px}
+}
 @media (prefers-reduced-motion:reduce){
   .ut-text .ut-b,.ut-text .ut-meta{transition:none}
   .ut-isl-wrap,.ut-tbtn,.ut-ring-big{transition:none}
-  .ut-sound-toggle[aria-busy="true"]::after,.ut-pop-sound-toggle[aria-busy="true"]::after{animation:none}
+  .ut-drawer .ut-sound-toggle[aria-busy="true"]::after{animation:none}
 }
 `;

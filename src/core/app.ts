@@ -1,5 +1,5 @@
-// A tela do leitor: monta cabeçalho, texto (opção B), gaveta (opção A, centralizada) e o controlador em
-// três ilhas (opção C, "ilha partida"), e liga texto, voz e som. Os dois modos (aba e sobre a página) usam a mesma montagem.
+// A tela do leitor (reader.html, aba própria): monta cabeçalho, texto (opção B), o controlador em três
+// ilhas (opção C, "ilha partida") e o painel de ajustes que sobe delas (prancha P2), e liga texto, voz e som.
 // Nada do artigo entra por innerHTML: o texto vem do render (textContent) e dos rótulos via dom.ts.
 import { Ambience } from './ambience.ts';
 import { el, icon, setIcon, svgEl } from './dom.ts';
@@ -15,20 +15,7 @@ import { SOUNDS } from './sounds.ts';
 import type { SoundStatus } from './sounds.ts';
 import { ISLAND_CLEARANCE_PX, READER_CSS } from './styles.ts';
 import { FONTS, FONT_IDS, THEMES, THEME_IDS, THEME_VARS } from './themes.ts';
-import type { Article, LayerSetting, MessageResult, ReadingModel, Settings, SoundId } from './types.ts';
-
-export type ReaderMode = 'overlay' | 'tab';
-
-export interface ReaderOptions {
-  mode: ReaderMode;
-  /** × ou Esc no overlay. O app já se destruiu antes de chamar. */
-  onClose?: () => void;
-  /**
-   * Presente => botão "Abrir no Undertone" no cabeçalho. O app grava a posição pendente ANTES de
-   * chamar (para a aba nova abrir na palavra certa). Erro devolvido vira aviso na tela.
-   */
-  onOpenExternal?: () => Promise<MessageResult>;
-}
+import type { Article, LayerSetting, ReadingModel, Settings, SoundId } from './types.ts';
 
 export interface ReaderHandle {
   /** Para voz e som, tira listeners, grava a posição e limpa o DOM. */
@@ -44,7 +31,7 @@ export const NOTICE_MS = 4000;
 export const USER_SCROLL_PAUSE_MS = 4000;
 export const NO_VOICE_NOTICE = 'Não encontrei voz em inglês neste navegador.';
 /**
- * Nota da gaveta sobre o volume do fundo, fiel à conta de ambience.ts: no padrão o fundo fica 10 a 14 dB
+ * Nota do painel de ajustes sobre o volume do fundo, fiel à conta de ambience.ts: no padrão o fundo fica 10 a 14 dB
  * abaixo da voz; no máximo, com a voz falando (ducking), ≈ −21 dBFS, perto da voz (−20 a −16 dBFS).
  */
 export const SOUND_NOTE = 'Enquanto a voz fala, o fundo abaixa um pouco. No padrão ele fica bem abaixo da voz; no máximo, chega perto dela.';
@@ -54,7 +41,6 @@ export const COMPACT_DELAY_MS = 2500;
 export const POINTER_NEAR_PX = 160;
 /** Quanto tempo a ilha da esquerda mostra "Voltou para …" depois do duplo clique. */
 export const JUMP_MESSAGE_MS = 2000;
-export const OPEN_EXTERNAL_FAILED = 'Não consegui abrir no Undertone.';
 
 interface ParagraphIndex {
   /** Por bloco: posição 1-based entre os contados (L7), ou 0 se o bloco não conta. */
@@ -157,14 +143,6 @@ export function soundShort(layers: Partial<Record<SoundId, LayerSetting>>, statu
   return on.length === 1 ? on[0].name : `${on[0].name} + ${on.length - 1}`;
 }
 
-/** Linha do painel do som na ilha: "Vento não carregou." / "Vento e Riacho não carregaram." ou "". */
-export function unavailableLine(layers: Partial<Record<SoundId, LayerSetting>>, statuses: SoundStatuses): string {
-  const names = brokenLayers(layers, statuses).map((s) => s.name);
-  if (names.length === 0) return '';
-  if (names.length === 1) return `${names[0]} não carregou.`;
-  return `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]} não carregaram.`;
-}
-
 /** Texto da palavra i como está no bloco (sem a pontuação que o render gruda nela). */
 export function wordText(model: ReadingModel, i: number): string {
   const w = model.words[i];
@@ -182,7 +160,7 @@ export interface CompactInput {
   pointerNear: boolean;
   /** Foco de teclado em algum elemento das ilhas. */
   focusInside: boolean;
-  /** Algum painel de ilha aberto. */
+  /** Algum painel aberto (de ilha ou o de ajustes). */
   panelOpen: boolean;
   /** A ilha da esquerda está mostrando a confirmação do duplo clique. */
   message: boolean;
@@ -202,6 +180,26 @@ export function wordInView(top: number, bottom: number, height: number, coveredB
   if (height <= 0) return false;
   const limit = Math.min(0.85 * height, height - Math.max(0, coveredBottom));
   return top >= 0.15 * height && bottom <= limit;
+}
+
+/**
+ * Quanto a rolagem automática desconta embaixo (px a partir da borda de baixo da área de altura `height`):
+ * as ilhas (`islands`) ou, com o painel de ajustes aberto (`area` < `height`), tudo abaixo da área acima
+ * dele e mais uma linha (`line`), para recentralizar uma linha antes de a palavra entrar atrás do cartão.
+ */
+export function coveredBottom(islands: number, height: number, area: number, line: number): number {
+  if (area >= height) return islands;
+  return Math.max(islands, height - area + Math.max(0, line));
+}
+
+/**
+ * Altura útil da área de rolagem (de `height` px) quando algo a cobre a partir de `coverTop` px do topo
+ * dela (o painel de ajustes aberto): a palavra centraliza no que sobra acima. Cobertura fora da área
+ * (ou que tomaria tudo) não conta.
+ */
+export function areaAbove(height: number, coverTop: number | null): number {
+  if (coverTop === null || !Number.isFinite(coverTop) || coverTop <= 0 || coverTop >= height) return height;
+  return coverTop;
 }
 
 /** Nome acessível do botão de progresso: começa pelo texto visível (Label in Name) e segue com o status completo. */
@@ -249,16 +247,6 @@ export function fractionToWord(f: number, total: number): number {
   return Math.round(Math.min(1, Math.max(0, f)) * (total - 1));
 }
 
-/**
- * Prisão de foco do overlay: índice do próximo focável depois de Tab (ou Shift+Tab, `back`) a partir do
- * índice `index` (-1 se o foco não está em nenhum da lista). Circula nas pontas; -1 se não há focável.
- */
-export function trapIndex(count: number, index: number, back: boolean): number {
-  if (count <= 0) return -1;
-  if (back) return index <= 0 || index >= count ? count - 1 : index - 1;
-  return index < 0 || index >= count - 1 ? 0 : index + 1;
-}
-
 export type KeyAction = 'toggle' | 'backWord' | 'forwardWord' | 'backSentence' | 'forwardSentence' | 'escape';
 
 export interface KeyInput {
@@ -269,21 +257,26 @@ export interface KeyInput {
   metaKey?: boolean;
 }
 
-/** O elemento que tem o foco quando a tecla chega (o alvo real, já fora do shadow root). */
+/** O elemento que tem o foco quando a tecla chega (o alvo real da tecla). */
 export interface KeyTarget {
   tag: string;
   type?: string | null;
   role?: string | null;
   editable?: boolean;
+  /** Controle DENTRO do painel de ajustes (tema, fonte, som, switch, aba). O próprio painel não conta. */
+  inPanel?: boolean;
 }
 
 /**
  * Tecla → ação, ou null para deixar a tecla em paz.
  * - Com Ctrl/Alt/Meta: nada (atalhos do navegador e do sistema).
- * - Esc: sempre (fecha a gaveta, depois o overlay).
+ * - Esc: sempre (fecha o painel da ilha, depois o painel de ajustes).
  * - input de texto, select, textarea, contenteditable: nada além do Esc.
  * - Espaço em button, [role=switch], [role=slider] ou range: nativo (L9).
  * - Setas num range: nativas.
+ * - Setas numa aba ([role=tab]): da lista de abas, que troca a aba (a palavra não anda).
+ * - Setas num controle do painel de ajustes: nada (a pessoa está ajustando, não lendo). Com o foco no
+ *   próprio painel (aberto pelo mouse), as setas continuam saltando palavra.
  */
 export function keyAction(k: KeyInput, target: KeyTarget | null): KeyAction | null {
   if (k.ctrlKey || k.altKey || k.metaKey) return null;
@@ -299,7 +292,7 @@ export function keyAction(k: KeyInput, target: KeyTarget | null): KeyAction | nu
     return 'toggle';
   }
   if (k.key === 'ArrowLeft' || k.key === 'ArrowRight') {
-    if (isRange) return null;
+    if (isRange || role === 'tab' || target?.inPanel === true) return null;
     const back = k.key === 'ArrowLeft';
     if (k.shiftKey) return back ? 'backSentence' : 'forwardSentence';
     return back ? 'backWord' : 'forwardWord';
@@ -389,20 +382,18 @@ export function createHighlighter(
 // ---------------------------------------------------------------- montagem
 
 type DrawerTab = 'look' | 'sound';
-type PopId = 'progress' | 'rate' | 'sound';
+type PopId = 'progress' | 'rate';
 
-/** Põe o CSS do leitor: adoptedStyleSheets no shadow root (ou no document na aba); <style> de reserva. */
-function installStyles(host: HTMLElement | ShadowRoot, doc: Document): () => void {
-  const isShadow = host.nodeType === 11;
-  const owner = (isShadow ? host : doc) as ShadowRoot | Document;
+/** Põe o CSS do leitor no document: adoptedStyleSheets, com <style> de reserva. */
+function installStyles(doc: Document): () => void {
   const Sheet = (globalThis as { CSSStyleSheet?: typeof CSSStyleSheet }).CSSStyleSheet;
-  if (Sheet && Array.isArray(owner.adoptedStyleSheets) && typeof Sheet.prototype.replaceSync === 'function') {
+  if (Sheet && Array.isArray(doc.adoptedStyleSheets) && typeof Sheet.prototype.replaceSync === 'function') {
     try {
       const sheet = new Sheet();
       sheet.replaceSync(READER_CSS);
-      owner.adoptedStyleSheets = [...owner.adoptedStyleSheets, sheet];
+      doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
       return () => {
-        owner.adoptedStyleSheets = owner.adoptedStyleSheets.filter((s) => s !== sheet);
+        doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((s) => s !== sheet);
       };
     } catch {
       // cai no <style>
@@ -410,15 +401,13 @@ function installStyles(host: HTMLElement | ShadowRoot, doc: Document): () => voi
   }
   const style = el(doc, 'style');
   style.textContent = READER_CSS;
-  (isShadow ? host : (doc.head ?? doc.documentElement)).appendChild(style);
+  (doc.head ?? doc.documentElement).appendChild(style);
   return () => style.remove();
 }
 
-export async function mountReader(host: HTMLElement | ShadowRoot, article: Article, options: ReaderOptions): Promise<ReaderHandle> {
+export async function mountReader(host: HTMLElement, article: Article): Promise<ReaderHandle> {
   const doc: Document = host.ownerDocument ?? document;
   const win = (doc.defaultView ?? globalThis) as Window & typeof globalThis;
-  const isShadow = host.nodeType === 11;
-  const overlay = options.mode === 'overlay';
 
   const [loaded, savedPos] = await Promise.all([loadSettings(), loadPosition(article.url)]);
   const settings: Settings = loaded;
@@ -431,6 +420,8 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   let ended = false;
   let destroyed = false;
   let drawerTab: DrawerTab | null = null;
+  /** Botão que abriu o painel de ajustes ("Aa" ou o do som): o foco volta a ele ao fechar. */
+  let drawerOpener: HTMLElement | null = null;
   let audioStarted = false;
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   let openPop: PopId | null = null;
@@ -452,36 +443,13 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     typeof win.requestAnimationFrame === 'function' ? (cb) => void win.requestAnimationFrame(cb) : (cb) => void setTimeout(cb, 16);
 
   // ---------------------------------------------------------------- estrutura
-  const uninstallStyles = installStyles(host, doc);
+  const uninstallStyles = installStyles(doc);
 
-  const root = el(doc, 'div', {
-    class: 'ut-root',
-    lang: 'pt-BR',
-    tabindex: '-1',
-    'data-mode': options.mode,
-    role: overlay ? 'dialog' : null,
-    'aria-modal': overlay ? 'true' : null,
-    'aria-label': overlay ? 'Undertone' : null,
-  });
-
-  const headerButton = (iconName: IconName, label: string, attrs: Record<string, string> = {}): HTMLButtonElement =>
-    el(doc, 'button', { type: 'button', class: 'ut-hbtn', 'aria-label': label, title: label, ...attrs },
-      icon(doc, iconName), el(doc, 'span', { class: 'ut-label' }, label));
-
-  const lookBtn = headerButton('aparencia', 'Aparência', { 'aria-controls': 'ut-drawer', 'aria-expanded': 'false' });
-  const soundHdrBtn = headerButton('som', 'Som', { 'aria-controls': 'ut-drawer', 'aria-expanded': 'false' });
-  const externalBtn = options.onOpenExternal ? headerButton('abrirFora', 'Abrir no Undertone') : null;
-  const closeBtn = overlay
-    ? el(doc, 'button', { type: 'button', class: 'ut-hbtn ut-icon-only', 'aria-label': 'Fechar (Esc)', title: 'Fechar (Esc)' }, icon(doc, 'fechar'))
-    : null;
+  const root = el(doc, 'div', { class: 'ut-root', lang: 'pt-BR', tabindex: '-1' });
 
   const header = el(doc, 'header', { class: 'ut-header' },
     el(doc, 'div', { class: 'ut-brand' }, icon(doc, 'logo'), 'Undertone'),
-    el(doc, 'div', { class: 'ut-doc-title', title: article.title }, article.title),
-    lookBtn,
-    soundHdrBtn,
-    externalBtn,
-    closeBtn);
+    el(doc, 'div', { class: 'ut-doc-title', title: article.title }, article.title));
 
   // Texto
   const articleEl = el(doc, 'article', { class: 'ut-text', lang: model.lang });
@@ -505,7 +473,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
 
   const highlight = createHighlighter(model, blockEls, sentenceEls, wordEls);
 
-  // Gaveta: Aparência (painel centralizado)
+  // Painel de ajustes (P2): aba Aparência
   const themeBtns = THEME_IDS.map((id) => {
     const t = THEMES[id];
     const swatch = el(doc, 'span', { class: 'ut-swatch', 'aria-hidden': 'true' }, 'Aa');
@@ -519,7 +487,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   const fontBtns = FONT_IDS.map((id) => {
     const b = el(doc, 'button', { type: 'button', class: 'ut-font', 'aria-pressed': 'false', 'data-id': id }, FONTS[id].name);
     b.style.setProperty('font-family', FONTS[id].stack);
-    b.addEventListener('click', () => update({ font: id }));
+    b.addEventListener('click', () => update({ font: id }, true)); // fonte nova muda as linhas: recentraliza
     return b;
   });
 
@@ -530,7 +498,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   interface RangeControl {
     label: HTMLLabelElement;
     input: HTMLInputElement;
-    /** Mostra um valor que veio de fora (o outro controle do mesmo ajuste). */
+    /** Mostra o valor das preferências (applySettings), sem disparar o onInput. */
     show(v: number): void;
   }
   const rangeInput = (
@@ -571,26 +539,29 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   const lhRange = rangeInput('Entrelinha', LINE_HEIGHT_RANGE, settings.lineHeight, decimal, (v) => update({ lineHeight: v }, true));
   const widthRange = rangeInput('Largura da coluna', WIDTH_RANGE, settings.width, px, (v) => update({ width: v }, true));
 
+  // Cartão do modo foco: o cartão inteiro é o switch. A descrição não aparece, mas é lida (aria-describedby).
   const focusSwitch = el(doc, 'button',
     { type: 'button', class: 'ut-switch', role: 'switch', 'aria-checked': 'false', 'aria-labelledby': 'ut-focus-title', 'aria-describedby': 'ut-focus-desc' },
     el(doc, 'span', { class: 'ut-switch-text' },
       el(doc, 'span', { class: 'ut-switch-title', id: 'ut-focus-title' }, 'Modo foco'),
-      el(doc, 'span', { class: 'ut-switch-desc', id: 'ut-focus-desc' }, 'Apaga os parágrafos fora da leitura')),
+      el(doc, 'span', { class: 'ut-sr', id: 'ut-focus-desc' }, 'Apaga os parágrafos fora da leitura')),
     el(doc, 'span', { class: 'ut-track', 'aria-hidden': 'true' }, el(doc, 'span', { class: 'ut-knob' })));
   focusSwitch.addEventListener('click', () => update({ focus: !settings.focus }, true));
 
-  const lookPanel = el(doc, 'section', { class: 'ut-panel', 'aria-labelledby': 'ut-look-title', hidden: true },
-    el(doc, 'h2', { id: 'ut-look-title' }, 'Aparência'),
-    el(doc, 'div', { class: 'ut-group' },
-      el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-theme' }, 'Tema'),
-      el(doc, 'div', { class: 'ut-themes', role: 'group', 'aria-labelledby': 'ut-sec-theme' }, ...themeBtns)),
-    el(doc, 'div', { class: 'ut-group' },
-      el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-font' }, 'Fonte'),
-      el(doc, 'div', { class: 'ut-fonts', role: 'group', 'aria-labelledby': 'ut-sec-font' }, ...fontBtns)),
-    el(doc, 'div', { class: 'ut-ranges' }, sizeRange.label, lhRange.label, widthRange.label),
-    focusSwitch);
+  // Duas colunas: tema e fonte à esquerda; ranges e modo foco à direita (uma coluna só abaixo de 640 px).
+  const lookPanel = el(doc, 'section', { class: 'ut-panel', id: 'ut-panel-look', role: 'tabpanel', 'aria-labelledby': 'ut-look-title', hidden: true },
+    el(doc, 'div', { class: 'ut-col' },
+      el(doc, 'div', { class: 'ut-group' },
+        el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-theme' }, 'Tema'),
+        el(doc, 'div', { class: 'ut-themes', role: 'group', 'aria-labelledby': 'ut-sec-theme' }, ...themeBtns)),
+      el(doc, 'div', { class: 'ut-group' },
+        el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-font' }, 'Fonte'),
+        el(doc, 'div', { class: 'ut-fonts', role: 'group', 'aria-labelledby': 'ut-sec-font' }, ...fontBtns))),
+    el(doc, 'div', { class: 'ut-col' },
+      el(doc, 'div', { class: 'ut-ranges' }, sizeRange.label, lhRange.label, widthRange.label),
+      focusSwitch));
 
-  // Gaveta: Som
+  // Painel de ajustes: aba Som
   const voiceByURI = new Map<string, SpeechSynthesisVoice>();
   const voiceSelect = el(doc, 'select', { class: 'ut-select', id: 'ut-voice', disabled: true },
     el(doc, 'option', { value: '' }, 'Carregando vozes…'));
@@ -601,7 +572,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   });
   const voiceHint = el(doc, 'p', { class: 'ut-voice-hint', hidden: true });
 
-  /** Volume geral do fundo: o mesmo ajuste na gaveta ("Volume do fundo") e na ilha ("Fundo"). */
+  /** Volume geral do fundo ("Volume do fundo", na aba Som). */
   function setMaster(v: number): void {
     ambience.setMaster(v);
     update({ ambientVolume: v });
@@ -614,9 +585,11 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   function toggleLayer(id: SoundId): void {
     setLayer(id, { on: !settings.layers[id].on, volume: settings.layers[id].volume });
     ensureAudio(); // síncrono: o clique é o gesto que destrava o áudio
+    // O range da camada entra ou sai e o cartão muda de altura: a palavra não pode ficar atrás dele.
+    if (drawerTab !== null) scheduleScroll(false, false);
   }
 
-  /** Estado de carga de cada som (onStatus do Ambience): "indisponível", "carregando" e o resumo da ilha. */
+  /** Estado de carga de cada som (onStatus do Ambience): "indisponível", "carregando" e o resumo do botão da ilha. */
   const soundStatus: SoundStatuses = {};
 
   const soundToggles = SOUNDS.map(({ id, name }) => {
@@ -638,24 +611,38 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     return { id, r };
   });
 
-  const soundPanel = el(doc, 'section', { class: 'ut-panel', 'aria-labelledby': 'ut-sound-title', hidden: true },
-    el(doc, 'h2', { id: 'ut-sound-title' }, 'Som'),
-    el(doc, 'div', { class: 'ut-group' },
-      el(doc, 'label', { class: 'ut-sec', for: 'ut-voice' }, 'Voz'),
-      voiceSelect,
-      voiceHint),
-    el(doc, 'div', { class: 'ut-group', role: 'group', 'aria-labelledby': 'ut-sec-amb' },
-      el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-amb' }, 'Som de fundo'),
-      el(doc, 'div', { class: 'ut-sounds' }, ...soundToggles.map((t) => t.b))),
-    el(doc, 'div', { class: 'ut-ranges' }, ...layerRanges.map((l) => l.r.label), masterRange.label),
-    el(doc, 'p', { class: 'ut-note' }, SOUND_NOTE));
+  // Duas colunas: a grade dos sons à esquerda; voz, volumes e a nota à direita.
+  const soundPanel = el(doc, 'section', { class: 'ut-panel', id: 'ut-panel-sound', role: 'tabpanel', 'aria-labelledby': 'ut-sound-title', hidden: true },
+    el(doc, 'div', { class: 'ut-col' },
+      el(doc, 'div', { class: 'ut-group', role: 'group', 'aria-labelledby': 'ut-sec-amb' },
+        el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-amb' }, 'Som de fundo'),
+        el(doc, 'div', { class: 'ut-sounds' }, ...soundToggles.map((t) => t.b)))),
+    el(doc, 'div', { class: 'ut-col' },
+      el(doc, 'div', { class: 'ut-group' },
+        el(doc, 'label', { class: 'ut-sec', for: 'ut-voice' }, 'Voz'),
+        voiceSelect,
+        voiceHint),
+      el(doc, 'div', { class: 'ut-ranges' }, ...layerRanges.map((l) => l.r.label), masterRange.label),
+      el(doc, 'p', { class: 'ut-note' }, SOUND_NOTE)));
 
-  const drawer = el(doc, 'aside', { class: 'ut-drawer', id: 'ut-drawer', 'aria-label': 'Ajustes', hidden: true }, lookPanel, soundPanel);
-  const body = el(doc, 'div', { class: 'ut-body' }, scroller, drawer);
+  // Abas pílula: a selecionada é a única no Tab (tabindex itinerante); ←/→, Home e End trocam.
+  const DRAWER_TABS: readonly DrawerTab[] = ['look', 'sound'];
+  const tabBtns: Record<DrawerTab, HTMLButtonElement> = {
+    look: el(doc, 'button', { type: 'button', class: 'ut-tab', role: 'tab', id: 'ut-look-title', 'aria-selected': 'true', 'aria-controls': 'ut-panel-look', tabindex: '0' }, 'Aparência'),
+    sound: el(doc, 'button', { type: 'button', class: 'ut-tab', role: 'tab', id: 'ut-sound-title', 'aria-selected': 'false', 'aria-controls': 'ut-panel-sound', tabindex: '-1' }, 'Som'),
+  };
+  // Sem aria-label: o nome "Ajustes" já é do aside que contém a lista.
+  const tablist = el(doc, 'div', { class: 'ut-tabs', role: 'tablist' }, tabBtns.look, tabBtns.sound);
+
+  // O painel mora dentro da .ut-dock (último filho): herda os tokens --isl-*, o color-scheme escuro e o anel de foco.
+  // tabindex -1: aberto pelo mouse, o foco fica no próprio painel (Espaço pausa, setas saltam palavra).
+  const drawer = el(doc, 'aside', { class: 'ut-drawer', id: 'ut-drawer', 'aria-label': 'Ajustes', tabindex: '-1', hidden: true }, tablist, lookPanel, soundPanel);
+  const body = el(doc, 'div', { class: 'ut-body' }, scroller);
 
   // ---------------------------------------------------------------- ilhas (opção C)
-  // Três ilhas pretas no centro de baixo: progresso, controles, velocidade e som. Cada botão de ilha abre,
-  // para cima, um painel da própria ilha; só um aberto por vez.
+  // Três ilhas pretas no centro de baixo: progresso, controles, e velocidade, som e "Aa". O progresso e a
+  // velocidade abrem, para cima, um painel da própria ilha; o som e o "Aa" abrem o painel de ajustes. Um
+  // aberto por vez.
 
   const noticeEl = el(doc, 'div', { class: 'ut-notice', role: 'status', 'aria-live': 'polite' });
 
@@ -715,7 +702,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   const transport = el(doc, 'div', { class: 'ut-island ut-isl-transport ut-transport', role: 'group', 'aria-label': 'Controles da leitura' },
     bigRing.svg, backSentenceBtn, backWordBtn, playBtn, forwardWordBtn, forwardSentenceBtn);
 
-  // Direita: velocidade e som, cada um com o seu painel.
+  // Direita: velocidade (com o seu painel), som e "Aa" (os dois abrem o painel de ajustes).
   const rateText = el(doc, 'span', null);
   const rateBtn = el(doc, 'button', { type: 'button', class: 'ut-ratebtn', 'aria-expanded': 'false', 'aria-controls': 'ut-pop-rate', title: 'Velocidade' }, rateText);
   const rateBtns = RATES.map((r) => {
@@ -732,39 +719,14 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
 
   const soundIcon = icon(doc, 'som');
   const soundText = el(doc, 'span', { class: 'ut-soundbtn-text' });
-  const soundBtn = el(doc, 'button', { type: 'button', class: 'ut-soundbtn', 'aria-expanded': 'false', 'aria-controls': 'ut-pop-sound', title: 'Som de fundo' },
+  const soundBtn = el(doc, 'button', { type: 'button', class: 'ut-soundbtn', 'aria-expanded': 'false', 'aria-controls': 'ut-drawer', title: 'Som de fundo' },
     soundIcon, soundText);
-  const popToggles = SOUNDS.map(({ id, name }) => {
-    // No botão de 36 px não cabe a palavra: indisponível fica esmaecido, com o estado no nome acessível e no title.
-    const state = el(doc, 'span', { class: 'ut-sr' });
-    const b = el(doc, 'button', { type: 'button', class: 'ut-pop-sound-toggle', 'aria-pressed': 'false', 'data-id': id }, name, state);
-    b.addEventListener('click', () => toggleLayer(id));
-    return { id, b, state };
-  });
-  const fundoValue = el(doc, 'span', { class: 'ut-fundo-value', 'aria-hidden': 'true' });
-  const fundoInput = el(doc, 'input', { type: 'range', min: 0, max: 100, step: 1, value: settings.ambientVolume, 'aria-label': 'Volume do fundo' });
-  const showFundo = (v: number): void => {
-    if (Number(fundoInput.value) !== v) fundoInput.value = String(v);
-    fundoInput.setAttribute('aria-valuetext', percent(v));
-    fundoValue.textContent = percent(v);
-  };
-  showFundo(settings.ambientVolume);
-  fundoInput.addEventListener('input', () => {
-    const v = Number(fundoInput.value);
-    if (!Number.isFinite(v)) return;
-    showFundo(v);
-    setMaster(v);
-  });
-  // O aviso geral fica escondido atrás do painel aberto: a falta de um som aparece também aqui dentro.
-  const popNote = el(doc, 'p', { class: 'ut-pop-sound-note', role: 'status', hidden: true });
-  const soundPop = el(doc, 'div', { class: 'ut-pop ut-pop-sound', id: 'ut-pop-sound', role: 'group', 'aria-label': 'Som de fundo', hidden: true },
-    el(doc, 'div', { class: 'ut-pop-sounds' }, ...popToggles.map((t) => t.b)),
-    popNote,
-    el(doc, 'label', { class: 'ut-fundo' }, el(doc, 'span', null, 'Fundo'), fundoInput, fundoValue));
+  const lookBtn = el(doc, 'button',
+    { type: 'button', class: 'ut-lookbtn', 'aria-label': 'Aparência', title: 'Aparência', 'aria-controls': 'ut-drawer', 'aria-expanded': 'false' }, 'Aa');
   const rightWrap = el(doc, 'div', { class: 'ut-isl-wrap ut-isl-wrap-right' },
-    ratePop, soundPop, el(doc, 'div', { class: 'ut-island ut-isl-right' }, rateBtn, soundBtn));
+    ratePop, el(doc, 'div', { class: 'ut-island ut-isl-right' }, rateBtn, soundBtn, lookBtn));
 
-  const dock = el(doc, 'footer', { class: 'ut-dock' }, noticeEl, leftWrap, transport, rightWrap);
+  const dock = el(doc, 'footer', { class: 'ut-dock' }, noticeEl, leftWrap, transport, rightWrap, drawer);
 
   root.append(header, body, dock);
 
@@ -817,24 +779,13 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     if (status === 'error') notice(`Não consegui carregar o som ${SOUNDS.find((s) => s.id === id)?.name ?? id}.`);
   }
 
-  /** Carregando (aria-busy + ponto), indisponível (texto, riscado, linha do painel) e o botão da ilha. */
+  /** Carregando (aria-busy + ponto), indisponível (texto no bloco) e o botão da ilha. */
   function renderSounds(): void {
-    for (const t of [...soundToggles, ...popToggles]) {
-      const st = soundStatus[t.id];
-      if (st === 'loading') t.b.setAttribute('aria-busy', 'true');
+    for (const t of soundToggles) {
+      if (soundStatus[t.id] === 'loading') t.b.setAttribute('aria-busy', 'true');
       else t.b.removeAttribute('aria-busy');
+      t.state.textContent = soundStatus[t.id] === 'error' ? 'indisponível' : '';
     }
-    for (const t of soundToggles) t.state.textContent = soundStatus[t.id] === 'error' ? 'indisponível' : '';
-    for (const t of popToggles) {
-      const off = soundStatus[t.id] === 'error';
-      t.state.textContent = off ? ', indisponível' : '';
-      t.b.classList.toggle('ut-unavailable', off);
-      if (off) t.b.setAttribute('title', `${SOUNDS.find((s) => s.id === t.id)?.name ?? t.id}: indisponível`);
-      else t.b.removeAttribute('title');
-    }
-    const line = unavailableLine(settings.layers, soundStatus);
-    popNote.textContent = line;
-    popNote.hidden = !line;
     soundText.textContent = soundShort(settings.layers, soundStatus);
     soundBtn.setAttribute('aria-label', `Som de fundo: ${soundSummary(settings.layers, soundStatus)}`);
     const first = SOUNDS.find((s) => settings.layers[s.id].on && soundStatus[s.id] !== 'error');
@@ -873,13 +824,12 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     for (const { r, b } of rateBtns) b.setAttribute('aria-pressed', String(r === settings.rate));
     rateText.textContent = formatRate(settings.rate);
     rateBtn.setAttribute('aria-label', `Velocidade: ${formatRate(settings.rate)}`);
-    for (const { id, b } of [...soundToggles, ...popToggles]) b.setAttribute('aria-pressed', String(settings.layers[id].on));
+    for (const { id, b } of soundToggles) b.setAttribute('aria-pressed', String(settings.layers[id].on));
     for (const { id, r } of layerRanges) {
       r.label.hidden = !settings.layers[id].on;
       r.show(settings.layers[id].volume);
     }
     masterRange.show(settings.ambientVolume);
-    showFundo(settings.ambientVolume);
     sizeRange.show(settings.size);
     lhRange.show(settings.lineHeight);
     widthRange.show(settings.width);
@@ -937,17 +887,18 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   const pops: Record<PopId, { panel: HTMLElement; opener: HTMLButtonElement; focusTarget: (by: OpenedBy) => HTMLElement }> = {
     progress: { panel: progressPop, opener: progressBtn, focusTarget: (by) => (by === 'keyboard' ? progress : progressPop) },
     rate: { panel: ratePop, opener: rateBtn, focusTarget: () => rateBtns.find((x) => x.r === settings.rate)?.b ?? rateBtns[0].b },
-    sound: { panel: soundPop, opener: soundBtn, focusTarget: () => popToggles[0].b },
   };
-  const POP_IDS: readonly PopId[] = ['progress', 'rate', 'sound'];
+  const POP_IDS: readonly PopId[] = ['progress', 'rate'];
 
   /**
-   * Abre um painel de ilha (fechando o que estiver aberto) ou fecha (null). Ao abrir, o foco vai para o
-   * painel; ao fechar, volta ao botão que o abriu se `returnFocus` ou se o foco estava dentro do painel.
+   * Abre um painel de ilha (fechando o que estiver aberto, e o de ajustes) ou fecha (null). Ao abrir, o
+   * foco vai para o painel; ao fechar, volta ao botão que o abriu se `returnFocus` ou se o foco estava
+   * dentro do painel.
    */
   function setPop(id: PopId | null, returnFocus = false, by: OpenedBy = 'keyboard'): void {
     const prev = openPop;
     if (prev === id) return;
+    if (id !== null && drawerTab !== null) setDrawer(null); // um aberto por vez
     const active = activeElement();
     const focusWasInside = !!prev && !!active && pops[prev].panel.contains(active);
     openPop = id;
@@ -991,7 +942,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   }
 
   function compactInput(): CompactInput {
-    return { playing, pointerNear, focusInside: focusInDock, panelOpen: openPop !== null, message: jumpTimer !== null };
+    return { playing, pointerNear, focusInside: focusInDock, panelOpen: openPop !== null || drawerTab !== null, message: jumpTimer !== null };
   }
 
   /** Recalcula o compacto: qualquer motivo para mostrar tudo mostra na hora; compactar espera 2,5 s. */
@@ -1115,20 +1066,43 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     if (!h) return;
     const cr = scroller.getBoundingClientRect();
     const behavior: ScrollBehavior = smooth && !reducedMotion ? 'smooth' : 'auto';
+    // Com o painel de ajustes aberto, a palavra centraliza no que sobra acima dele (mexer no tamanho do
+    // texto não a joga para trás do cartão).
+    const area = areaAbove(h, drawerCoverTop(cr));
     const center = (r: DOMRect): void => {
-      const top = scroller.scrollTop + (r.top - cr.top) - (h - r.height) / 2;
+      const top = scroller.scrollTop + (r.top - cr.top) - (area - r.height) / 2;
       scroller.scrollTo({ top: Math.max(0, top), behavior });
     };
     const blockEl = highlight.block >= 0 ? blockEls[highlight.block] : undefined;
     if (block && blockEl) {
       const br = blockEl.getBoundingClientRect();
-      if (br.height <= 0.6 * h) return center(br);
+      if (br.height <= 0.6 * area) return center(br);
     }
     const wordEl = wordEls[current];
     if (!wordEl) return;
     const wr = wordEl.getBoundingClientRect();
-    if (!block && wordInView(wr.top - cr.top, wr.bottom - cr.top, h, coveredByIslands(cr))) return;
+    const covered = coveredBottom(coveredByIslands(cr), h, area, area < h ? lineHeightOf(wordEl, wr) : 0);
+    if (!block && wordInView(wr.top - cr.top, wr.bottom - cr.top, h, covered)) return;
     center(wr);
+  }
+
+  /** Altura de uma linha no bloco da palavra (o line-height calculado; sem ele, a da palavra × entrelinha). */
+  function lineHeightOf(wordEl: HTMLElement, wr: DOMRect): number {
+    let v = Number.NaN;
+    try {
+      const blockEl = typeof wordEl.closest === 'function' ? wordEl.closest('.ut-b') : null;
+      v = Number.parseFloat(win.getComputedStyle(blockEl ?? wordEl).lineHeight);
+    } catch {
+      // sem layout (testes): a conta de reserva
+    }
+    return Number.isFinite(v) && v > 0 ? v : wr.height * settings.lineHeight;
+  }
+
+  /** Topo do painel de ajustes aberto, em px a partir do topo da área de rolagem, com 12 px de respiro; null fechado. */
+  function drawerCoverTop(cr: DOMRect): number | null {
+    if (drawerTab === null || typeof drawer.getBoundingClientRect !== 'function') return null;
+    const dr = drawer.getBoundingClientRect();
+    return dr.height > 0 ? dr.top - cr.top - 12 : null;
   }
 
   /** Quanto as ilhas cobrem da área de rolagem, de baixo para cima (medido; sem layout, a folga do CSS). */
@@ -1161,22 +1135,71 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     fn();
   }
 
-  function setDrawer(tab: DrawerTab | null): void {
-    if (tab !== null) setPop(null); // gaveta aberta: painel de ilha fechado (o Esc não pode fechar um invisível)
+  /**
+   * Abre o painel de ajustes na aba `tab` (fechando o painel de ilha que estiver aberto), troca de aba,
+   * ou fecha (null). `opener` é o botão que pediu: ao fechar com o foco dentro, ele volta para lá. Ao
+   * abrir ou trocar, o foco vai para a aba ativa se foi pelo teclado, ou para o próprio painel se foi
+   * pelo mouse (como os painéis das ilhas). Não fecha com clique fora nem com o foco saindo: a pessoa
+   * mexe e olha o texto.
+   */
+  function setDrawer(tab: DrawerTab | null, opener: HTMLElement | null = null, by: OpenedBy = 'keyboard'): void {
+    if (tab !== null) setPop(null); // um aberto por vez (o Esc não pode fechar um invisível)
     const active = activeElement();
     const hadFocusInside = !!active && drawer.contains(active);
-    const opener = drawerTab === 'sound' ? soundHdrBtn : lookBtn;
+    if (opener) drawerOpener = opener;
+    const back = drawerOpener;
     drawerTab = tab;
     drawer.hidden = tab === null;
     lookPanel.hidden = tab !== 'look';
     soundPanel.hidden = tab !== 'sound';
-    lookBtn.setAttribute('aria-expanded', String(tab === 'look'));
-    soundHdrBtn.setAttribute('aria-expanded', String(tab === 'sound'));
+    if (tab !== null) {
+      for (const t of DRAWER_TABS) {
+        tabBtns[t].setAttribute('aria-selected', String(t === tab));
+        tabBtns[t].setAttribute('tabindex', t === tab ? '0' : '-1');
+      }
+    }
+    lookBtn.setAttribute('aria-expanded', String(tab !== null));
+    soundBtn.setAttribute('aria-expanded', String(tab === 'sound'));
     root.classList.toggle('ut-drawer-open', tab !== null);
-    if (tab === null && hadFocusInside) opener.focus();
-    scheduleScroll(true, false); // a coluna muda de largura quando a gaveta entra ou sai
+    refreshCompact();
+    if (tab !== null) {
+      const t = by === 'keyboard' ? tabBtns[tab] : drawer;
+      if (typeof t.focus === 'function') t.focus();
+      // O cartão cobre a parte de baixo do texto: se a palavra ficou atrás dele, recentraliza acima.
+      scheduleScroll(false, false);
+    } else {
+      drawerOpener = null;
+      if (hadFocusInside && back) {
+        // O botão do som some abaixo de 420 px: aí o foco vai para o "Aa", que está sempre à vista.
+        const visible = (back as HTMLElement & { checkVisibility?: () => boolean }).checkVisibility?.() !== false;
+        const to = visible ? back : lookBtn;
+        if (typeof to.focus === 'function') to.focus();
+      }
+    }
   }
-  const toggleTab = (tab: DrawerTab): void => setDrawer(drawerTab === tab ? null : tab);
+
+  /** Clique de teclado (Enter/Espaço) chega com `detail` 0; o do mouse, com 1 ou mais. */
+  const openedBy = (e: Event): OpenedBy => ((e as MouseEvent).detail === 0 ? 'keyboard' : 'pointer');
+  /** Botão do som: fechado ou na Aparência, abre (ou troca) para a aba Som; já na Som, fecha. */
+  const onSoundBtn = (e: Event): void => setDrawer(drawerTab === 'sound' ? null : 'sound', soundBtn, openedBy(e));
+  /** "Aa": fechado, abre na Aparência; aberto (qualquer aba), fecha. */
+  const onLookBtn = (e: Event): void => setDrawer(drawerTab === null ? 'look' : null, lookBtn, openedBy(e));
+
+  /** ←/→ circulam pelas abas, Home e End vão às pontas; a aba nova abre e recebe o foco. */
+  function onTabKey(e: KeyboardEvent): void {
+    if (e.ctrlKey || e.altKey || e.metaKey || drawerTab === null) return;
+    const i = DRAWER_TABS.indexOf(drawerTab);
+    const n = DRAWER_TABS.length;
+    let next: DrawerTab | null = null;
+    if (e.key === 'ArrowRight') next = DRAWER_TABS[(i + 1) % n];
+    else if (e.key === 'ArrowLeft') next = DRAWER_TABS[(i - 1 + n) % n];
+    else if (e.key === 'Home') next = DRAWER_TABS[0];
+    else if (e.key === 'End') next = DRAWER_TABS[n - 1];
+    if (next === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDrawer(next);
+  }
 
   function notice(message: string): void {
     if (destroyed) return;
@@ -1188,42 +1211,14 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     }, NOTICE_MS);
   }
 
-  function close(): void {
-    handle.destroy();
-    options.onClose?.();
-  }
-
-  /**
-   * "Abrir no Undertone". No sucesso, a casca chama handle.destroy() ANTES de devolver o resultado;
-   * daqui em diante, com `destroyed`, nada mais mexe no DOM, em aviso ou em timer.
-   */
-  async function openExternal(): Promise<void> {
-    if (!options.onOpenExternal || !externalBtn || externalBtn.disabled || destroyed) return;
-    externalBtn.disabled = true;
-    // A aba nova abre na palavra certa: a posição pendente é gravada ANTES de chamar.
-    savePosition(article.url, ended ? 0 : current);
-    await flushPending();
-    if (destroyed) return;
-    let result: MessageResult;
-    try {
-      result = await options.onOpenExternal();
-    } catch {
-      result = { ok: false, error: OPEN_EXTERNAL_FAILED };
-    }
-    if (destroyed) return;
-    externalBtn.disabled = false;
-    if (!result.ok) notice(result.error || OPEN_EXTERNAL_FAILED);
-  }
-
   function activeElement(): Element | null {
-    return isShadow ? (host as ShadowRoot).activeElement : doc.activeElement;
+    return doc.activeElement;
   }
 
-  /** Alvo real da tecla. Shadow root fechado esconde o caminho de quem escuta na window: usa o foco dele. */
+  /** Alvo real da tecla (quem escuta é a window, em captura). */
   function keyTarget(e: KeyboardEvent): Element | null {
     const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-    let t = (path[0] ?? e.target) as Node | null;
-    if (isShadow && t === (host as ShadowRoot).host) t = activeElement() ?? root;
+    const t = (path[0] ?? e.target) as Node | null;
     return t && t.nodeType === 1 ? (t as Element) : null;
   }
 
@@ -1231,35 +1226,23 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   function actionFor(e: KeyboardEvent): KeyAction | null {
     const t = keyTarget(e);
     return keyAction(e, t
-      ? { tag: t.tagName, type: t.getAttribute('type'), role: t.getAttribute('role'), editable: (t as HTMLElement).isContentEditable === true }
+      ? {
+        tag: t.tagName, type: t.getAttribute('type'), role: t.getAttribute('role'), editable: (t as HTMLElement).isContentEditable === true,
+        inPanel: t !== drawer && drawer.contains(t),
+      }
       : null);
   }
 
-  /**
-   * No overlay, só a pessoa manda: o site consegue forjar um KeyboardEvent na window (isTrusted falso),
-   * e esse é ignorado. Na aba (reader.html, página nossa) não há script de terceiro: vale qualquer um.
-   */
-  const forged = (e: Event): boolean => overlay && e.isTrusted !== true;
-  const isPlainTab = (e: KeyboardEvent): boolean => e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey;
-
   function onKeyDown(e: KeyboardEvent): void {
-    if (destroyed || forged(e)) return;
+    if (destroyed) return;
     lastInput = 'keyboard';
-    if (overlay && isPlainTab(e)) {
-      // Diálogo modal: Tab e Shift+Tab circulam dentro do leitor; o site nem vê a tecla.
-      trapTab(e.shiftKey);
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
     const action = actionFor(e);
     if (!action) return;
     if (action === 'escape') {
-      // Primeiro o painel da ilha, depois a gaveta, depois o overlay.
+      // Primeiro o painel da ilha, depois o de ajustes.
       if (openPop) setPop(null); // o foco volta ao botão só se estava dentro do painel
       else if (drawerTab) setDrawer(null);
-      else if (overlay) close();
-      else return; // na aba, Esc sem gaveta aberta não é nosso
+      else return; // Esc sem nada aberto não é nosso
     } else if (action === 'toggle') {
       if (!e.repeat) togglePlay();
     } else if (action === 'backWord') jump(() => narrator.backWord());
@@ -1269,69 +1252,6 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     e.preventDefault();
     e.stopPropagation();
   }
-
-  /**
-   * keyup/keypress no overlay: as teclas que o keydown trata (e o Tab da prisão de foco) param aqui,
-   * sem ação nenhuma; a ação é só do keydown.
-   */
-  function onKeyEcho(e: KeyboardEvent): void {
-    if (destroyed || forged(e)) return;
-    if (!isPlainTab(e) && !actionFor(e)) return;
-    e.preventDefault();
-    e.stopPropagation();
-  }
-
-  /**
-   * No overlay, nenhuma tecla que nasce dentro do leitor sai dele: os nossos elementos já a receberam
-   * (bolha, depois do alvo), e o document/window do site em bolha não a recebem. Sem preventDefault:
-   * o comportamento nativo do nosso campo (digitar, mexer no range, ativar o botão) continua.
-   * Listener de captura que o site registrou antes na window/document não dá para impedir.
-   */
-  const stopAtReader = (e: Event): void => e.stopPropagation();
-
-  const TABBABLE = 'button, input, select, textarea, a[href], [tabindex]';
-
-  /** Focáveis por Tab dentro do leitor, na ordem do documento: habilitados, sem tabindex negativo, visíveis. */
-  function tabbables(): HTMLElement[] {
-    return [...root.querySelectorAll<HTMLElement>(TABBABLE)].filter(isTabbable);
-  }
-
-  function isTabbable(n: HTMLElement): boolean {
-    if ((n as HTMLButtonElement).disabled === true) return false;
-    const ti = n.getAttribute('tabindex');
-    if (ti !== null && Number(ti) < 0) return false;
-    if (n.closest('[hidden]')) return false;
-    // No navegador, também o que o CSS esconde (rótulo que some abaixo de 700 px, gaveta fechada).
-    const check = (n as HTMLElement & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
-    if (typeof check === 'function' && !check.call(n, { visibilityProperty: true, checkVisibilityCSS: true })) return false;
-    return true;
-  }
-
-  /** O shadow root é fechado: o foco atual vem do próprio shadow root (activeElement), não do document. */
-  function trapTab(back: boolean): void {
-    const list = tabbables();
-    const active = activeElement();
-    const i = trapIndex(list.length, active ? list.indexOf(active as HTMLElement) : -1, back);
-    const next = i >= 0 ? list[i] : root;
-    if (typeof next.focus === 'function') next.focus();
-  }
-
-  // Último elemento nosso que teve o foco: é para ele que o foco volta se escapar para o site.
-  let lastFocused: HTMLElement | null = null;
-  const onFocusInside = (e: Event): void => {
-    const t = e.target as Node | null;
-    if (t && t.nodeType === 1 && root.contains(t)) lastFocused = t as HTMLElement;
-  };
-  /** Elemento da página que hospeda o leitor (o host do shadow root, ou o próprio contêiner). */
-  const hostEl: Element = isShadow ? (host as ShadowRoot).host : (host as HTMLElement);
-  /** Foco caiu no site com o overlay aberto (script do site, Tab que escapou): devolve ao leitor. */
-  const onFocusOutside = (e: Event): void => {
-    if (destroyed) return;
-    const t = e.target as Node | null;
-    if (!t || t === hostEl || (typeof hostEl.contains === 'function' && hostEl.contains(t))) return;
-    const back = lastFocused && lastFocused !== root && root.contains(lastFocused) && isTabbable(lastFocused) ? lastFocused : root;
-    if (typeof back.focus === 'function') back.focus({ preventScroll: true });
-  };
 
   const onPageHide = (): void => {
     if (destroyed) return;
@@ -1344,19 +1264,18 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
 
   // ---------------------------------------------------------------- ligações
 
-  lookBtn.addEventListener('click', () => toggleTab('look'));
-  soundHdrBtn.addEventListener('click', () => toggleTab('sound'));
+  lookBtn.addEventListener('click', onLookBtn);
+  soundBtn.addEventListener('click', onSoundBtn);
+  for (const t of DRAWER_TABS) tabBtns[t].addEventListener('click', () => setDrawer(t));
+  tablist.addEventListener('keydown', onTabKey);
   progressBtn.addEventListener('click', (e) => togglePop('progress', e));
   rateBtn.addEventListener('click', (e) => togglePop('rate', e));
-  soundBtn.addEventListener('click', (e) => togglePop('sound', e));
   root.addEventListener('pointerdown', onRootPointerDown);
   root.addEventListener('pointermove', onPointer);
   root.addEventListener('pointerdown', onPointer);
   root.addEventListener('pointerleave', onPointerLeave);
   dock.addEventListener('focusin', onDockFocusIn);
   dock.addEventListener('focusout', onDockFocusOut);
-  externalBtn?.addEventListener('click', () => void openExternal());
-  closeBtn?.addEventListener('click', close);
 
   playBtn.addEventListener('click', togglePlay);
   backSentenceBtn.addEventListener('click', () => jump(() => narrator.backSentence()));
@@ -1408,19 +1327,11 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   });
 
   win.addEventListener('keydown', onKeyDown, true);
-  const ECHO_KEYS = ['keyup', 'keypress'] as const;
-  const BUBBLE_KEYS = ['keydown', 'keyup', 'keypress'] as const;
-  if (overlay) {
-    for (const t of ECHO_KEYS) win.addEventListener(t, onKeyEcho, true);
-    for (const t of BUBBLE_KEYS) host.addEventListener(t, stopAtReader);
-    host.addEventListener('focusin', onFocusInside);
-    doc.addEventListener('focusin', onFocusOutside, true);
-  }
   win.addEventListener('pagehide', onPageHide);
   doc.addEventListener('visibilitychange', onVisibility);
 
   const handle: ReaderHandle = {
-    /** Idempotente: a casca pode chamar de novo sem efeito. */
+    /** Idempotente: chamar de novo não tem efeito. */
     destroy() {
       if (destroyed) return;
       destroyed = true;
@@ -1432,12 +1343,6 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
       if (jumpTimer !== null) clearTimeout(jumpTimer);
       jumpTimer = null;
       win.removeEventListener('keydown', onKeyDown, true);
-      if (overlay) {
-        for (const t of ECHO_KEYS) win.removeEventListener(t, onKeyEcho, true);
-        for (const t of BUBBLE_KEYS) host.removeEventListener(t, stopAtReader);
-        host.removeEventListener('focusin', onFocusInside);
-        doc.removeEventListener('focusin', onFocusOutside, true);
-      }
       win.removeEventListener('pagehide', onPageHide);
       doc.removeEventListener('visibilitychange', onVisibility);
       narrator.destroy();

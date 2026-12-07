@@ -19,11 +19,7 @@ export const FONT_FILES: FontFile[] = [
   { source: '@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-700-normal.woff2', file: 'atkinson-700.woff2', family: 'Undertone Atkinson', weight: 700, style: 'normal' },
 ];
 
-/**
- * CSS com os @font-face. `base` é o prefixo das URLs: "fonts/" na página do leitor,
- * chrome.runtime.getURL('fonts/') no modo sobre a página (o @font-face precisa morar no
- * documento, porque o Chrome ignora @font-face declarado dentro de shadow root).
- */
+/** CSS com os @font-face. `base` é o prefixo das URLs: "fonts/" no fonts.css da página do leitor. */
 export function fontFaceCss(base: string): string {
   return FONT_FILES.map(
     (f) =>

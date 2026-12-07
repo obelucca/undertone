@@ -1,7 +1,7 @@
 // Guarda dos artigos em chrome.storage.local e a fronteira das mensagens do background.
 // Sem DOM e sem `chrome` no topo: o background importa este arquivo, e os testes passam um
 // storage falso. `chrome.storage.local` só se resolve dentro das funções, quando não vem área.
-import type { Article, ExtractResult, Message, MessageResult } from './types.ts';
+import type { Article, ExtractResult, Message } from './types.ts';
 
 export const MAX_ARTICLES = 30;
 export const MAX_CONTENT_CHARS = 2_000_000;
@@ -16,7 +16,7 @@ export const articleKey = (id: string): string => `article:${id}`;
 
 // Textos que a pessoa vê.
 export const INJECTION_ERROR = 'O Chrome não deixa extensões lerem esta página.';
-export const NO_ARTICLE = 'Não encontrei um artigo nesta página.';
+export const NO_ARTICLE = 'Não achei um artigo nesta página. Abra a página do texto e tente de novo.';
 export const ALREADY_OPEN = 'Este artigo já está aberto no Undertone.';
 export const ARTICLE_GONE = 'Este artigo não está mais guardado. Abra de novo a partir da página.';
 export const TOO_BIG = 'Este artigo é grande demais para o Undertone guardar.';
@@ -114,25 +114,16 @@ function isTabId(x: unknown): x is number {
 
 /** Devolve uma mensagem nova e limpa, ou null se o formato não é o do contrato. */
 export function parseMessage(x: unknown): Message | null {
-  if (!isRecord(x)) return null;
-  switch (x.type) {
-    case 'listen-here':
-    case 'open-reader':
-      return isTabId(x.tabId) ? { type: x.type, tabId: x.tabId } : null;
-    case 'open-article':
-      return isArticle(x.article) ? { type: 'open-article', article: copyArticle(x.article) } : null;
-    default:
-      return null;
-  }
+  if (!isRecord(x) || x.type !== 'open-reader') return null;
+  return isTabId(x.tabId) ? { type: 'open-reader', tabId: x.tabId } : null;
 }
 
 /**
- * Só a própria extensão fala com o background. O popup não tem aba (e é página da extensão);
- * `open-article` vem do content script, que sempre tem aba.
+ * Só a própria extensão fala com o background: o popup, que é página da extensão e não tem aba.
+ * Mensagem vinda de uma aba (script injetado, página de site) é recusada.
  */
-export function isTrustedSender(sender: chrome.runtime.MessageSender, runtimeId: string, msg: Message): boolean {
+export function isTrustedSender(sender: chrome.runtime.MessageSender, runtimeId: string): boolean {
   if (!runtimeId || sender.id !== runtimeId) return false;
-  if (msg.type === 'open-article') return sender.tab !== undefined;
   if (sender.tab !== undefined) return false;
   return typeof sender.url === 'string' && sender.url.startsWith(`chrome-extension://${runtimeId}/`);
 }
@@ -156,17 +147,6 @@ export function toExtractResult(x: unknown): ExtractResult {
       }
       if (isArticle(x.article)) return { ok: true, article: copyArticle(x.article) };
     }
-    if (x.ok === false && isStringMax(x.error, MAX_META_CHARS) && x.error) return { ok: false, error: x.error };
-  }
-  return { ok: false, error: NO_ARTICLE };
-}
-
-/** Estado que o content.js deixa na global depois de cada injeção. */
-export type ListenState = { ok: true; state: 'opened' | 'closed' } | { ok: false; error: string };
-
-export function toListenResult(x: unknown): MessageResult {
-  if (isRecord(x)) {
-    if (x.ok === true && (x.state === 'opened' || x.state === 'closed')) return { ok: true };
     if (x.ok === false && isStringMax(x.error, MAX_META_CHARS) && x.error) return { ok: false, error: x.error };
   }
   return { ok: false, error: NO_ARTICLE };

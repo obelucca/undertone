@@ -13,18 +13,16 @@ import {
   parseMessage,
   storeArticle,
   toExtractResult,
-  toListenResult,
   MAX_CONTENT_CHARS,
 } from './core/library.ts';
 import type { Article, Message, MessageResult } from './core/types.ts';
 
 const EXTRACT_GLOBAL = '__undertoneExtract';
-const LISTEN_GLOBAL = '__undertoneListen';
 const BADGE_MS = 4_000;
 
 chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
   const msg = parseMessage(raw);
-  if (!msg || !isTrustedSender(sender, chrome.runtime.id, msg)) {
+  if (!msg || !isTrustedSender(sender, chrome.runtime.id)) {
     sendResponse({ ok: false, error: REJECTED } satisfies MessageResult);
     return false;
   }
@@ -33,7 +31,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
 });
 
 chrome.commands.onCommand.addListener((command, tab) => {
-  if (command !== 'listen-here' && command !== 'open-reader') return;
+  if (command !== 'open-reader') return;
   void (async () => {
     const tabId = tab?.id ?? (await activeTabId());
     if (tabId === undefined) return;
@@ -45,25 +43,9 @@ chrome.commands.onCommand.addListener((command, tab) => {
 /** Nunca rejeita: todo erro vira MessageResult com a frase que a pessoa vê. */
 async function handle(msg: Message): Promise<MessageResult> {
   try {
-    switch (msg.type) {
-      case 'listen-here':
-        return await listenHere(msg.tabId);
-      case 'open-reader':
-        return await openReader(msg.tabId);
-      case 'open-article':
-        return await saveAndOpen(msg.article);
-    }
+    return await openReader(msg.tabId);
   } catch {
     return { ok: false, error: STORE_FAILED };
-  }
-}
-
-async function listenHere(tabId: number): Promise<MessageResult> {
-  if (await isReaderTab(tabId)) return { ok: false, error: ALREADY_OPEN };
-  try {
-    return toListenResult(await injectAndRead(tabId, 'content.js', LISTEN_GLOBAL));
-  } catch (err) {
-    return { ok: false, error: injectionErrorMessage(err) };
   }
 }
 
@@ -114,7 +96,6 @@ async function injectAndRead(tabId: number, file: string, globalName: string): P
   await chrome.scripting.executeScript({ target, files: [file] });
   const [first] = await chrome.scripting.executeScript({
     target,
-    // Se a global for Promise (content.js), o Chrome espera ela resolver.
     func: (name: string) => {
       const scope = globalThis as Record<string, unknown>;
       if (!Object.hasOwn(scope, name)) return null;

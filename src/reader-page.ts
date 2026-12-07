@@ -19,7 +19,7 @@ async function start(app: HTMLElement): Promise<void> {
   }
   // O título vem do artigo (não confiável), mas document.title é texto puro.
   document.title = `${article.title || 'Artigo'} · Undertone`;
-  await mountReader(app, article, { mode: 'tab' });
+  await mountReader(app, article);
 }
 
 /** L13: id inexistente ou podado. Só texto, sem HTML. */

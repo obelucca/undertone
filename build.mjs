@@ -1,4 +1,4 @@
-// Build da extensão: esbuild empacota cada entrada como IIFE independente (content script não
+// Build da extensão: esbuild empacota cada entrada como IIFE independente (script injetado não
 // aceita import), copia os arquivos estáticos, as fontes e os sons de fundo, e gera os ícones PNG.
 //   node build.mjs           build único em dist/
 //   node build.mjs --watch   reconstrói a cada mudança (recarregar a extensão em chrome://extensions)
@@ -29,7 +29,6 @@ for (const size of [16, 32, 48, 128]) writeFileSync(`${out}/icons/icon-${size}.p
 const options = {
   entryPoints: {
     background: 'src/background.ts',
-    content: 'src/content.ts',
     extract: 'src/extract-entry.ts',
     reader: 'src/reader-page.ts',
     popup: 'src/popup.ts',

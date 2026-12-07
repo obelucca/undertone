@@ -18,10 +18,9 @@ import {
   parseMessage,
   storeArticle,
   toExtractResult,
-  toListenResult,
 } from './library.ts';
 import type { ListEntry } from './library.ts';
-import type { Article, Message } from './types.ts';
+import type { Article } from './types.ts';
 
 // ---------------------------------------------------------------- storage falso
 
@@ -324,17 +323,13 @@ describe('isArticle', () => {
 });
 
 describe('parseMessage', () => {
-  it('aceita as três mensagens e devolve cópia limpa', () => {
-    assert.deepEqual(parseMessage({ type: 'listen-here', tabId: 7, extra: 1 }), { type: 'listen-here', tabId: 7 });
+  it('aceita open-reader e devolve cópia limpa', () => {
+    assert.deepEqual(parseMessage({ type: 'open-reader', tabId: 7, extra: 1 }), { type: 'open-reader', tabId: 7 });
     assert.deepEqual(parseMessage({ type: 'open-reader', tabId: 0 }), { type: 'open-reader', tabId: 0 });
-    const a = article();
-    const parsed = parseMessage({ type: 'open-article', article: { ...a, extra: '<script>' } });
-    assert.deepEqual(parsed, { type: 'open-article', article: a });
   });
 
   it('recusa tabId não numérico', () => {
     for (const tabId of ['7', null, undefined, 1.5, -1, Number.NaN, Infinity, {}]) {
-      assert.equal(parseMessage({ type: 'listen-here', tabId }), null, String(tabId));
       assert.equal(parseMessage({ type: 'open-reader', tabId }), null, String(tabId));
     }
   });
@@ -343,52 +338,41 @@ describe('parseMessage', () => {
     assert.equal(parseMessage({ type: 'apagar-tudo', tabId: 1 }), null);
     assert.equal(parseMessage({ tabId: 1 }), null);
     assert.equal(parseMessage(null), null);
-    assert.equal(parseMessage('listen-here'), null);
-    assert.equal(parseMessage([{ type: 'listen-here', tabId: 1 }]), null);
+    assert.equal(parseMessage('open-reader'), null);
+    assert.equal(parseMessage([{ type: 'open-reader', tabId: 1 }]), null);
   });
 
-  it('recusa open-article com url javascript: ou conteúdo gigante', () => {
-    assert.equal(parseMessage({ type: 'open-article', article: article({ url: 'javascript:alert(1)' }) }), null);
-    assert.equal(parseMessage({ type: 'open-article', article: article({ contentHtml: 'x'.repeat(MAX_CONTENT_CHARS + 1) }) }), null);
-    assert.equal(parseMessage({ type: 'open-article' }), null);
+  it('as mensagens do modo sobre a página (removido na F7) são recusadas', () => {
+    assert.equal(parseMessage({ type: 'listen-here', tabId: 1 }), null);
+    assert.equal(parseMessage({ type: 'open-article', article: article() }), null);
   });
 });
 
 describe('isTrustedSender', () => {
   const RID = 'abcdefghijklmnop';
-  const listen: Message = { type: 'listen-here', tabId: 1 };
-  const open: Message = { type: 'open-reader', tabId: 1 };
-  const openArticle: Message = { type: 'open-article', article: article() };
   const tab = { id: 1 } as chrome.tabs.Tab;
   const popup = { id: RID, url: `chrome-extension://${RID}/popup.html` };
 
-  it('popup (sem aba) pode pedir listen-here e open-reader', () => {
-    assert.equal(isTrustedSender(popup, RID, listen), true);
-    assert.equal(isTrustedSender(popup, RID, open), true);
+  it('popup (sem aba, página da extensão): aceita', () => {
+    assert.equal(isTrustedSender(popup, RID), true);
   });
 
-  it('popup não manda open-article', () => {
-    assert.equal(isTrustedSender(popup, RID, openArticle), false);
-  });
-
-  it('content script (com aba) só manda open-article', () => {
-    const content = { id: RID, tab, url: 'https://example.com/post' };
-    assert.equal(isTrustedSender(content, RID, openArticle), true);
-    assert.equal(isTrustedSender(content, RID, listen), false);
-    assert.equal(isTrustedSender(content, RID, open), false);
+  it('remetente com aba (script injetado, página de site): recusa', () => {
+    assert.equal(isTrustedSender({ id: RID, tab, url: 'https://example.com/post' }, RID), false);
+    assert.equal(isTrustedSender({ ...popup, tab }, RID), false);
   });
 
   it('outra extensão ou sem id: recusa', () => {
-    assert.equal(isTrustedSender({ ...popup, id: 'outra' }, RID, listen), false);
-    assert.equal(isTrustedSender({ url: popup.url }, RID, listen), false);
-    assert.equal(isTrustedSender({ id: 'outra', tab }, RID, openArticle), false);
-    assert.equal(isTrustedSender({ id: '' }, '', listen), false);
+    assert.equal(isTrustedSender({ ...popup, id: 'outra' }, RID), false);
+    assert.equal(isTrustedSender({ url: popup.url }, RID), false);
+    assert.equal(isTrustedSender({ id: 'outra', tab }, RID), false);
+    assert.equal(isTrustedSender({ id: '' }, ''), false);
   });
 
   it('sem aba mas fora das páginas da extensão: recusa', () => {
-    assert.equal(isTrustedSender({ id: RID }, RID, listen), false);
-    assert.equal(isTrustedSender({ id: RID, url: 'https://example.com/' }, RID, listen), false);
-    assert.equal(isTrustedSender({ id: RID, url: 'chrome-extension://outra/popup.html' }, RID, listen), false);
+    assert.equal(isTrustedSender({ id: RID }, RID), false);
+    assert.equal(isTrustedSender({ id: RID, url: 'https://example.com/' }, RID), false);
+    assert.equal(isTrustedSender({ id: RID, url: 'chrome-extension://outra/popup.html' }, RID), false);
   });
 });
 
@@ -409,14 +393,6 @@ describe('injectionErrorMessage e leituras das globais', () => {
       toExtractResult({ ok: true, article: article({ contentHtml: 'x'.repeat(MAX_CONTENT_CHARS + 1) }) }),
       { ok: false, error: TOO_BIG },
     );
-  });
-
-  it('toListenResult', () => {
-    assert.deepEqual(toListenResult({ ok: true, state: 'opened' }), { ok: true });
-    assert.deepEqual(toListenResult({ ok: true, state: 'closed' }), { ok: true });
-    assert.deepEqual(toListenResult({ ok: false, error: 'Sem artigo.' }), { ok: false, error: 'Sem artigo.' });
-    assert.deepEqual(toListenResult({ ok: true }), { ok: false, error: NO_ARTICLE });
-    assert.deepEqual(toListenResult(null), { ok: false, error: NO_ARTICLE });
   });
 
   it('isReaderPage', () => {
