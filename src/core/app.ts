@@ -1,5 +1,5 @@
-// A tela do leitor (reader.html, aba própria): monta cabeçalho, texto (opção B), gaveta (opção A,
-// centralizada) e o controlador em três ilhas (opção C, "ilha partida"), e liga texto, voz e som.
+// A tela do leitor (reader.html, aba própria): monta cabeçalho, texto (opção B), o controlador em três
+// ilhas (opção C, "ilha partida") e o painel de ajustes que sobe delas (prancha P2), e liga texto, voz e som.
 // Nada do artigo entra por innerHTML: o texto vem do render (textContent) e dos rótulos via dom.ts.
 import { Ambience } from './ambience.ts';
 import { el, icon, setIcon, svgEl } from './dom.ts';
@@ -31,7 +31,7 @@ export const NOTICE_MS = 4000;
 export const USER_SCROLL_PAUSE_MS = 4000;
 export const NO_VOICE_NOTICE = 'Não encontrei voz em inglês neste navegador.';
 /**
- * Nota da gaveta sobre o volume do fundo, fiel à conta de ambience.ts: no padrão o fundo fica 10 a 14 dB
+ * Nota do painel de ajustes sobre o volume do fundo, fiel à conta de ambience.ts: no padrão o fundo fica 10 a 14 dB
  * abaixo da voz; no máximo, com a voz falando (ducking), ≈ −21 dBFS, perto da voz (−20 a −16 dBFS).
  */
 export const SOUND_NOTE = 'Enquanto a voz fala, o fundo abaixa um pouco. No padrão ele fica bem abaixo da voz; no máximo, chega perto dela.';
@@ -143,14 +143,6 @@ export function soundShort(layers: Partial<Record<SoundId, LayerSetting>>, statu
   return on.length === 1 ? on[0].name : `${on[0].name} + ${on.length - 1}`;
 }
 
-/** Linha do painel do som na ilha: "Vento não carregou." / "Vento e Riacho não carregaram." ou "". */
-export function unavailableLine(layers: Partial<Record<SoundId, LayerSetting>>, statuses: SoundStatuses): string {
-  const names = brokenLayers(layers, statuses).map((s) => s.name);
-  if (names.length === 0) return '';
-  if (names.length === 1) return `${names[0]} não carregou.`;
-  return `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]} não carregaram.`;
-}
-
 /** Texto da palavra i como está no bloco (sem a pontuação que o render gruda nela). */
 export function wordText(model: ReadingModel, i: number): string {
   const w = model.words[i];
@@ -168,7 +160,7 @@ export interface CompactInput {
   pointerNear: boolean;
   /** Foco de teclado em algum elemento das ilhas. */
   focusInside: boolean;
-  /** Algum painel de ilha aberto. */
+  /** Algum painel aberto (de ilha ou o de ajustes). */
   panelOpen: boolean;
   /** A ilha da esquerda está mostrando a confirmação do duplo clique. */
   message: boolean;
@@ -188,6 +180,16 @@ export function wordInView(top: number, bottom: number, height: number, coveredB
   if (height <= 0) return false;
   const limit = Math.min(0.85 * height, height - Math.max(0, coveredBottom));
   return top >= 0.15 * height && bottom <= limit;
+}
+
+/**
+ * Altura útil da área de rolagem (de `height` px) quando algo a cobre a partir de `coverTop` px do topo
+ * dela (o painel de ajustes aberto): a palavra centraliza no que sobra acima. Cobertura fora da área
+ * (ou que tomaria tudo) não conta.
+ */
+export function areaAbove(height: number, coverTop: number | null): number {
+  if (coverTop === null || !Number.isFinite(coverTop) || coverTop <= 0 || coverTop >= height) return height;
+  return coverTop;
 }
 
 /** Nome acessível do botão de progresso: começa pelo texto visível (Label in Name) e segue com o status completo. */
@@ -256,10 +258,11 @@ export interface KeyTarget {
 /**
  * Tecla → ação, ou null para deixar a tecla em paz.
  * - Com Ctrl/Alt/Meta: nada (atalhos do navegador e do sistema).
- * - Esc: sempre (fecha o painel da ilha, depois a gaveta).
+ * - Esc: sempre (fecha o painel da ilha, depois o painel de ajustes).
  * - input de texto, select, textarea, contenteditable: nada além do Esc.
  * - Espaço em button, [role=switch], [role=slider] ou range: nativo (L9).
  * - Setas num range: nativas.
+ * - Setas numa aba ([role=tab]): da lista de abas, que troca a aba (a palavra não anda).
  */
 export function keyAction(k: KeyInput, target: KeyTarget | null): KeyAction | null {
   if (k.ctrlKey || k.altKey || k.metaKey) return null;
@@ -275,7 +278,7 @@ export function keyAction(k: KeyInput, target: KeyTarget | null): KeyAction | nu
     return 'toggle';
   }
   if (k.key === 'ArrowLeft' || k.key === 'ArrowRight') {
-    if (isRange) return null;
+    if (isRange || role === 'tab') return null;
     const back = k.key === 'ArrowLeft';
     if (k.shiftKey) return back ? 'backSentence' : 'forwardSentence';
     return back ? 'backWord' : 'forwardWord';
@@ -365,7 +368,7 @@ export function createHighlighter(
 // ---------------------------------------------------------------- montagem
 
 type DrawerTab = 'look' | 'sound';
-type PopId = 'progress' | 'rate' | 'sound';
+type PopId = 'progress' | 'rate';
 
 /** Põe o CSS do leitor no document: adoptedStyleSheets, com <style> de reserva. */
 function installStyles(doc: Document): () => void {
@@ -403,6 +406,8 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   let ended = false;
   let destroyed = false;
   let drawerTab: DrawerTab | null = null;
+  /** Botão que abriu o painel de ajustes ("Aa" ou o do som): o foco volta a ele ao fechar. */
+  let drawerOpener: HTMLElement | null = null;
   let audioStarted = false;
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   let openPop: PopId | null = null;
@@ -428,18 +433,9 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
 
   const root = el(doc, 'div', { class: 'ut-root', lang: 'pt-BR', tabindex: '-1' });
 
-  const headerButton = (iconName: IconName, label: string, attrs: Record<string, string> = {}): HTMLButtonElement =>
-    el(doc, 'button', { type: 'button', class: 'ut-hbtn', 'aria-label': label, title: label, ...attrs },
-      icon(doc, iconName), el(doc, 'span', { class: 'ut-label' }, label));
-
-  const lookBtn = headerButton('aparencia', 'Aparência', { 'aria-controls': 'ut-drawer', 'aria-expanded': 'false' });
-  const soundHdrBtn = headerButton('som', 'Som', { 'aria-controls': 'ut-drawer', 'aria-expanded': 'false' });
-
   const header = el(doc, 'header', { class: 'ut-header' },
     el(doc, 'div', { class: 'ut-brand' }, icon(doc, 'logo'), 'Undertone'),
-    el(doc, 'div', { class: 'ut-doc-title', title: article.title }, article.title),
-    lookBtn,
-    soundHdrBtn);
+    el(doc, 'div', { class: 'ut-doc-title', title: article.title }, article.title));
 
   // Texto
   const articleEl = el(doc, 'article', { class: 'ut-text', lang: model.lang });
@@ -463,7 +459,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
 
   const highlight = createHighlighter(model, blockEls, sentenceEls, wordEls);
 
-  // Gaveta: Aparência (painel centralizado)
+  // Painel de ajustes (P2): aba Aparência
   const themeBtns = THEME_IDS.map((id) => {
     const t = THEMES[id];
     const swatch = el(doc, 'span', { class: 'ut-swatch', 'aria-hidden': 'true' }, 'Aa');
@@ -488,7 +484,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   interface RangeControl {
     label: HTMLLabelElement;
     input: HTMLInputElement;
-    /** Mostra um valor que veio de fora (o outro controle do mesmo ajuste). */
+    /** Mostra o valor das preferências (applySettings), sem disparar o onInput. */
     show(v: number): void;
   }
   const rangeInput = (
@@ -529,26 +525,29 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   const lhRange = rangeInput('Entrelinha', LINE_HEIGHT_RANGE, settings.lineHeight, decimal, (v) => update({ lineHeight: v }, true));
   const widthRange = rangeInput('Largura da coluna', WIDTH_RANGE, settings.width, px, (v) => update({ width: v }, true));
 
+  // Cartão do modo foco: o cartão inteiro é o switch. A descrição não aparece, mas é lida (aria-describedby).
   const focusSwitch = el(doc, 'button',
     { type: 'button', class: 'ut-switch', role: 'switch', 'aria-checked': 'false', 'aria-labelledby': 'ut-focus-title', 'aria-describedby': 'ut-focus-desc' },
     el(doc, 'span', { class: 'ut-switch-text' },
       el(doc, 'span', { class: 'ut-switch-title', id: 'ut-focus-title' }, 'Modo foco'),
-      el(doc, 'span', { class: 'ut-switch-desc', id: 'ut-focus-desc' }, 'Apaga os parágrafos fora da leitura')),
+      el(doc, 'span', { class: 'ut-sr', id: 'ut-focus-desc' }, 'Apaga os parágrafos fora da leitura')),
     el(doc, 'span', { class: 'ut-track', 'aria-hidden': 'true' }, el(doc, 'span', { class: 'ut-knob' })));
   focusSwitch.addEventListener('click', () => update({ focus: !settings.focus }, true));
 
-  const lookPanel = el(doc, 'section', { class: 'ut-panel', 'aria-labelledby': 'ut-look-title', hidden: true },
-    el(doc, 'h2', { id: 'ut-look-title' }, 'Aparência'),
-    el(doc, 'div', { class: 'ut-group' },
-      el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-theme' }, 'Tema'),
-      el(doc, 'div', { class: 'ut-themes', role: 'group', 'aria-labelledby': 'ut-sec-theme' }, ...themeBtns)),
-    el(doc, 'div', { class: 'ut-group' },
-      el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-font' }, 'Fonte'),
-      el(doc, 'div', { class: 'ut-fonts', role: 'group', 'aria-labelledby': 'ut-sec-font' }, ...fontBtns)),
-    el(doc, 'div', { class: 'ut-ranges' }, sizeRange.label, lhRange.label, widthRange.label),
-    focusSwitch);
+  // Duas colunas: tema e fonte à esquerda; ranges e modo foco à direita (uma coluna só abaixo de 640 px).
+  const lookPanel = el(doc, 'section', { class: 'ut-panel', id: 'ut-panel-look', role: 'tabpanel', 'aria-labelledby': 'ut-look-title', hidden: true },
+    el(doc, 'div', { class: 'ut-col' },
+      el(doc, 'div', { class: 'ut-group' },
+        el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-theme' }, 'Tema'),
+        el(doc, 'div', { class: 'ut-themes', role: 'group', 'aria-labelledby': 'ut-sec-theme' }, ...themeBtns)),
+      el(doc, 'div', { class: 'ut-group' },
+        el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-font' }, 'Fonte'),
+        el(doc, 'div', { class: 'ut-fonts', role: 'group', 'aria-labelledby': 'ut-sec-font' }, ...fontBtns))),
+    el(doc, 'div', { class: 'ut-col' },
+      el(doc, 'div', { class: 'ut-ranges' }, sizeRange.label, lhRange.label, widthRange.label),
+      focusSwitch));
 
-  // Gaveta: Som
+  // Painel de ajustes: aba Som
   const voiceByURI = new Map<string, SpeechSynthesisVoice>();
   const voiceSelect = el(doc, 'select', { class: 'ut-select', id: 'ut-voice', disabled: true },
     el(doc, 'option', { value: '' }, 'Carregando vozes…'));
@@ -559,7 +558,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   });
   const voiceHint = el(doc, 'p', { class: 'ut-voice-hint', hidden: true });
 
-  /** Volume geral do fundo: o mesmo ajuste na gaveta ("Volume do fundo") e na ilha ("Fundo"). */
+  /** Volume geral do fundo ("Volume do fundo", na aba Som). */
   function setMaster(v: number): void {
     ambience.setMaster(v);
     update({ ambientVolume: v });
@@ -574,7 +573,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     ensureAudio(); // síncrono: o clique é o gesto que destrava o áudio
   }
 
-  /** Estado de carga de cada som (onStatus do Ambience): "indisponível", "carregando" e o resumo da ilha. */
+  /** Estado de carga de cada som (onStatus do Ambience): "indisponível", "carregando" e o resumo do botão da ilha. */
   const soundStatus: SoundStatuses = {};
 
   const soundToggles = SOUNDS.map(({ id, name }) => {
@@ -596,24 +595,36 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     return { id, r };
   });
 
-  const soundPanel = el(doc, 'section', { class: 'ut-panel', 'aria-labelledby': 'ut-sound-title', hidden: true },
-    el(doc, 'h2', { id: 'ut-sound-title' }, 'Som'),
-    el(doc, 'div', { class: 'ut-group' },
-      el(doc, 'label', { class: 'ut-sec', for: 'ut-voice' }, 'Voz'),
-      voiceSelect,
-      voiceHint),
-    el(doc, 'div', { class: 'ut-group', role: 'group', 'aria-labelledby': 'ut-sec-amb' },
-      el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-amb' }, 'Som de fundo'),
-      el(doc, 'div', { class: 'ut-sounds' }, ...soundToggles.map((t) => t.b))),
-    el(doc, 'div', { class: 'ut-ranges' }, ...layerRanges.map((l) => l.r.label), masterRange.label),
-    el(doc, 'p', { class: 'ut-note' }, SOUND_NOTE));
+  // Duas colunas: a grade dos sons à esquerda; voz, volumes e a nota à direita.
+  const soundPanel = el(doc, 'section', { class: 'ut-panel', id: 'ut-panel-sound', role: 'tabpanel', 'aria-labelledby': 'ut-sound-title', hidden: true },
+    el(doc, 'div', { class: 'ut-col' },
+      el(doc, 'div', { class: 'ut-group', role: 'group', 'aria-labelledby': 'ut-sec-amb' },
+        el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-amb' }, 'Som de fundo'),
+        el(doc, 'div', { class: 'ut-sounds' }, ...soundToggles.map((t) => t.b)))),
+    el(doc, 'div', { class: 'ut-col' },
+      el(doc, 'div', { class: 'ut-group' },
+        el(doc, 'label', { class: 'ut-sec', for: 'ut-voice' }, 'Voz'),
+        voiceSelect,
+        voiceHint),
+      el(doc, 'div', { class: 'ut-ranges' }, ...layerRanges.map((l) => l.r.label), masterRange.label),
+      el(doc, 'p', { class: 'ut-note' }, SOUND_NOTE)));
 
-  const drawer = el(doc, 'aside', { class: 'ut-drawer', id: 'ut-drawer', 'aria-label': 'Ajustes', hidden: true }, lookPanel, soundPanel);
-  const body = el(doc, 'div', { class: 'ut-body' }, scroller, drawer);
+  // Abas pílula: a selecionada é a única no Tab (tabindex itinerante); ←/→, Home e End trocam.
+  const DRAWER_TABS: readonly DrawerTab[] = ['look', 'sound'];
+  const tabBtns: Record<DrawerTab, HTMLButtonElement> = {
+    look: el(doc, 'button', { type: 'button', class: 'ut-tab', role: 'tab', id: 'ut-look-title', 'aria-selected': 'true', 'aria-controls': 'ut-panel-look', tabindex: '0' }, 'Aparência'),
+    sound: el(doc, 'button', { type: 'button', class: 'ut-tab', role: 'tab', id: 'ut-sound-title', 'aria-selected': 'false', 'aria-controls': 'ut-panel-sound', tabindex: '-1' }, 'Som'),
+  };
+  const tablist = el(doc, 'div', { class: 'ut-tabs', role: 'tablist', 'aria-label': 'Ajustes' }, tabBtns.look, tabBtns.sound);
+
+  // O painel mora dentro da .ut-dock (último filho): herda os tokens --isl-*, o color-scheme escuro e o anel de foco.
+  const drawer = el(doc, 'aside', { class: 'ut-drawer', id: 'ut-drawer', 'aria-label': 'Ajustes', hidden: true }, tablist, lookPanel, soundPanel);
+  const body = el(doc, 'div', { class: 'ut-body' }, scroller);
 
   // ---------------------------------------------------------------- ilhas (opção C)
-  // Três ilhas pretas no centro de baixo: progresso, controles, velocidade e som. Cada botão de ilha abre,
-  // para cima, um painel da própria ilha; só um aberto por vez.
+  // Três ilhas pretas no centro de baixo: progresso, controles, e velocidade, som e "Aa". O progresso e a
+  // velocidade abrem, para cima, um painel da própria ilha; o som e o "Aa" abrem o painel de ajustes. Um
+  // aberto por vez.
 
   const noticeEl = el(doc, 'div', { class: 'ut-notice', role: 'status', 'aria-live': 'polite' });
 
@@ -673,7 +684,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   const transport = el(doc, 'div', { class: 'ut-island ut-isl-transport ut-transport', role: 'group', 'aria-label': 'Controles da leitura' },
     bigRing.svg, backSentenceBtn, backWordBtn, playBtn, forwardWordBtn, forwardSentenceBtn);
 
-  // Direita: velocidade e som, cada um com o seu painel.
+  // Direita: velocidade (com o seu painel), som e "Aa" (os dois abrem o painel de ajustes).
   const rateText = el(doc, 'span', null);
   const rateBtn = el(doc, 'button', { type: 'button', class: 'ut-ratebtn', 'aria-expanded': 'false', 'aria-controls': 'ut-pop-rate', title: 'Velocidade' }, rateText);
   const rateBtns = RATES.map((r) => {
@@ -690,39 +701,14 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
 
   const soundIcon = icon(doc, 'som');
   const soundText = el(doc, 'span', { class: 'ut-soundbtn-text' });
-  const soundBtn = el(doc, 'button', { type: 'button', class: 'ut-soundbtn', 'aria-expanded': 'false', 'aria-controls': 'ut-pop-sound', title: 'Som de fundo' },
+  const soundBtn = el(doc, 'button', { type: 'button', class: 'ut-soundbtn', 'aria-expanded': 'false', 'aria-controls': 'ut-drawer', title: 'Som de fundo' },
     soundIcon, soundText);
-  const popToggles = SOUNDS.map(({ id, name }) => {
-    // No botão de 36 px não cabe a palavra: indisponível fica esmaecido, com o estado no nome acessível e no title.
-    const state = el(doc, 'span', { class: 'ut-sr' });
-    const b = el(doc, 'button', { type: 'button', class: 'ut-pop-sound-toggle', 'aria-pressed': 'false', 'data-id': id }, name, state);
-    b.addEventListener('click', () => toggleLayer(id));
-    return { id, b, state };
-  });
-  const fundoValue = el(doc, 'span', { class: 'ut-fundo-value', 'aria-hidden': 'true' });
-  const fundoInput = el(doc, 'input', { type: 'range', min: 0, max: 100, step: 1, value: settings.ambientVolume, 'aria-label': 'Volume do fundo' });
-  const showFundo = (v: number): void => {
-    if (Number(fundoInput.value) !== v) fundoInput.value = String(v);
-    fundoInput.setAttribute('aria-valuetext', percent(v));
-    fundoValue.textContent = percent(v);
-  };
-  showFundo(settings.ambientVolume);
-  fundoInput.addEventListener('input', () => {
-    const v = Number(fundoInput.value);
-    if (!Number.isFinite(v)) return;
-    showFundo(v);
-    setMaster(v);
-  });
-  // O aviso geral fica escondido atrás do painel aberto: a falta de um som aparece também aqui dentro.
-  const popNote = el(doc, 'p', { class: 'ut-pop-sound-note', role: 'status', hidden: true });
-  const soundPop = el(doc, 'div', { class: 'ut-pop ut-pop-sound', id: 'ut-pop-sound', role: 'group', 'aria-label': 'Som de fundo', hidden: true },
-    el(doc, 'div', { class: 'ut-pop-sounds' }, ...popToggles.map((t) => t.b)),
-    popNote,
-    el(doc, 'label', { class: 'ut-fundo' }, el(doc, 'span', null, 'Fundo'), fundoInput, fundoValue));
+  const lookBtn = el(doc, 'button',
+    { type: 'button', class: 'ut-lookbtn', 'aria-label': 'Aparência', title: 'Aparência', 'aria-controls': 'ut-drawer', 'aria-expanded': 'false' }, 'Aa');
   const rightWrap = el(doc, 'div', { class: 'ut-isl-wrap ut-isl-wrap-right' },
-    ratePop, soundPop, el(doc, 'div', { class: 'ut-island ut-isl-right' }, rateBtn, soundBtn));
+    ratePop, el(doc, 'div', { class: 'ut-island ut-isl-right' }, rateBtn, soundBtn, lookBtn));
 
-  const dock = el(doc, 'footer', { class: 'ut-dock' }, noticeEl, leftWrap, transport, rightWrap);
+  const dock = el(doc, 'footer', { class: 'ut-dock' }, noticeEl, leftWrap, transport, rightWrap, drawer);
 
   root.append(header, body, dock);
 
@@ -775,24 +761,13 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     if (status === 'error') notice(`Não consegui carregar o som ${SOUNDS.find((s) => s.id === id)?.name ?? id}.`);
   }
 
-  /** Carregando (aria-busy + ponto), indisponível (texto, riscado, linha do painel) e o botão da ilha. */
+  /** Carregando (aria-busy + ponto), indisponível (texto no bloco) e o botão da ilha. */
   function renderSounds(): void {
-    for (const t of [...soundToggles, ...popToggles]) {
-      const st = soundStatus[t.id];
-      if (st === 'loading') t.b.setAttribute('aria-busy', 'true');
+    for (const t of soundToggles) {
+      if (soundStatus[t.id] === 'loading') t.b.setAttribute('aria-busy', 'true');
       else t.b.removeAttribute('aria-busy');
+      t.state.textContent = soundStatus[t.id] === 'error' ? 'indisponível' : '';
     }
-    for (const t of soundToggles) t.state.textContent = soundStatus[t.id] === 'error' ? 'indisponível' : '';
-    for (const t of popToggles) {
-      const off = soundStatus[t.id] === 'error';
-      t.state.textContent = off ? ', indisponível' : '';
-      t.b.classList.toggle('ut-unavailable', off);
-      if (off) t.b.setAttribute('title', `${SOUNDS.find((s) => s.id === t.id)?.name ?? t.id}: indisponível`);
-      else t.b.removeAttribute('title');
-    }
-    const line = unavailableLine(settings.layers, soundStatus);
-    popNote.textContent = line;
-    popNote.hidden = !line;
     soundText.textContent = soundShort(settings.layers, soundStatus);
     soundBtn.setAttribute('aria-label', `Som de fundo: ${soundSummary(settings.layers, soundStatus)}`);
     const first = SOUNDS.find((s) => settings.layers[s.id].on && soundStatus[s.id] !== 'error');
@@ -831,13 +806,12 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     for (const { r, b } of rateBtns) b.setAttribute('aria-pressed', String(r === settings.rate));
     rateText.textContent = formatRate(settings.rate);
     rateBtn.setAttribute('aria-label', `Velocidade: ${formatRate(settings.rate)}`);
-    for (const { id, b } of [...soundToggles, ...popToggles]) b.setAttribute('aria-pressed', String(settings.layers[id].on));
+    for (const { id, b } of soundToggles) b.setAttribute('aria-pressed', String(settings.layers[id].on));
     for (const { id, r } of layerRanges) {
       r.label.hidden = !settings.layers[id].on;
       r.show(settings.layers[id].volume);
     }
     masterRange.show(settings.ambientVolume);
-    showFundo(settings.ambientVolume);
     sizeRange.show(settings.size);
     lhRange.show(settings.lineHeight);
     widthRange.show(settings.width);
@@ -895,17 +869,18 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   const pops: Record<PopId, { panel: HTMLElement; opener: HTMLButtonElement; focusTarget: (by: OpenedBy) => HTMLElement }> = {
     progress: { panel: progressPop, opener: progressBtn, focusTarget: (by) => (by === 'keyboard' ? progress : progressPop) },
     rate: { panel: ratePop, opener: rateBtn, focusTarget: () => rateBtns.find((x) => x.r === settings.rate)?.b ?? rateBtns[0].b },
-    sound: { panel: soundPop, opener: soundBtn, focusTarget: () => popToggles[0].b },
   };
-  const POP_IDS: readonly PopId[] = ['progress', 'rate', 'sound'];
+  const POP_IDS: readonly PopId[] = ['progress', 'rate'];
 
   /**
-   * Abre um painel de ilha (fechando o que estiver aberto) ou fecha (null). Ao abrir, o foco vai para o
-   * painel; ao fechar, volta ao botão que o abriu se `returnFocus` ou se o foco estava dentro do painel.
+   * Abre um painel de ilha (fechando o que estiver aberto, e o de ajustes) ou fecha (null). Ao abrir, o
+   * foco vai para o painel; ao fechar, volta ao botão que o abriu se `returnFocus` ou se o foco estava
+   * dentro do painel.
    */
   function setPop(id: PopId | null, returnFocus = false, by: OpenedBy = 'keyboard'): void {
     const prev = openPop;
     if (prev === id) return;
+    if (id !== null && drawerTab !== null) setDrawer(null); // um aberto por vez
     const active = activeElement();
     const focusWasInside = !!prev && !!active && pops[prev].panel.contains(active);
     openPop = id;
@@ -949,7 +924,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   }
 
   function compactInput(): CompactInput {
-    return { playing, pointerNear, focusInside: focusInDock, panelOpen: openPop !== null, message: jumpTimer !== null };
+    return { playing, pointerNear, focusInside: focusInDock, panelOpen: openPop !== null || drawerTab !== null, message: jumpTimer !== null };
   }
 
   /** Recalcula o compacto: qualquer motivo para mostrar tudo mostra na hora; compactar espera 2,5 s. */
@@ -1073,20 +1048,31 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     if (!h) return;
     const cr = scroller.getBoundingClientRect();
     const behavior: ScrollBehavior = smooth && !reducedMotion ? 'smooth' : 'auto';
+    // Com o painel de ajustes aberto, a palavra centraliza no que sobra acima dele (mexer no tamanho do
+    // texto não a joga para trás do cartão).
+    const area = areaAbove(h, drawerCoverTop(cr));
     const center = (r: DOMRect): void => {
-      const top = scroller.scrollTop + (r.top - cr.top) - (h - r.height) / 2;
+      const top = scroller.scrollTop + (r.top - cr.top) - (area - r.height) / 2;
       scroller.scrollTo({ top: Math.max(0, top), behavior });
     };
     const blockEl = highlight.block >= 0 ? blockEls[highlight.block] : undefined;
     if (block && blockEl) {
       const br = blockEl.getBoundingClientRect();
-      if (br.height <= 0.6 * h) return center(br);
+      if (br.height <= 0.6 * area) return center(br);
     }
     const wordEl = wordEls[current];
     if (!wordEl) return;
     const wr = wordEl.getBoundingClientRect();
-    if (!block && wordInView(wr.top - cr.top, wr.bottom - cr.top, h, coveredByIslands(cr))) return;
+    const covered = Math.max(coveredByIslands(cr), h - area);
+    if (!block && wordInView(wr.top - cr.top, wr.bottom - cr.top, h, covered)) return;
     center(wr);
+  }
+
+  /** Topo do painel de ajustes aberto, em px a partir do topo da área de rolagem, com 12 px de respiro; null fechado. */
+  function drawerCoverTop(cr: DOMRect): number | null {
+    if (drawerTab === null || typeof drawer.getBoundingClientRect !== 'function') return null;
+    const dr = drawer.getBoundingClientRect();
+    return dr.height > 0 ? dr.top - cr.top - 12 : null;
   }
 
   /** Quanto as ilhas cobrem da área de rolagem, de baixo para cima (medido; sem layout, a folga do CSS). */
@@ -1119,22 +1105,61 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     fn();
   }
 
-  function setDrawer(tab: DrawerTab | null): void {
-    if (tab !== null) setPop(null); // gaveta aberta: painel de ilha fechado (o Esc não pode fechar um invisível)
+  /**
+   * Abre o painel de ajustes na aba `tab` (fechando o painel de ilha que estiver aberto), troca de aba,
+   * ou fecha (null). `opener` é o botão que pediu: ao fechar com o foco dentro, ele volta para lá. Ao
+   * abrir ou trocar, o foco vai para a aba ativa. Não fecha com clique fora nem com o foco saindo: a
+   * pessoa mexe e olha o texto.
+   */
+  function setDrawer(tab: DrawerTab | null, opener: HTMLElement | null = null): void {
+    if (tab !== null) setPop(null); // um aberto por vez (o Esc não pode fechar um invisível)
     const active = activeElement();
     const hadFocusInside = !!active && drawer.contains(active);
-    const opener = drawerTab === 'sound' ? soundHdrBtn : lookBtn;
+    if (opener) drawerOpener = opener;
+    const back = drawerOpener;
     drawerTab = tab;
     drawer.hidden = tab === null;
     lookPanel.hidden = tab !== 'look';
     soundPanel.hidden = tab !== 'sound';
-    lookBtn.setAttribute('aria-expanded', String(tab === 'look'));
-    soundHdrBtn.setAttribute('aria-expanded', String(tab === 'sound'));
+    if (tab !== null) {
+      for (const t of DRAWER_TABS) {
+        tabBtns[t].setAttribute('aria-selected', String(t === tab));
+        tabBtns[t].setAttribute('tabindex', t === tab ? '0' : '-1');
+      }
+    }
+    lookBtn.setAttribute('aria-expanded', String(tab !== null));
+    soundBtn.setAttribute('aria-expanded', String(tab === 'sound'));
     root.classList.toggle('ut-drawer-open', tab !== null);
-    if (tab === null && hadFocusInside) opener.focus();
-    scheduleScroll(true, false); // a coluna muda de largura quando a gaveta entra ou sai
+    refreshCompact();
+    if (tab !== null) {
+      const t = tabBtns[tab];
+      if (typeof t.focus === 'function') t.focus();
+    } else {
+      drawerOpener = null;
+      if (hadFocusInside && back && typeof back.focus === 'function') back.focus();
+    }
   }
-  const toggleTab = (tab: DrawerTab): void => setDrawer(drawerTab === tab ? null : tab);
+
+  /** Botão do som: fechado ou na Aparência, abre (ou troca) para a aba Som; já na Som, fecha. */
+  const onSoundBtn = (): void => setDrawer(drawerTab === 'sound' ? null : 'sound', soundBtn);
+  /** "Aa": fechado, abre na Aparência; aberto (qualquer aba), fecha. */
+  const onLookBtn = (): void => setDrawer(drawerTab === null ? 'look' : null, lookBtn);
+
+  /** ←/→ circulam pelas abas, Home e End vão às pontas; a aba nova abre e recebe o foco. */
+  function onTabKey(e: KeyboardEvent): void {
+    if (e.ctrlKey || e.altKey || e.metaKey || drawerTab === null) return;
+    const i = DRAWER_TABS.indexOf(drawerTab);
+    const n = DRAWER_TABS.length;
+    let next: DrawerTab | null = null;
+    if (e.key === 'ArrowRight') next = DRAWER_TABS[(i + 1) % n];
+    else if (e.key === 'ArrowLeft') next = DRAWER_TABS[(i - 1 + n) % n];
+    else if (e.key === 'Home') next = DRAWER_TABS[0];
+    else if (e.key === 'End') next = DRAWER_TABS[n - 1];
+    if (next === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDrawer(next);
+  }
 
   function notice(message: string): void {
     if (destroyed) return;
@@ -1171,7 +1196,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     const action = actionFor(e);
     if (!action) return;
     if (action === 'escape') {
-      // Primeiro o painel da ilha, depois a gaveta.
+      // Primeiro o painel da ilha, depois o de ajustes.
       if (openPop) setPop(null); // o foco volta ao botão só se estava dentro do painel
       else if (drawerTab) setDrawer(null);
       else return; // Esc sem nada aberto não é nosso
@@ -1196,11 +1221,12 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
 
   // ---------------------------------------------------------------- ligações
 
-  lookBtn.addEventListener('click', () => toggleTab('look'));
-  soundHdrBtn.addEventListener('click', () => toggleTab('sound'));
+  lookBtn.addEventListener('click', onLookBtn);
+  soundBtn.addEventListener('click', onSoundBtn);
+  for (const t of DRAWER_TABS) tabBtns[t].addEventListener('click', () => setDrawer(t));
+  tablist.addEventListener('keydown', onTabKey);
   progressBtn.addEventListener('click', (e) => togglePop('progress', e));
   rateBtn.addEventListener('click', (e) => togglePop('rate', e));
-  soundBtn.addEventListener('click', (e) => togglePop('sound', e));
   root.addEventListener('pointerdown', onRootPointerDown);
   root.addEventListener('pointermove', onPointer);
   root.addEventListener('pointerdown', onPointer);

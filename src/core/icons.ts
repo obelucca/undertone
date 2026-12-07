@@ -13,7 +13,6 @@ const strokeRound = (d: string): string =>
 
 export const ICONS = {
   logo: stroke('M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2'),
-  aparencia: stroke('M4 7h16M4 12h10M4 17h7'),
   som: stroke('M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H4zM17 14h3v6h-3z'),
   voltarFrase: stroke('M6 5v14M18 6l-8 6 8 6z'),
   voltarPalavra: stroke('M15 6l-6 6 6 6'),
