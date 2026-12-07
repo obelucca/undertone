@@ -1,8 +1,8 @@
-// A tela do leitor: monta cabeçalho, texto (opção B), gaveta (opção A) e rodapé (opção B), e liga
-// texto, voz e som. Os dois modos (aba e sobre a página) usam a mesma montagem.
+// A tela do leitor: monta cabeçalho, texto (opção B), gaveta (opção A, centralizada) e o controlador em
+// três ilhas (opção C, "ilha partida"), e liga texto, voz e som. Os dois modos (aba e sobre a página) usam a mesma montagem.
 // Nada do artigo entra por innerHTML: o texto vem do render (textContent) e dos rótulos via dom.ts.
 import { Ambience } from './ambience.ts';
-import { el, icon, setIcon } from './dom.ts';
+import { el, icon, setIcon, svgEl } from './dom.ts';
 import type { IconName } from './icons.ts';
 import { buildModel } from './model.ts';
 import { Narrator, loadVoices, sortVoices } from './narrator.ts';
@@ -42,6 +42,12 @@ export const WORDS_PER_MINUTE = 150;
 export const NOTICE_MS = 4000;
 export const USER_SCROLL_PAUSE_MS = 4000;
 export const NO_VOICE_NOTICE = 'Não encontrei voz em inglês neste navegador.';
+/** Tocando, sem o ponteiro perto nem foco de teclado nas ilhas por este tempo: ilhas compactas. */
+export const COMPACT_DELAY_MS = 2500;
+/** Ponteiro a menos disto da borda de baixo conta como "perto das ilhas". */
+export const POINTER_NEAR_PX = 160;
+/** Quanto tempo a ilha da esquerda mostra "Voltou para …" depois do duplo clique. */
+export const JUMP_MESSAGE_MS = 2000;
 export const OPEN_EXTERNAL_FAILED = 'Não consegui abrir no Undertone.';
 
 interface ParagraphIndex {
@@ -109,6 +115,54 @@ export function statusText(model: ReadingModel, wordIndex: number, rate: number,
   if (label === 'Fim do artigo') return label;
   const m = minutesLeft(model, wordIndex, rate);
   return `${label} · ${m} min ${m === 1 ? 'restante' : 'restantes'}`;
+}
+
+/** Linhas da ilha da esquerda: "¶ 2 de 38" e "11 min"; no título, "Título"; no fim, "Fim" sem minutos. */
+export function islandProgress(model: ReadingModel, wordIndex: number, rate: number, ended = false): { top: string; bottom: string } {
+  const label = progressLabel(model, wordIndex, ended);
+  if (label === 'Fim do artigo') return { top: 'Fim', bottom: '' };
+  const top = label.startsWith('Parágrafo ') ? `¶ ${label.slice('Parágrafo '.length)}` : label;
+  return { top, bottom: `${minutesLeft(model, wordIndex, rate)} min` };
+}
+
+/** Botão do som na ilha: "Chuva", "Chuva + 1" (o primeiro ligado na ordem de SOUNDS e quantos mais) ou "Sem som". */
+export function soundShort(layers: Partial<Record<SoundId, LayerSetting>>): string {
+  const on = SOUNDS.filter((s) => layers[s.id]?.on);
+  if (on.length === 0) return 'Sem som';
+  return on.length === 1 ? on[0].name : `${on[0].name} + ${on.length - 1}`;
+}
+
+/** Texto da palavra i como está no bloco (sem a pontuação que o render gruda nela). */
+export function wordText(model: ReadingModel, i: number): string {
+  const w = model.words[i];
+  return w ? (model.blocks[w.block]?.text.slice(w.start, w.end) ?? '') : '';
+}
+
+/** "Voltou para “quietly”" (salto para trás ou para a mesma palavra) ou "Pulou para “quietly”". */
+export function jumpMessage(from: number, to: number, word: string): string {
+  return `${to > from ? 'Pulou' : 'Voltou'} para “${word}”`;
+}
+
+export interface CompactInput {
+  playing: boolean;
+  /** Ponteiro a menos de POINTER_NEAR_PX da borda de baixo. */
+  pointerNear: boolean;
+  /** Foco de teclado em algum elemento das ilhas. */
+  focusInside: boolean;
+  /** Algum painel de ilha aberto. */
+  panelOpen: boolean;
+  /** A ilha da esquerda está mostrando a confirmação do duplo clique. */
+  message: boolean;
+}
+
+/** Pode compactar? Só tocando, e nada pedindo as ilhas inteiras (o tempo de 2,5 s fica com quem chama). */
+export function canCompact(s: CompactInput): boolean {
+  return s.playing && !s.pointerNear && !s.focusInside && !s.panelOpen && !s.message;
+}
+
+/** Ponteiro perto das ilhas: a menos de POINTER_NEAR_PX da borda de baixo da tela do leitor. */
+export function isPointerNear(clientY: number, bottom: number): boolean {
+  return bottom - clientY < POINTER_NEAR_PX;
 }
 
 /** "Chuva + Ruído marrom" (na ordem de SOUNDS) ou "Sem som de fundo". */
@@ -277,6 +331,7 @@ export function createHighlighter(
 // ---------------------------------------------------------------- montagem
 
 type DrawerTab = 'look' | 'sound';
+type PopId = 'progress' | 'rate' | 'sound';
 
 /** Põe o CSS do leitor: adoptedStyleSheets no shadow root (ou no document na aba); <style> de reserva. */
 function installStyles(host: HTMLElement | ShadowRoot, doc: Document): () => void {
@@ -320,6 +375,15 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   let drawerTab: DrawerTab | null = null;
   let audioStarted = false;
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+  let openPop: PopId | null = null;
+  let playing = false;
+  let pointerNear = false;
+  let focusInDock = false;
+  let compact = false;
+  let compactTimer: ReturnType<typeof setTimeout> | null = null;
+  let jumpTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Último jeito de interagir: decide se o foco nas ilhas é de teclado (onde o :focus-visible não existe). */
+  let lastInput: 'keyboard' | 'pointer' = 'pointer';
   let userScrollUntil = 0;
   let forceNextScroll = false;
   let scrollScheduled = false;
@@ -383,7 +447,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
 
   const highlight = createHighlighter(model, blockEls, sentenceEls, wordEls);
 
-  // Gaveta: Aparência
+  // Gaveta: Aparência (painel centralizado)
   const themeBtns = THEME_IDS.map((id) => {
     const t = THEMES[id];
     const swatch = el(doc, 'span', { class: 'ut-swatch', 'aria-hidden': 'true' }, 'Aa');
@@ -401,31 +465,57 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     return b;
   });
 
+  /**
+   * Range com o rótulo centralizado em cima, no formato "Tamanho do texto · 22 px". O " · valor" é
+   * aria-hidden: o nome acessível fica só o rótulo, e o valor vai no aria-valuetext.
+   */
+  interface RangeControl {
+    label: HTMLLabelElement;
+    input: HTMLInputElement;
+    /** Mostra um valor que veio de fora (o outro controle do mesmo ajuste). */
+    show(v: number): void;
+  }
   const rangeInput = (
     label: string,
     range: { min: number; max: number; step: number },
     value: number,
     valueText: (v: number) => string,
     onInput: (v: number) => void,
-  ): HTMLLabelElement => {
-    const input = el(doc, 'input', { type: 'range', min: range.min, max: range.max, step: range.step, value, 'aria-valuetext': valueText(value) });
+    ariaLabel: string | null = null,
+  ): RangeControl => {
+    const valueEl = el(doc, 'span', { class: 'ut-range-value', 'aria-hidden': 'true' });
+    const input = el(doc, 'input', { type: 'range', min: range.min, max: range.max, step: range.step, value, 'aria-label': ariaLabel });
+    const paint = (v: number): void => {
+      input.setAttribute('aria-valuetext', valueText(v));
+      valueEl.textContent = ` · ${valueText(v)}`;
+    };
+    paint(value);
     input.addEventListener('input', () => {
       const v = Number(input.value);
       if (!Number.isFinite(v)) return;
-      input.setAttribute('aria-valuetext', valueText(v));
+      paint(v);
       onInput(v);
     });
-    return el(doc, 'label', { class: 'ut-range' }, label, input);
+    const labelEl = el(doc, 'label', { class: 'ut-range' }, el(doc, 'span', { class: 'ut-range-label' }, label, valueEl), input);
+    return {
+      label: labelEl,
+      input,
+      show(v) {
+        if (Number(input.value) !== v) input.value = String(v);
+        paint(v);
+      },
+    };
   };
   const px = (v: number): string => `${v} px`;
   const decimal = (v: number): string => String(Math.round(v * 100) / 100).replace('.', ',');
+  const percent = (v: number): string => `${v}%`;
   const sizeRange = rangeInput('Tamanho do texto', SIZE_RANGE, settings.size, px, (v) => update({ size: v }, true));
   const lhRange = rangeInput('Entrelinha', LINE_HEIGHT_RANGE, settings.lineHeight, decimal, (v) => update({ lineHeight: v }, true));
   const widthRange = rangeInput('Largura da coluna', WIDTH_RANGE, settings.width, px, (v) => update({ width: v }, true));
 
   const focusSwitch = el(doc, 'button',
     { type: 'button', class: 'ut-switch', role: 'switch', 'aria-checked': 'false', 'aria-labelledby': 'ut-focus-title', 'aria-describedby': 'ut-focus-desc' },
-    el(doc, 'span', null,
+    el(doc, 'span', { class: 'ut-switch-text' },
       el(doc, 'span', { class: 'ut-switch-title', id: 'ut-focus-title' }, 'Modo foco'),
       el(doc, 'span', { class: 'ut-switch-desc', id: 'ut-focus-desc' }, 'Apaga os parágrafos fora da leitura')),
     el(doc, 'span', { class: 'ut-track', 'aria-hidden': 'true' }, el(doc, 'span', { class: 'ut-knob' })));
@@ -433,11 +523,13 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
 
   const lookPanel = el(doc, 'section', { class: 'ut-panel', 'aria-labelledby': 'ut-look-title', hidden: true },
     el(doc, 'h2', { id: 'ut-look-title' }, 'Aparência'),
-    el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-theme' }, 'TEMA'),
-    el(doc, 'div', { class: 'ut-themes', role: 'group', 'aria-labelledby': 'ut-sec-theme' }, ...themeBtns),
-    el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-font' }, 'FONTE'),
-    el(doc, 'div', { class: 'ut-fonts', role: 'group', 'aria-labelledby': 'ut-sec-font' }, ...fontBtns),
-    el(doc, 'div', { class: 'ut-ranges' }, sizeRange, lhRange, widthRange),
+    el(doc, 'div', { class: 'ut-group' },
+      el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-theme' }, 'Tema'),
+      el(doc, 'div', { class: 'ut-themes', role: 'group', 'aria-labelledby': 'ut-sec-theme' }, ...themeBtns)),
+    el(doc, 'div', { class: 'ut-group' },
+      el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-font' }, 'Fonte'),
+      el(doc, 'div', { class: 'ut-fonts', role: 'group', 'aria-labelledby': 'ut-sec-font' }, ...fontBtns)),
+    el(doc, 'div', { class: 'ut-ranges' }, sizeRange.label, lhRange.label, widthRange.label),
     focusSwitch);
 
   // Gaveta: Som
@@ -451,52 +543,79 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   });
   const voiceHint = el(doc, 'p', { class: 'ut-voice-hint', hidden: true });
 
-  const masterRange = rangeInput('Volume geral', { min: 0, max: 100, step: 1 }, settings.ambientVolume, (v) => `${v}%`, (v) => {
+  /** Volume geral do fundo: o mesmo ajuste na gaveta ("Volume do fundo") e na ilha ("Fundo"). */
+  function setMaster(v: number): void {
     ambience.setMaster(v);
     update({ ambientVolume: v });
     ensureAudio(); // depois do estado novo: o start() já sobe com ele
-  });
-  masterRange.classList.add('ut-master');
+  }
+  const masterRange = rangeInput('Volume do fundo', { min: 0, max: 100, step: 1 }, settings.ambientVolume, percent, setMaster);
+  masterRange.label.classList.add('ut-master');
 
-  const soundRows = SOUNDS.map(({ id, name }) => {
-    const toggle = el(doc, 'button', { type: 'button', class: 'ut-sound-toggle', 'aria-pressed': 'false' }, name);
-    const vol = el(doc, 'input', {
-      type: 'range', min: 0, max: 100, step: 1, value: settings.layers[id].volume,
-      'aria-label': `Volume ${name}`, 'aria-valuetext': `${settings.layers[id].volume}%`,
-    });
-    const row = el(doc, 'div', { class: 'ut-sound', 'data-id': id }, toggle, vol);
-    toggle.addEventListener('click', () => {
-      // Primeiro o estado novo da camada, depois o start(): ele já sobe com a camada ligada.
-      setLayer(id, { on: !settings.layers[id].on, volume: settings.layers[id].volume });
-      ensureAudio(); // síncrono: o clique é o gesto que destrava o áudio
-    });
-    vol.addEventListener('input', () => {
-      const v = Number(vol.value);
-      if (!Number.isFinite(v)) return;
-      vol.setAttribute('aria-valuetext', `${v}%`);
+  /** Liga/desliga uma camada. Primeiro o estado novo, depois o start(): ele já sobe com a camada ligada. */
+  function toggleLayer(id: SoundId): void {
+    setLayer(id, { on: !settings.layers[id].on, volume: settings.layers[id].volume });
+    ensureAudio(); // síncrono: o clique é o gesto que destrava o áudio
+  }
+
+  const soundToggles = SOUNDS.map(({ id, name }) => {
+    const b = el(doc, 'button', { type: 'button', class: 'ut-sound-toggle', 'aria-pressed': 'false', 'data-id': id },
+      icon(doc, id), el(doc, 'span', null, name));
+    b.addEventListener('click', () => toggleLayer(id));
+    return { id, b };
+  });
+  // Volume de cada camada: só o das ligadas aparece, embaixo da grade.
+  const layerRanges = SOUNDS.map(({ id, name }) => {
+    const r = rangeInput(name, { min: 0, max: 100, step: 1 }, settings.layers[id].volume, percent, (v) => {
       setLayer(id, { on: settings.layers[id].on, volume: v });
       ensureAudio();
-    });
-    return { id, row, toggle };
+    }, `Volume ${name}`);
+    r.label.classList.add('ut-layer-range');
+    r.label.setAttribute('data-id', id);
+    return { id, r };
   });
 
   const soundPanel = el(doc, 'section', { class: 'ut-panel', 'aria-labelledby': 'ut-sound-title', hidden: true },
     el(doc, 'h2', { id: 'ut-sound-title' }, 'Som'),
-    el(doc, 'p', { class: 'ut-note' }, 'A voz fica sempre por cima: o ambiente vai no máximo a 30% do volume dela.'),
-    el(doc, 'div', { class: 'ut-voice-block' },
-      el(doc, 'label', { class: 'ut-sec', for: 'ut-voice' }, 'VOZ'),
+    el(doc, 'div', { class: 'ut-group' },
+      el(doc, 'label', { class: 'ut-sec', for: 'ut-voice' }, 'Voz'),
       voiceSelect,
       voiceHint),
-    el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-amb' }, 'AMBIENTE'),
-    el(doc, 'div', { role: 'group', 'aria-labelledby': 'ut-sec-amb' },
-      masterRange,
-      el(doc, 'div', { class: 'ut-sounds' }, ...soundRows.map((r) => r.row))));
+    el(doc, 'div', { class: 'ut-group', role: 'group', 'aria-labelledby': 'ut-sec-amb' },
+      el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-amb' }, 'Som de fundo'),
+      el(doc, 'div', { class: 'ut-sounds' }, ...soundToggles.map((t) => t.b))),
+    el(doc, 'div', { class: 'ut-ranges' }, ...layerRanges.map((l) => l.r.label), masterRange.label),
+    el(doc, 'p', { class: 'ut-note' }, 'A voz fica sempre por cima: o ambiente vai no máximo a 30% do volume dela.'));
 
   const drawer = el(doc, 'aside', { class: 'ut-drawer', id: 'ut-drawer', 'aria-label': 'Ajustes', hidden: true }, lookPanel, soundPanel);
   const body = el(doc, 'div', { class: 'ut-body' }, scroller, drawer);
 
-  // Aviso (L10) e rodapé
+  // ---------------------------------------------------------------- ilhas (opção C)
+  // Três ilhas pretas no centro de baixo: progresso, controles, velocidade e som. Cada botão de ilha abre,
+  // para cima, um painel da própria ilha; só um aberto por vez.
+
   const noticeEl = el(doc, 'div', { class: 'ut-notice', role: 'status', 'aria-live': 'polite' });
+
+  /** Anel de progresso em SVG (pathLength 100: o traço é a porcentagem). */
+  const progressRing = (size: number, cls: string): { svg: SVGElement; fill: SVGElement } => {
+    const c = size / 2;
+    const r = c - 3;
+    const track = svgEl(doc, 'circle', { class: 'ut-ring-track', cx: c, cy: c, r, fill: 'none', 'stroke-width': 3 });
+    const fillC = svgEl(doc, 'circle', {
+      class: 'ut-ring-fill', cx: c, cy: c, r, fill: 'none', 'stroke-width': 3, 'stroke-linecap': 'round',
+      pathLength: 100, 'stroke-dasharray': '0 100', transform: `rotate(-90 ${c} ${c})`, visibility: 'hidden',
+    });
+    const svg = svgEl(doc, 'svg', { class: cls, viewBox: `0 0 ${size} ${size}`, 'aria-hidden': 'true', focusable: 'false' }, track, fillC);
+    return { svg, fill: fillC };
+  };
+
+  // Esquerda: anel + "¶ 2 de 38" / "11 min". É um botão: abre o painel com a barra clicável.
+  const smallRing = progressRing(36, 'ut-ring');
+  const islandTop = el(doc, 'span', { class: 'ut-isl-top' });
+  const islandBottom = el(doc, 'span', { class: 'ut-isl-bottom' });
+  const progressBtn = el(doc, 'button',
+    { type: 'button', class: 'ut-island ut-isl-progress', 'aria-expanded': 'false', 'aria-controls': 'ut-pop-progress', title: 'Progresso da leitura' },
+    smallRing.svg, el(doc, 'span', { class: 'ut-isl-lines' }, islandTop, islandBottom));
 
   const fill = el(doc, 'div', { class: 'ut-progress-fill' });
   const progress = el(doc, 'div', {
@@ -511,41 +630,75 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
       progress.appendChild(mark);
     }
   }
-
   const statusEl = el(doc, 'div', { class: 'ut-status' });
-  const transportButton = (iconName: IconName, label: string, shortcut: string, keys: string, soft: boolean): HTMLButtonElement =>
+  const progressPop = el(doc, 'div', { class: 'ut-pop ut-pop-progress', id: 'ut-pop-progress', role: 'group', 'aria-label': 'Progresso', hidden: true },
+    statusEl, progress);
+  // Confirmação do duplo clique: ocupa a ilha por 2 s e é lida pelo leitor de tela.
+  const jumpEl = el(doc, 'span', { class: 'ut-jump', 'aria-live': 'polite' });
+  const leftWrap = el(doc, 'div', { class: 'ut-isl-wrap ut-isl-wrap-left' }, progressPop, progressBtn, jumpEl);
+
+  // Centro: transporte. No compacto, sobra só o play com o anel grande em volta.
+  const transportButton = (iconName: IconName, label: string, shortcut: string, keys: string): HTMLButtonElement =>
     el(doc, 'button',
-      { type: 'button', class: soft ? 'ut-tbtn ut-soft' : 'ut-tbtn', 'aria-label': label, title: `${label} (${shortcut})`, 'aria-keyshortcuts': keys },
+      { type: 'button', class: 'ut-tbtn', 'aria-label': label, title: `${label} (${shortcut})`, 'aria-keyshortcuts': keys },
       icon(doc, iconName));
-  const backSentenceBtn = transportButton('voltarFrase', 'Voltar a frase', 'Shift + ←', 'Shift+ArrowLeft', false);
-  const backWordBtn = transportButton('voltarPalavra', 'Voltar uma palavra', '←', 'ArrowLeft', true);
+  const backSentenceBtn = transportButton('voltarFrase', 'Voltar a frase', 'Shift + ←', 'Shift+ArrowLeft');
+  const backWordBtn = transportButton('voltarPalavra', 'Voltar uma palavra', '←', 'ArrowLeft');
   const playIcon = icon(doc, 'play');
   const playBtn = el(doc, 'button', { type: 'button', class: 'ut-play', 'aria-label': 'Ouvir (Espaço)', title: 'Ouvir (Espaço)', 'aria-keyshortcuts': 'Space' }, playIcon);
-  const forwardWordBtn = transportButton('avancarPalavra', 'Avançar uma palavra', '→', 'ArrowRight', true);
-  const forwardSentenceBtn = transportButton('proximaFrase', 'Próxima frase', 'Shift + →', 'Shift+ArrowRight', false);
+  const forwardWordBtn = transportButton('avancarPalavra', 'Avançar uma palavra', '→', 'ArrowRight');
+  const forwardSentenceBtn = transportButton('proximaFrase', 'Próxima frase', 'Shift + →', 'Shift+ArrowRight');
+  const bigRing = progressRing(64, 'ut-ring-big');
+  const transport = el(doc, 'div', { class: 'ut-island ut-isl-transport ut-transport', role: 'group', 'aria-label': 'Controles da leitura' },
+    bigRing.svg, backSentenceBtn, backWordBtn, playBtn, forwardWordBtn, forwardSentenceBtn);
 
+  // Direita: velocidade e som, cada um com o seu painel.
+  const rateText = el(doc, 'span', null);
+  const rateBtn = el(doc, 'button', { type: 'button', class: 'ut-ratebtn', 'aria-expanded': 'false', 'aria-controls': 'ut-pop-rate', title: 'Velocidade' }, rateText);
   const rateBtns = RATES.map((r) => {
     const b = el(doc, 'button', { type: 'button', class: 'ut-rate', 'aria-pressed': 'false', 'aria-label': `Velocidade ${formatRate(r)}` }, formatRate(r));
     b.addEventListener('click', () => {
       narrator.setRate(r);
       update({ rate: r });
+      setPop(null, true);
     });
     return { r, b };
   });
+  const ratePop = el(doc, 'div', { class: 'ut-pop ut-pop-rate', id: 'ut-pop-rate', role: 'group', 'aria-label': 'Velocidade', hidden: true },
+    ...rateBtns.map((x) => x.b));
+
+  const soundIcon = icon(doc, 'som');
   const soundText = el(doc, 'span', { class: 'ut-soundbtn-text' });
-  const soundBtn = el(doc, 'button', { type: 'button', class: 'ut-soundbtn', 'aria-controls': 'ut-drawer', 'aria-expanded': 'false', title: 'Som de fundo' },
-    icon(doc, 'som'), soundText);
+  const soundBtn = el(doc, 'button', { type: 'button', class: 'ut-soundbtn', 'aria-expanded': 'false', 'aria-controls': 'ut-pop-sound', title: 'Som de fundo' },
+    soundIcon, soundText);
+  const popToggles = SOUNDS.map(({ id, name }) => {
+    const b = el(doc, 'button', { type: 'button', class: 'ut-pop-sound-toggle', 'aria-pressed': 'false', 'data-id': id }, name);
+    b.addEventListener('click', () => toggleLayer(id));
+    return { id, b };
+  });
+  const fundoValue = el(doc, 'span', { class: 'ut-fundo-value', 'aria-hidden': 'true' });
+  const fundoInput = el(doc, 'input', { type: 'range', min: 0, max: 100, step: 1, value: settings.ambientVolume, 'aria-label': 'Volume do fundo' });
+  const showFundo = (v: number): void => {
+    if (Number(fundoInput.value) !== v) fundoInput.value = String(v);
+    fundoInput.setAttribute('aria-valuetext', percent(v));
+    fundoValue.textContent = percent(v);
+  };
+  showFundo(settings.ambientVolume);
+  fundoInput.addEventListener('input', () => {
+    const v = Number(fundoInput.value);
+    if (!Number.isFinite(v)) return;
+    showFundo(v);
+    setMaster(v);
+  });
+  const soundPop = el(doc, 'div', { class: 'ut-pop ut-pop-sound', id: 'ut-pop-sound', role: 'group', 'aria-label': 'Som de fundo', hidden: true },
+    el(doc, 'div', { class: 'ut-pop-sounds' }, ...popToggles.map((t) => t.b)),
+    el(doc, 'label', { class: 'ut-fundo' }, el(doc, 'span', null, 'Fundo'), fundoInput, fundoValue));
+  const rightWrap = el(doc, 'div', { class: 'ut-isl-wrap ut-isl-wrap-right' },
+    ratePop, soundPop, el(doc, 'div', { class: 'ut-island ut-isl-right' }, rateBtn, soundBtn));
 
-  const footer = el(doc, 'footer', { class: 'ut-footer' },
-    progress,
-    el(doc, 'div', { class: 'ut-controls' },
-      statusEl,
-      el(doc, 'div', { class: 'ut-transport' }, backSentenceBtn, backWordBtn, playBtn, forwardWordBtn, forwardSentenceBtn),
-      el(doc, 'div', { class: 'ut-right' },
-        el(doc, 'div', { class: 'ut-rates', role: 'group', 'aria-label': 'Velocidade' }, ...rateBtns.map((x) => x.b)),
-        soundBtn)));
+  const dock = el(doc, 'footer', { class: 'ut-dock' }, noticeEl, leftWrap, transport, rightWrap);
 
-  root.append(header, body, noticeEl, footer);
+  root.append(header, body, dock);
 
   // ---------------------------------------------------------------- voz e som
   const narrator = new Narrator(model, {
@@ -557,10 +710,10 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
       followScroll(blockChanged, true);
       savePosition(article.url, i);
     },
-    onPlayState(playing) {
+    onPlayState(isPlaying) {
       if (destroyed) return;
-      updatePlay(playing);
-      ambience.duck(playing);
+      updatePlay(isPlaying);
+      ambience.duck(isPlaying);
     },
     onEnd() {
       if (destroyed) return;
@@ -617,14 +770,23 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     for (const b of fontBtns) b.setAttribute('aria-pressed', String(b.dataset.id === settings.font));
     focusSwitch.setAttribute('aria-checked', String(settings.focus));
     for (const { r, b } of rateBtns) b.setAttribute('aria-pressed', String(r === settings.rate));
-    for (const { id, row, toggle } of soundRows) {
-      const on = settings.layers[id].on;
-      row.classList.toggle('on', on);
-      toggle.setAttribute('aria-pressed', String(on));
+    rateText.textContent = formatRate(settings.rate);
+    rateBtn.setAttribute('aria-label', `Velocidade: ${formatRate(settings.rate)}`);
+    for (const { id, b } of [...soundToggles, ...popToggles]) b.setAttribute('aria-pressed', String(settings.layers[id].on));
+    for (const { id, r } of layerRanges) {
+      r.label.hidden = !settings.layers[id].on;
+      r.show(settings.layers[id].volume);
     }
-    const summary = soundSummary(settings.layers);
-    soundText.textContent = summary;
-    soundBtn.setAttribute('aria-label', `Som de fundo: ${summary}`);
+    masterRange.show(settings.ambientVolume);
+    showFundo(settings.ambientVolume);
+    sizeRange.show(settings.size);
+    lhRange.show(settings.lineHeight);
+    widthRange.show(settings.width);
+    soundText.textContent = soundShort(settings.layers);
+    soundBtn.setAttribute('aria-label', `Som de fundo: ${soundSummary(settings.layers)}`);
+    const firstOn = SOUNDS.find((s) => settings.layers[s.id].on);
+    setIcon(soundIcon, firstOn ? firstOn.id : 'som');
+    soundBtn.classList.toggle('on', !!firstOn);
     updateProgress();
   }
 
@@ -634,6 +796,13 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     return highlight.show(i);
   }
 
+  function setRing(c: SVGElement, frac: number): void {
+    const p = Math.round(Math.min(1, Math.max(0, frac)) * 1000) / 10;
+    c.setAttribute('stroke-dasharray', `${p} 100`);
+    // Com 0 a ponta redonda desenharia um ponto: some.
+    c.setAttribute('visibility', p > 0 ? 'visible' : 'hidden');
+  }
+
   function updateProgress(): void {
     const text = statusText(model, current, settings.rate, ended);
     statusEl.textContent = text;
@@ -641,14 +810,148 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     fill.style.setProperty('width', `${(frac * 100).toFixed(3)}%`);
     progress.setAttribute('aria-valuenow', String(ended ? Math.max(0, total - 1) : current));
     progress.setAttribute('aria-valuetext', text);
+    const lines = islandProgress(model, current, settings.rate, ended);
+    islandTop.textContent = lines.top;
+    islandBottom.textContent = lines.bottom;
+    progressBtn.setAttribute('aria-label', `Progresso: ${text}`);
+    setRing(smallRing.fill, frac);
+    setRing(bigRing.fill, frac);
   }
 
-  function updatePlay(playing: boolean): void {
-    const label = playing ? 'Pausar (Espaço)' : 'Ouvir (Espaço)';
+  function updatePlay(isPlaying: boolean): void {
+    const label = isPlaying ? 'Pausar (Espaço)' : 'Ouvir (Espaço)';
     playBtn.setAttribute('aria-label', label);
     playBtn.setAttribute('title', label);
-    setIcon(playIcon, playing ? 'pausa' : 'play');
-    root.classList.toggle('ut-playing', playing);
+    setIcon(playIcon, isPlaying ? 'pausa' : 'play');
+    root.classList.toggle('ut-playing', isPlaying);
+    playing = isPlaying;
+    refreshCompact();
+  }
+
+  // ---------------------------------------------------------------- ilhas: painéis, compacto, salto
+
+  const pops: Record<PopId, { panel: HTMLElement; opener: HTMLButtonElement; focusTarget: () => HTMLElement }> = {
+    progress: { panel: progressPop, opener: progressBtn, focusTarget: () => progress },
+    rate: { panel: ratePop, opener: rateBtn, focusTarget: () => rateBtns.find((x) => x.r === settings.rate)?.b ?? rateBtns[0].b },
+    sound: { panel: soundPop, opener: soundBtn, focusTarget: () => popToggles[0].b },
+  };
+  const POP_IDS: readonly PopId[] = ['progress', 'rate', 'sound'];
+
+  /**
+   * Abre um painel de ilha (fechando o que estiver aberto) ou fecha (null). Ao abrir, o foco vai para o
+   * painel; ao fechar, volta ao botão que o abriu se `returnFocus` ou se o foco estava dentro do painel.
+   */
+  function setPop(id: PopId | null, returnFocus = false): void {
+    const prev = openPop;
+    if (prev === id) return;
+    const active = activeElement();
+    const focusWasInside = !!prev && !!active && pops[prev].panel.contains(active);
+    openPop = id;
+    for (const k of POP_IDS) {
+      pops[k].panel.hidden = k !== id;
+      pops[k].opener.setAttribute('aria-expanded', String(k === id));
+    }
+    refreshCompact();
+    if (id) {
+      const t = pops[id].focusTarget();
+      if (typeof t.focus === 'function') t.focus();
+    } else if (prev && (returnFocus || focusWasInside)) {
+      const o = pops[prev].opener;
+      if (typeof o.focus === 'function') o.focus();
+    }
+  }
+  const togglePop = (id: PopId): void => setPop(openPop === id ? null : id, true);
+
+  function setCompact(on: boolean): void {
+    if (compact === on) return;
+    compact = on;
+    root.classList.toggle('ut-compact', on);
+  }
+
+  function clearCompactTimer(): void {
+    if (compactTimer !== null) clearTimeout(compactTimer);
+    compactTimer = null;
+  }
+
+  function compactInput(): CompactInput {
+    return { playing, pointerNear, focusInside: focusInDock, panelOpen: openPop !== null, message: jumpTimer !== null };
+  }
+
+  /** Recalcula o compacto: qualquer motivo para mostrar tudo mostra na hora; compactar espera 2,5 s. */
+  function refreshCompact(): void {
+    if (destroyed) return;
+    if (!canCompact(compactInput())) {
+      clearCompactTimer();
+      setCompact(false);
+      return;
+    }
+    if (compact || compactTimer !== null) return;
+    compactTimer = setTimeout(() => {
+      compactTimer = null;
+      if (!destroyed && canCompact(compactInput())) setCompact(true);
+    }, COMPACT_DELAY_MS);
+  }
+
+  function onPointer(e: PointerEvent): void {
+    if (destroyed) return;
+    lastInput = 'pointer';
+    const r = typeof root.getBoundingClientRect === 'function' ? root.getBoundingClientRect() : null;
+    const bottom = r && r.height > 0 ? r.bottom : (win.innerHeight || 0);
+    const near = isPointerNear(e.clientY, bottom);
+    if (near === pointerNear) return;
+    pointerNear = near;
+    refreshCompact();
+  }
+  const onPointerLeave = (): void => {
+    if (destroyed || !pointerNear) return;
+    pointerNear = false;
+    refreshCompact();
+  };
+
+  /** Foco de teclado (o anel de foco aparece), não o que o clique do mouse deixa no botão. */
+  function keyboardFocus(t: Element): boolean {
+    try {
+      return t.matches(':focus-visible');
+    } catch {
+      return lastInput === 'keyboard';
+    }
+  }
+  const onDockFocusIn = (e: Event): void => {
+    const t = e.target as Element | null;
+    focusInDock = !!t && t.nodeType === 1 && keyboardFocus(t);
+    refreshCompact();
+  };
+  const onDockFocusOut = (e: Event): void => {
+    const next = (e as FocusEvent).relatedTarget as Node | null;
+    if (next && dock.contains(next)) return;
+    focusInDock = false;
+    refreshCompact();
+  };
+
+  /** Clique fora do painel aberto (e fora do botão dele) fecha o painel. */
+  const onRootPointerDown = (e: Event): void => {
+    if (destroyed || !openPop) return;
+    const t = e.target as Node | null;
+    const { panel, opener } = pops[openPop];
+    if (t && (panel.contains(t) || opener.contains(t))) return;
+    setPop(null);
+  };
+
+  /** "Voltou para “palavra”" na ilha da esquerda por 2 s, lido em aria-live polite. */
+  function showJump(from: number, to: number): void {
+    const back = to <= from;
+    jumpEl.replaceChildren(icon(doc, back ? 'voltou' : 'pulou'),
+      el(doc, 'span', null, `${back ? 'Voltou' : 'Pulou'} para `, el(doc, 'span', { class: 'ut-jump-word' }, `“${wordText(model, to)}”`)));
+    leftWrap.classList.add('ut-jumping');
+    if (jumpTimer !== null) clearTimeout(jumpTimer);
+    jumpTimer = setTimeout(() => {
+      jumpTimer = null;
+      if (destroyed) return;
+      jumpEl.replaceChildren();
+      leftWrap.classList.remove('ut-jumping');
+      refreshCompact();
+    }, JUMP_MESSAGE_MS);
+    refreshCompact(); // a mensagem precisa da ilha à vista
   }
 
   // ---------------------------------------------------------------- rolagem automática
@@ -741,7 +1044,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     soundPanel.hidden = tab !== 'sound';
     lookBtn.setAttribute('aria-expanded', String(tab === 'look'));
     soundHdrBtn.setAttribute('aria-expanded', String(tab === 'sound'));
-    soundBtn.setAttribute('aria-expanded', String(tab === 'sound'));
+    root.classList.toggle('ut-drawer-open', tab !== null);
     if (tab === null && hadFocusInside) opener.focus();
     scheduleScroll(true, false); // a coluna muda de largura quando a gaveta entra ou sai
   }
@@ -813,6 +1116,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
 
   function onKeyDown(e: KeyboardEvent): void {
     if (destroyed || forged(e)) return;
+    lastInput = 'keyboard';
     if (overlay && isPlainTab(e)) {
       // Diálogo modal: Tab e Shift+Tab circulam dentro do leitor; o site nem vê a tecla.
       trapTab(e.shiftKey);
@@ -823,7 +1127,9 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     const action = actionFor(e);
     if (!action) return;
     if (action === 'escape') {
-      if (drawerTab) setDrawer(null);
+      // Primeiro o painel da ilha, depois a gaveta, depois o overlay.
+      if (openPop) setPop(null, true);
+      else if (drawerTab) setDrawer(null);
       else if (overlay) close();
       else return; // na aba, Esc sem gaveta aberta não é nosso
     } else if (action === 'toggle') {
@@ -912,7 +1218,15 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
 
   lookBtn.addEventListener('click', () => toggleTab('look'));
   soundHdrBtn.addEventListener('click', () => toggleTab('sound'));
-  soundBtn.addEventListener('click', () => toggleTab('sound'));
+  progressBtn.addEventListener('click', () => togglePop('progress'));
+  rateBtn.addEventListener('click', () => togglePop('rate'));
+  soundBtn.addEventListener('click', () => togglePop('sound'));
+  root.addEventListener('pointerdown', onRootPointerDown);
+  root.addEventListener('pointermove', onPointer);
+  root.addEventListener('pointerdown', onPointer);
+  root.addEventListener('pointerleave', onPointerLeave);
+  dock.addEventListener('focusin', onDockFocusIn);
+  dock.addEventListener('focusout', onDockFocusOut);
   externalBtn?.addEventListener('click', () => void openExternal());
   closeBtn?.addEventListener('click', close);
 
@@ -959,8 +1273,10 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     const i = Number(w.dataset.w);
     if (!Number.isInteger(i) || i < 0 || i >= total) return;
     e.preventDefault();
+    const from = current;
     jump(() => narrator.jumpTo(i, true)); // a voz primeiro, como no play
     ensureAudio(); // síncrono, dentro do gesto
+    showJump(from, i);
   });
 
   win.addEventListener('keydown', onKeyDown, true);
@@ -984,6 +1300,9 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
       void flushPending();
       if (noticeTimer !== null) clearTimeout(noticeTimer);
       noticeTimer = null;
+      clearCompactTimer();
+      if (jumpTimer !== null) clearTimeout(jumpTimer);
+      jumpTimer = null;
       win.removeEventListener('keydown', onKeyDown, true);
       if (overlay) {
         for (const t of ECHO_KEYS) win.removeEventListener(t, onKeyEcho, true);

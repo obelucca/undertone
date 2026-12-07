@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { parseHTML } from 'linkedom';
-import { el, icon, setIcon } from './dom.ts';
+import { el, icon, setIcon, svgEl } from './dom.ts';
 import { ICONS } from './icons.ts';
 
 describe('el()', () => {
@@ -44,6 +44,23 @@ describe('el()', () => {
     for (const svg of Object.values(ICONS)) {
       assert.match(svg, /^<svg [^>]*aria-hidden="true"/);
       assert.doesNotMatch(svg, /<script|on\w+=/i);
+    }
+  });
+
+  test('svgEl(): elemento no namespace SVG, com as mesmas recusas de el()', () => {
+    const c = svgEl(document, 'circle', { cx: 18, r: 15, pathLength: 100, visibility: null });
+    const svg = svgEl(document, 'svg', { viewBox: '0 0 36 36', 'aria-hidden': 'true' }, c);
+    assert.equal(svg.namespaceURI, 'http://www.w3.org/2000/svg');
+    assert.equal(c.getAttribute('pathLength'), '100');
+    assert.equal(c.hasAttribute('visibility'), false);
+    assert.equal(svg.firstChild, c);
+    assert.throws(() => svgEl(document, 'svg', { style: 'x' }));
+    assert.throws(() => svgEl(document, 'circle', { onload: 'x()' }));
+  });
+
+  test('ícones dos seis sons e do salto existem', () => {
+    for (const name of ['chuva', 'lareira', 'marrom', 'ondas', 'vento', 'rosa', 'voltou', 'pulou'] as const) {
+      assert.match(ICONS[name], /^<svg [^>]*stroke="currentColor"/, name);
     }
   });
 });
