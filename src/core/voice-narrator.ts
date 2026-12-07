@@ -38,16 +38,16 @@ export function fallbackNotice(reason: FallbackReason, voice: NeuralVoiceId): st
   return null;
 }
 
-/** Motor da voz do navegador (o `Narrator`). `setVolume` chega com o F9; aqui é opcional. */
+/** Motor da voz do navegador (o `Narrator`). */
 export interface BrowserEngine extends NarratorCore {
   setVoice(voice: SpeechSynthesisVoice | null): void;
-  setVolume?(volume: number): void;
+  setVolume(volume: number): void;
 }
 
 /** Motor neural (o `NeuralNarrator`); o contrato completo está no topo de neural-narrator.ts. */
 export interface NeuralEngine extends NarratorCore {
   preload(): void;
-  setVolume?(volume: number): void;
+  setVolume(volume: number): void;
 }
 
 /** O que a página oferece; sem qualquer um dos três, a voz neural não roda (`unsupported`). */
@@ -210,7 +210,7 @@ export class VoiceNarrator implements NarratorApi {
     this.command('audio', (e) => e.setRate(rate));
   }
 
-  /** Volume da voz, de 0 a 1 (o NarratorApi ganha este método no F9). */
+  /** Volume da voz, de 0 a 1; vale para o motor atual e para os que vierem depois dele. */
   setVolume(volume: number): void {
     if (this.destroyed || !Number.isFinite(volume)) return;
     this.volume = Math.max(0, Math.min(1, volume));
@@ -410,7 +410,7 @@ export class VoiceNarrator implements NarratorApi {
   }
 
   private applyVolume(engine: Engine): void {
-    if (typeof engine.setVolume === 'function') engine.setVolume(this.volume);
+    engine.setVolume(this.volume);
   }
 
   /** Os eventos de um motor, presos à geração dele. `voice` null = motor do navegador. */

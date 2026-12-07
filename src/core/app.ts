@@ -15,7 +15,7 @@ import { SOUNDS } from './sounds.ts';
 import type { SoundStatus } from './sounds.ts';
 import { ISLAND_CLEARANCE_PX, READER_CSS } from './styles.ts';
 import { FONTS, FONT_IDS, THEMES, THEME_IDS, THEME_VARS } from './themes.ts';
-import type { Article, LayerSetting, ReadingModel, Settings, SoundId } from './types.ts';
+import type { Article, ReadingModel, Settings, SoundId } from './types.ts';
 
 export interface ReaderHandle {
   /** Para voz e som, tira listeners, grava a posição e limpa o DOM. */
@@ -120,27 +120,17 @@ export function islandProgress(model: ReadingModel, wordIndex: number, rate: num
 /** Estado de carga de cada som, como o Ambience avisa (ausente = nunca pedido). */
 export type SoundStatuses = Partial<Record<SoundId, SoundStatus>>;
 
-/** Ligadas que tocam ou estão carregando (as indisponíveis ficam de fora), na ordem de SOUNDS. */
-function playingLayers(layers: Partial<Record<SoundId, LayerSetting>>, statuses: SoundStatuses) {
-  return SOUNDS.filter((s) => layers[s.id]?.on && statuses[s.id] !== 'error');
-}
-/** Ligadas que não carregaram, na ordem de SOUNDS. */
-function brokenLayers(layers: Partial<Record<SoundId, LayerSetting>>, statuses: SoundStatuses) {
-  return SOUNDS.filter((s) => layers[s.id]?.on && statuses[s.id] === 'error');
+function soundName(id: SoundId): string {
+  return SOUNDS.find((s) => s.id === id)?.name ?? id;
 }
 
 /**
- * Botão do som na ilha: "Chuva", "Chuva + 1" (a primeira que toca, na ordem de SOUNDS, e quantas mais)
- * ou "Sem som". Ligada que não carregou não conta; se só ela está ligada, "Vento indisponível".
+ * Botão do som na ilha: o nome do som escolhido ("Chuva"), "Chuva indisponível" se ele não carregou, ou
+ * "Sem som". Carregando conta como tocando (o bloco do painel mostra o carregando).
  */
-export function soundShort(layers: Partial<Record<SoundId, LayerSetting>>, statuses: SoundStatuses = {}): string {
-  const on = playingLayers(layers, statuses);
-  if (on.length === 0) {
-    const broken = brokenLayers(layers, statuses);
-    if (broken.length === 1) return `${broken[0].name} indisponível`;
-    return broken.length > 1 ? 'Sons indisponíveis' : 'Sem som';
-  }
-  return on.length === 1 ? on[0].name : `${on[0].name} + ${on.length - 1}`;
+export function soundShort(sound: SoundId | null, statuses: SoundStatuses = {}): string {
+  if (!sound) return 'Sem som';
+  return statuses[sound] === 'error' ? `${soundName(sound)} indisponível` : soundName(sound);
 }
 
 /** Texto da palavra i como está no bloco (sem a pontuação que o render gruda nela). */
@@ -213,18 +203,9 @@ export function isPointerNear(clientY: number, bottom: number): boolean {
   return bottom - clientY < POINTER_NEAR_PX;
 }
 
-/**
- * "Chuva + Ondas" (na ordem de SOUNDS) ou "Sem som de fundo"; as ligadas que não carregaram vêm à parte:
- * "Chuva; Vento indisponível", "Vento e Riacho indisponíveis".
- */
-export function soundSummary(layers: Partial<Record<SoundId, LayerSetting>>, statuses: SoundStatuses = {}): string {
-  const on = playingLayers(layers, statuses).map((s) => s.name);
-  const broken = brokenLayers(layers, statuses).map((s) => s.name);
-  const parts: string[] = [];
-  if (on.length) parts.push(on.join(' + '));
-  if (broken.length === 1) parts.push(`${broken[0]} indisponível`);
-  else if (broken.length > 1) parts.push(`${broken.slice(0, -1).join(', ')} e ${broken[broken.length - 1]} indisponíveis`);
-  return parts.length ? parts.join('; ') : 'Sem som de fundo';
+/** Resumo do som para o nome acessível do botão da ilha: como o rótulo, mas "Sem som de fundo". */
+export function soundSummary(sound: SoundId | null, statuses: SoundStatuses = {}): string {
+  return sound ? soundShort(sound, statuses) : 'Sem som de fundo';
 }
 
 /** "0,7×", "1×", "1,2×". */
@@ -474,13 +455,13 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   const highlight = createHighlighter(model, blockEls, sentenceEls, wordEls);
 
   // Painel de ajustes (P2): aba Aparência
+  // O tile é a própria amostra (F9): fundo e texto do tema, "Aa" em Literata e o nome embaixo.
   const themeBtns = THEME_IDS.map((id) => {
     const t = THEMES[id];
-    const swatch = el(doc, 'span', { class: 'ut-swatch', 'aria-hidden': 'true' }, 'Aa');
-    swatch.style.setProperty('background', t.vars['--bg']);
-    swatch.style.setProperty('color', t.vars['--text']);
     const b = el(doc, 'button', { type: 'button', class: 'ut-theme', 'aria-label': `Tema ${t.name}`, 'aria-pressed': 'false', 'data-id': id },
-      swatch, el(doc, 'span', { class: 'ut-theme-name' }, t.name));
+      el(doc, 'span', { class: 'ut-theme-aa', 'aria-hidden': 'true' }, 'Aa'), el(doc, 'span', { class: 'ut-theme-name' }, t.name));
+    b.style.setProperty('background', t.vars['--bg']);
+    b.style.setProperty('color', t.vars['--text']);
     b.addEventListener('click', () => update({ theme: id }));
     return b;
   });
@@ -492,8 +473,9 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   });
 
   /**
-   * Range com o rótulo centralizado em cima, no formato "Tamanho do texto · 22 px". O " · valor" é
-   * aria-hidden: o nome acessível fica só o rótulo, e o valor vai no aria-valuetext.
+   * Range com o cabeçalho numa linha: ícone (opcional) e rótulo à esquerda, valor à direita ("22 px").
+   * O valor é aria-hidden: o nome acessível fica só o rótulo, e o valor vai no aria-valuetext. O trecho
+   * preenchido do trilho vem da variável --fill (0–1), posta a cada mudança.
    */
   interface RangeControl {
     label: HTMLLabelElement;
@@ -507,13 +489,15 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     value: number,
     valueText: (v: number) => string,
     onInput: (v: number) => void,
-    ariaLabel: string | null = null,
+    iconName: IconName | null = null,
   ): RangeControl => {
     const valueEl = el(doc, 'span', { class: 'ut-range-value', 'aria-hidden': 'true' });
-    const input = el(doc, 'input', { type: 'range', min: range.min, max: range.max, step: range.step, value, 'aria-label': ariaLabel });
+    const input = el(doc, 'input', { type: 'range', min: range.min, max: range.max, step: range.step, value });
     const paint = (v: number): void => {
       input.setAttribute('aria-valuetext', valueText(v));
-      valueEl.textContent = ` · ${valueText(v)}`;
+      valueEl.textContent = valueText(v);
+      const f = range.max > range.min ? (v - range.min) / (range.max - range.min) : 0;
+      input.style.setProperty('--fill', String(Math.round(Math.min(1, Math.max(0, f)) * 10000) / 10000));
     };
     paint(value);
     input.addEventListener('input', () => {
@@ -522,7 +506,9 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
       paint(v);
       onInput(v);
     });
-    const labelEl = el(doc, 'label', { class: 'ut-range' }, el(doc, 'span', { class: 'ut-range-label' }, label, valueEl), input);
+    const head = el(doc, 'span', { class: 'ut-range-head' },
+      iconName ? icon(doc, iconName) : null, el(doc, 'span', { class: 'ut-range-label' }, label), valueEl);
+    const labelEl = el(doc, 'label', { class: 'ut-range' }, head, input);
     return {
       label: labelEl,
       input,
@@ -533,7 +519,11 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     };
   };
   const px = (v: number): string => `${v} px`;
-  const decimal = (v: number): string => String(Math.round(v * 100) / 100).replace('.', ',');
+  /** Pelo menos uma casa: "2,0", "1,75", "1,7". */
+  const decimal = (v: number): string => {
+    const r = Math.round(v * 100) / 100;
+    return r.toFixed(Number.isInteger(Math.round(r * 100) / 10) ? 1 : 2).replace('.', ',');
+  };
   const percent = (v: number): string => `${v}%`;
   const sizeRange = rangeInput('Tamanho do texto', SIZE_RANGE, settings.size, px, (v) => update({ size: v }, true));
   const lhRange = rangeInput('Entrelinha', LINE_HEIGHT_RANGE, settings.lineHeight, decimal, (v) => update({ lineHeight: v }, true));
@@ -572,43 +562,48 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   });
   const voiceHint = el(doc, 'p', { class: 'ut-voice-hint', hidden: true });
 
-  /** Volume geral do fundo ("Volume do fundo", na aba Som). */
-  function setMaster(v: number): void {
-    ambience.setMaster(v);
-    update({ ambientVolume: v });
-    ensureAudio(); // depois do estado novo: o start() já sobe com ele
-  }
-  const masterRange = rangeInput('Volume do fundo', { min: 0, max: 100, step: 1 }, settings.ambientVolume, percent, setMaster);
-  masterRange.label.classList.add('ut-master');
+  /** Volume da voz (0–100 no controle; o narrador recebe 0–1). */
+  const voiceVolumeRange = rangeInput('Volume da voz', { min: 0, max: 100, step: 1 }, settings.voiceVolume, percent, (v) => {
+    narrator.setVolume(v / 100);
+    update({ voiceVolume: v });
+    ambience.duck(narrator.playing && v > 0); // voz muda não abaixa o fundo
+  }, 'voz');
+  voiceVolumeRange.label.classList.add('ut-voice-volume');
 
-  /** Liga/desliga uma camada. Primeiro o estado novo, depois o start(): ele já sobe com a camada ligada. */
-  function toggleLayer(id: SoundId): void {
-    setLayer(id, { on: !settings.layers[id].on, volume: settings.layers[id].volume });
-    ensureAudio(); // síncrono: o clique é o gesto que destrava o áudio
-    // O range da camada entra ou sai e o cartão muda de altura: a palavra não pode ficar atrás dele.
-    if (drawerTab !== null) scheduleScroll(false, false);
+  /**
+   * Volume do som ambiente (um controle só desde a F9). Sem som escolhido continua habilitado: mexer
+   * nele só guarda o volume, não liga som nem cria o AudioContext.
+   */
+  const soundVolumeRange = rangeInput('Som ambiente', { min: 0, max: 100, step: 1 }, settings.soundVolume, percent, (v) => {
+    ambience.setVolume(v);
+    update({ soundVolume: v });
+    if (settings.sound) ensureAudio(); // depois do estado novo: o start() já sobe com ele
+  }, 'altoFalante');
+  soundVolumeRange.label.classList.add('ut-sound-volume');
+
+  /**
+   * Um som por vez: tocar num som troca para ele (o anterior sai com fade-out enquanto ele entra); tocar
+   * no que está escolhido desliga (sem som). Primeiro o estado novo, depois o start(): ele já sobe com o som.
+   */
+  function chooseSound(id: SoundId): void {
+    const next = settings.sound === id ? null : id;
+    ambience.setSound(next);
+    update({ sound: next });
+    if (next) ensureAudio(); // síncrono: o clique é o gesto que destrava o áudio (desligar não cria o contexto)
   }
 
-  /** Estado de carga de cada som (onStatus do Ambience): "indisponível", "carregando" e o resumo do botão da ilha. */
+  /** Estado de carga de cada som (onStatus do Ambience): "indisponível", "carregando" e o rótulo do botão da ilha. */
   const soundStatus: SoundStatuses = {};
 
+  // Botões com aria-pressed (só um apertado por vez), num grupo: "nenhum" é um estado possível e
+  // tocar de novo desliga, o que um radiogroup não diz (rádio não se desmarca).
   const soundToggles = SOUNDS.map(({ id, name }) => {
     // "indisponível" embaixo do nome quando o arquivo não carregou (fica vazio no resto do tempo)
     const state = el(doc, 'span', { class: 'ut-sound-state' });
     const b = el(doc, 'button', { type: 'button', class: 'ut-sound-toggle', 'aria-pressed': 'false', 'data-id': id },
       icon(doc, id), el(doc, 'span', null, name), state);
-    b.addEventListener('click', () => toggleLayer(id));
+    b.addEventListener('click', () => chooseSound(id));
     return { id, b, state };
-  });
-  // Volume de cada camada: só o das ligadas aparece, embaixo da grade.
-  const layerRanges = SOUNDS.map(({ id, name }) => {
-    const r = rangeInput(name, { min: 0, max: 100, step: 1 }, settings.layers[id].volume, percent, (v) => {
-      setLayer(id, { on: settings.layers[id].on, volume: v });
-      ensureAudio();
-    }, `Volume ${name}`);
-    r.label.classList.add('ut-layer-range');
-    r.label.setAttribute('data-id', id);
-    return { id, r };
   });
 
   // Duas colunas: a grade dos sons à esquerda; voz, volumes e a nota à direita.
@@ -622,7 +617,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
         el(doc, 'label', { class: 'ut-sec', for: 'ut-voice' }, 'Voz'),
         voiceSelect,
         voiceHint),
-      el(doc, 'div', { class: 'ut-ranges' }, ...layerRanges.map((l) => l.r.label), masterRange.label),
+      el(doc, 'div', { class: 'ut-ranges' }, voiceVolumeRange.label, soundVolumeRange.label),
       el(doc, 'p', { class: 'ut-note' }, SOUND_NOTE)));
 
   // Abas pílula: a selecionada é a única no Tab (tabindex itinerante); ←/→, Home e End trocam.
@@ -743,7 +738,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     onPlayState(isPlaying) {
       if (destroyed) return;
       updatePlay(isPlaying);
-      ambience.duck(isPlaying);
+      ambience.duck(isPlaying && settings.voiceVolume > 0); // voz em 0% não abaixa o fundo
     },
     onEnd() {
       if (destroyed) return;
@@ -757,10 +752,11 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     },
   });
   narrator.setRate(settings.rate);
+  narrator.setVolume(settings.voiceVolume / 100);
 
   const ambience = new Ambience({ onStatus: (id, status) => showSoundStatus(id, status) });
-  ambience.setMaster(settings.ambientVolume);
-  for (const { id } of SOUNDS) ambience.setLayer(id, { ...settings.layers[id] });
+  ambience.setVolume(settings.soundVolume);
+  ambience.setSound(settings.sound);
 
   /** Chamado SÍNCRONO dentro do gesto (play, duplo clique, toque num som). */
   function ensureAudio(): void {
@@ -776,7 +772,8 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     if (destroyed) return;
     soundStatus[id] = status;
     renderSounds();
-    if (status === 'error') notice(`Não consegui carregar o som ${SOUNDS.find((s) => s.id === id)?.name ?? id}.`);
+    // O aviso é só do som escolhido: o erro de um que a pessoa já trocou fica no "indisponível" do bloco.
+    if (status === 'error' && id === settings.sound) notice(`Não consegui carregar o som ${soundName(id)}.`);
   }
 
   /** Carregando (aria-busy + ponto), indisponível (texto no bloco) e o botão da ilha. */
@@ -786,16 +783,11 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
       else t.b.removeAttribute('aria-busy');
       t.state.textContent = soundStatus[t.id] === 'error' ? 'indisponível' : '';
     }
-    soundText.textContent = soundShort(settings.layers, soundStatus);
-    soundBtn.setAttribute('aria-label', `Som de fundo: ${soundSummary(settings.layers, soundStatus)}`);
-    const first = SOUNDS.find((s) => settings.layers[s.id].on && soundStatus[s.id] !== 'error');
-    setIcon(soundIcon, first ? first.id : 'som');
-    soundBtn.classList.toggle('on', !!first);
-  }
-
-  function setLayer(id: SoundId, layer: LayerSetting): void {
-    ambience.setLayer(id, layer);
-    update({ layers: { ...settings.layers, [id]: layer } });
+    soundText.textContent = soundShort(settings.sound, soundStatus);
+    soundBtn.setAttribute('aria-label', `Som de fundo: ${soundSummary(settings.sound, soundStatus)}`);
+    const playingId = settings.sound && soundStatus[settings.sound] !== 'error' ? settings.sound : null;
+    setIcon(soundIcon, playingId ?? 'som');
+    soundBtn.classList.toggle('on', playingId !== null);
   }
 
   // ---------------------------------------------------------------- aparência e preferências
@@ -824,12 +816,9 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     for (const { r, b } of rateBtns) b.setAttribute('aria-pressed', String(r === settings.rate));
     rateText.textContent = formatRate(settings.rate);
     rateBtn.setAttribute('aria-label', `Velocidade: ${formatRate(settings.rate)}`);
-    for (const { id, b } of soundToggles) b.setAttribute('aria-pressed', String(settings.layers[id].on));
-    for (const { id, r } of layerRanges) {
-      r.label.hidden = !settings.layers[id].on;
-      r.show(settings.layers[id].volume);
-    }
-    masterRange.show(settings.ambientVolume);
+    for (const { id, b } of soundToggles) b.setAttribute('aria-pressed', String(id === settings.sound));
+    voiceVolumeRange.show(settings.voiceVolume);
+    soundVolumeRange.show(settings.soundVolume);
     sizeRange.show(settings.size);
     lhRange.show(settings.lineHeight);
     widthRange.show(settings.width);

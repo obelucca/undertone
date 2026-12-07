@@ -18,7 +18,7 @@ export const ISLAND_VARS = {
   '--isl-raised': '#1E1F24',
   '--isl-accent': '#8FA8E0',
   '--isl-on-accent': '#14181F',
-  /** Escolhido no painel de ajustes (tema, fonte, som ligado). */
+  /** Escolhido no painel de ajustes (fonte, som que toca). */
   '--isl-on': '#2E3B5E',
   '--isl-on-text': '#FFFFFF',
   '--isl-shadow': '0 10px 30px rgba(0,0,0,.55),0 0 0 1px #2A2B30',
@@ -171,15 +171,33 @@ export const READER_CSS = `
 .ut-drawer .ut-group{width:100%;display:flex;flex-direction:column;align-items:center;gap:8px}
 .ut-drawer .ut-sec{display:block;margin:0;font-size:11px;font-weight:400;letter-spacing:.08em;text-transform:uppercase;color:var(--isl-muted);text-align:center}
 .ut-drawer .ut-themes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;width:100%}
-.ut-drawer .ut-theme{height:60px;border-radius:16px;background:var(--isl-raised);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11px;text-align:center}
-.ut-drawer .ut-swatch{width:28px;height:28px;border-radius:14px;box-shadow:0 0 0 1px var(--isl-line);display:grid;place-items:center;font-family:'Undertone Literata',Georgia,serif;font-size:12px;font-weight:400}
+/* Tema (F9): o tile é a amostra. Fundo e texto do tema vêm inline (style.setProperty, do THEMES); aqui só
+   a forma, o contorno fino --isl-line (o Noite, #16171A, sumiria no cartão #0A0A0C) e o anel de escolhido. */
+.ut-drawer .ut-theme{height:60px;border-radius:16px;border:1px solid var(--isl-line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;line-height:1.2;text-align:center}
+.ut-drawer .ut-theme-aa{display:block;font-family:'Undertone Literata',Georgia,serif;font-size:16px;font-weight:400;line-height:1.1}
 .ut-drawer .ut-theme-name{display:block;text-align:center}
+.ut-drawer .ut-theme:hover{box-shadow:0 0 0 2px var(--isl-muted)}
+.ut-drawer .ut-theme[aria-pressed="true"],.ut-drawer .ut-theme[aria-pressed="true"]:hover{box-shadow:0 0 0 2px var(--isl-accent)}
+.ut-drawer .ut-theme[aria-pressed="true"] .ut-theme-name{font-weight:600}
+/* Foco distinto do escolhido: anel claro e mais afastado (o escolhido é o anel accent colado ao tile). */
+.ut-drawer .ut-theme:focus-visible{outline-color:var(--isl-text);outline-offset:4px}
 .ut-drawer .ut-fonts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%}
 .ut-drawer .ut-font{height:38px;border-radius:19px;background:var(--isl-raised);font-size:14px;text-align:center;justify-content:center;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ut-drawer .ut-ranges{width:100%;display:flex;flex-direction:column;gap:10px}
-.ut-drawer .ut-range{width:100%;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:12px}
-.ut-drawer .ut-range-label{text-align:center}
-.ut-drawer input[type=range]{width:100%;accent-color:var(--isl-accent);background:transparent}
+.ut-drawer .ut-range{width:100%;display:flex;flex-direction:column;gap:2px;font-size:12px;text-align:left}
+/* Cabeçalho numa linha: ícone e rótulo à esquerda, valor à direita. */
+.ut-drawer .ut-range-head{display:flex;align-items:center;gap:6px;width:100%;min-width:0}
+.ut-drawer .ut-range-head .ut-ico{width:14px;height:14px;color:var(--isl-muted)}
+.ut-drawer .ut-range-label{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ut-drawer .ut-range-value{flex:none;color:var(--isl-muted);font-variant-numeric:tabular-nums}
+/* Range da ilha (F9): trilho de 6 px (raio 3) em --isl-line, preenchido até o valor em --isl-accent pela
+   variável --fill (0–1, posta pelo app a cada mudança), bolinha de 18 px --isl-text. O preenchimento
+   acaba no centro da bolinha: 9 px + (largura − 18 px) × fill. A caixa tem 24 px de altura (área de toque). */
+.ut-drawer input[type=range]{--fill:0;-webkit-appearance:none;appearance:none;display:block;width:100%;height:24px;margin:0;padding:0;background:transparent;cursor:pointer}
+.ut-drawer input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(to right,var(--isl-accent) 0 calc(9px + (100% - 18px) * var(--fill)),var(--isl-line) 0)}
+.ut-drawer input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:18px;height:18px;margin-top:-6px;border:0;border-radius:50%;background:var(--isl-text);box-shadow:0 1px 3px rgba(0,0,0,.5)}
+.ut-drawer input[type=range]:focus-visible{outline:none}
+.ut-drawer input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 1px 3px rgba(0,0,0,.5),0 0 0 2px var(--isl-bg),0 0 0 4px var(--isl-accent)}
 .ut-drawer .ut-switch{width:100%;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;border-radius:18px;background:var(--isl-raised);text-align:left}
 .ut-drawer .ut-switch-text{flex:1;min-width:0}
 .ut-drawer .ut-switch-title{display:block;font-size:12px;font-weight:600}
@@ -198,10 +216,10 @@ export const READER_CSS = `
 /* Ligado, o fundo é --isl-on: o secundário cairia para ~4,4:1. O "indisponível" vai na cor do texto. */
 .ut-drawer .ut-sound-toggle[aria-pressed="true"] .ut-sound-state{color:currentColor}
 .ut-drawer .ut-note{margin:0;font-size:12px;color:var(--isl-muted);line-height:1.45;text-align:center}
-/* Escolhido (tema, fonte, som ligado): fundo --isl-on, texto branco e anel do acento. */
-.ut-drawer .ut-theme[aria-pressed="true"],.ut-drawer .ut-font[aria-pressed="true"],.ut-drawer .ut-sound-toggle[aria-pressed="true"]{background:var(--isl-on);color:var(--isl-on-text);box-shadow:inset 0 0 0 1px var(--isl-accent)}
-.ut-drawer .ut-theme:hover,.ut-drawer .ut-font:hover,.ut-drawer .ut-sound-toggle:hover,.ut-drawer .ut-switch:hover,.ut-drawer .ut-tab:hover{box-shadow:inset 0 0 0 1px var(--isl-line)}
-.ut-drawer .ut-theme[aria-pressed="true"]:hover,.ut-drawer .ut-font[aria-pressed="true"]:hover,.ut-drawer .ut-sound-toggle[aria-pressed="true"]:hover{box-shadow:inset 0 0 0 1px var(--isl-accent)}
+/* Escolhido (fonte, som que toca): fundo --isl-on, texto branco e anel do acento. O tema tem regra própria. */
+.ut-drawer .ut-font[aria-pressed="true"],.ut-drawer .ut-sound-toggle[aria-pressed="true"]{background:var(--isl-on);color:var(--isl-on-text);box-shadow:inset 0 0 0 1px var(--isl-accent)}
+.ut-drawer .ut-font:hover,.ut-drawer .ut-sound-toggle:hover,.ut-drawer .ut-switch:hover,.ut-drawer .ut-tab:hover{box-shadow:inset 0 0 0 1px var(--isl-line)}
+.ut-drawer .ut-font[aria-pressed="true"]:hover,.ut-drawer .ut-sound-toggle[aria-pressed="true"]:hover{box-shadow:inset 0 0 0 1px var(--isl-accent)}
 .ut-drawer .ut-sound-toggle[aria-busy="true"]::after{content:'';display:inline-block;width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.7;animation:ut-busy 1s ease-in-out infinite alternate}
 @keyframes ut-busy{from{opacity:.25}to{opacity:.9}}
 
@@ -220,8 +238,9 @@ export const READER_CSS = `
 /* Com o painel aberto, o fim do artigo também precisa poder subir até a área acima do cartão. */
 .ut-root.ut-drawer-open .ut-text{padding-bottom:100vh}
 
-/* O rótulo do botão do som só aparece quando cabe inteiro. Referência: "Floresta + 1" (63 px a 12 px; os
-   nomes sozinhos e "Sem som" são menores). A ilha da direita pede então
+/* O rótulo do botão do som só aparece quando cabe inteiro. Referência: "Floresta + 1" (63 px a 12 px), o
+   rótulo mais longo até a F8; desde a F9 (um som só) os rótulos são o nome ou "Sem som", menores, e o
+   corte ficou onde estava, com folga. "Floresta indisponível" ganha reticências. A ilha da direita pede então
      padding 8 + 8 + velocidade 50 ("0,9×" 25 + 12 + 12) + 4 + som (14 + ícone 14 + 6 + 64 + 14 = 112)
      + 4 + "Aa" 40 = 226 px,
    e a coluna 1fr ao lado do transporte (240) tem (largura − 32 − 240 − 20) / 2 a partir de 700 px

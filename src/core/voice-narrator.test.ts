@@ -127,7 +127,6 @@ interface SetupOpts {
   choice?: VoiceChoice;
   browserVoice?: SpeechSynthesisVoice | null;
   env?: VoiceEnv;
-  noVolume?: boolean;
   neuralThrows?: boolean;
   noNeuralFactory?: boolean;
   /** O motor neural emite onEngineError('load') no próprio construtor. */
@@ -164,7 +163,6 @@ function setup(opts: SetupOpts = {}) {
   const neural: FakeEngine[] = [];
   const browser: FakeEngine[] = [];
   const strip = (e: FakeEngine): FakeEngine => {
-    if (opts.noVolume) Object.defineProperty(e, 'setVolume', { value: undefined });
     opts.configure?.(e);
     return e;
   };
@@ -426,12 +424,6 @@ test('setVolume: guarda, limita a 0–1, repassa ao motor e aplica ao motor novo
   assert.equal(s.browser[0].volume, 0.6);
   s.n.setVoice({ choice: 'kitten-bella', browserVoice: null });
   assert.equal(s.neural[1].volume, 0.6);
-});
-
-test('setVolume com motor sem o método (o Narrator antes do F9): guarda e não quebra', () => {
-  const s = setup({ choice: 'browser', noVolume: true });
-  s.n.setVolume(0.5);
-  assert.equal(s.browser[0].volume, null);
 });
 
 // ---------------------------------------------------------------- reserva
