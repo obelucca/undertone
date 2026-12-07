@@ -12,7 +12,7 @@ import {
   savePosition, saveSettings,
 } from './settings.ts';
 import { SOUNDS } from './sounds.ts';
-import { READER_CSS } from './styles.ts';
+import { ISLAND_CLEARANCE_PX, READER_CSS } from './styles.ts';
 import { FONTS, FONT_IDS, THEMES, THEME_IDS, THEME_VARS } from './themes.ts';
 import type { Article, LayerSetting, MessageResult, ReadingModel, Settings, SoundId } from './types.ts';
 
@@ -158,6 +158,23 @@ export interface CompactInput {
 /** Pode compactar? Só tocando, e nada pedindo as ilhas inteiras (o tempo de 2,5 s fica com quem chama). */
 export function canCompact(s: CompactInput): boolean {
   return s.playing && !s.pointerNear && !s.focusInside && !s.panelOpen && !s.message;
+}
+
+/**
+ * A palavra (topo e base em px a partir do topo da área de rolagem de altura `height`) está na faixa
+ * visível? Faixa: de 15% a 85% da altura, e o limite de baixo desconta o que as ilhas cobrem
+ * (`coveredBottom` px a partir da borda de baixo).
+ */
+export function wordInView(top: number, bottom: number, height: number, coveredBottom: number): boolean {
+  if (height <= 0) return false;
+  const limit = Math.min(0.85 * height, height - Math.max(0, coveredBottom));
+  return top >= 0.15 * height && bottom <= limit;
+}
+
+/** Nome acessível do botão de progresso: começa pelo texto visível (Label in Name) e segue com o status completo. */
+export function progressButtonLabel(lines: { top: string; bottom: string }, status: string): string {
+  const visible = lines.bottom ? `${lines.top}, ${lines.bottom}` : lines.top;
+  return `${visible} — ${status}`;
 }
 
 /** Ponteiro perto das ilhas: a menos de POINTER_NEAR_PX da borda de baixo da tela do leitor. */
@@ -631,7 +648,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     }
   }
   const statusEl = el(doc, 'div', { class: 'ut-status' });
-  const progressPop = el(doc, 'div', { class: 'ut-pop ut-pop-progress', id: 'ut-pop-progress', role: 'group', 'aria-label': 'Progresso', hidden: true },
+  const progressPop = el(doc, 'div', { class: 'ut-pop ut-pop-progress', id: 'ut-pop-progress', role: 'group', 'aria-label': 'Progresso', tabindex: '-1', hidden: true },
     statusEl, progress);
   // Confirmação do duplo clique: ocupa a ilha por 2 s e é lida pelo leitor de tela.
   const jumpEl = el(doc, 'span', { class: 'ut-jump', 'aria-live': 'polite' });
@@ -808,14 +825,19 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     statusEl.textContent = text;
     const frac = ended ? 1 : wordFraction(current, total);
     fill.style.setProperty('width', `${(frac * 100).toFixed(3)}%`);
-    progress.setAttribute('aria-valuenow', String(ended ? Math.max(0, total - 1) : current));
-    progress.setAttribute('aria-valuetext', text);
+    // O valor do slider só anda com o painel aberto: fechado, o leitor de tela não o ouve a cada palavra.
+    if (openPop === 'progress') updateSliderValue(text);
     const lines = islandProgress(model, current, settings.rate, ended);
     islandTop.textContent = lines.top;
     islandBottom.textContent = lines.bottom;
-    progressBtn.setAttribute('aria-label', `Progresso: ${text}`);
+    progressBtn.setAttribute('aria-label', progressButtonLabel(lines, text));
     setRing(smallRing.fill, frac);
     setRing(bigRing.fill, frac);
+  }
+
+  function updateSliderValue(text = statusText(model, current, settings.rate, ended)): void {
+    progress.setAttribute('aria-valuenow', String(ended ? Math.max(0, total - 1) : current));
+    progress.setAttribute('aria-valuetext', text);
   }
 
   function updatePlay(isPlaying: boolean): void {
@@ -830,8 +852,10 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
 
   // ---------------------------------------------------------------- ilhas: painéis, compacto, salto
 
-  const pops: Record<PopId, { panel: HTMLElement; opener: HTMLButtonElement; focusTarget: () => HTMLElement }> = {
-    progress: { panel: progressPop, opener: progressBtn, focusTarget: () => progress },
+  /** Como o painel foi aberto: pelo teclado o foco vai a um controle; pelo mouse, ao painel. */
+  type OpenedBy = 'keyboard' | 'pointer';
+  const pops: Record<PopId, { panel: HTMLElement; opener: HTMLButtonElement; focusTarget: (by: OpenedBy) => HTMLElement }> = {
+    progress: { panel: progressPop, opener: progressBtn, focusTarget: (by) => (by === 'keyboard' ? progress : progressPop) },
     rate: { panel: ratePop, opener: rateBtn, focusTarget: () => rateBtns.find((x) => x.r === settings.rate)?.b ?? rateBtns[0].b },
     sound: { panel: soundPop, opener: soundBtn, focusTarget: () => popToggles[0].b },
   };
@@ -841,7 +865,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
    * Abre um painel de ilha (fechando o que estiver aberto) ou fecha (null). Ao abrir, o foco vai para o
    * painel; ao fechar, volta ao botão que o abriu se `returnFocus` ou se o foco estava dentro do painel.
    */
-  function setPop(id: PopId | null, returnFocus = false): void {
+  function setPop(id: PopId | null, returnFocus = false, by: OpenedBy = 'keyboard'): void {
     const prev = openPop;
     if (prev === id) return;
     const active = activeElement();
@@ -851,21 +875,34 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
       pops[k].panel.hidden = k !== id;
       pops[k].opener.setAttribute('aria-expanded', String(k === id));
     }
+    if (id === 'progress') updateSliderValue(); // uma vez ao abrir; depois, a cada palavra só com ele aberto
     refreshCompact();
     if (id) {
-      const t = pops[id].focusTarget();
+      const t = pops[id].focusTarget(by);
       if (typeof t.focus === 'function') t.focus();
     } else if (prev && (returnFocus || focusWasInside)) {
       const o = pops[prev].opener;
       if (typeof o.focus === 'function') o.focus();
     }
   }
-  const togglePop = (id: PopId): void => setPop(openPop === id ? null : id, true);
+  /** Clique no botão de um painel. Clique de teclado (Enter/Espaço) chega com `detail` 0. */
+  const togglePop = (id: PopId, e?: Event): void => {
+    const keyboardClick = !!e && (e as MouseEvent).detail === 0;
+    setPop(openPop === id ? null : id, true, keyboardClick ? 'keyboard' : 'pointer');
+  };
 
   function setCompact(on: boolean): void {
     if (compact === on) return;
     compact = on;
     root.classList.toggle('ut-compact', on);
+    if (on) {
+      // Foco deixado pelo mouse num botão que some (o de teclado nem deixa compactar): vai para a raiz,
+      // senão o Espaço acionaria o botão invisível em vez de pausar.
+      const a = activeElement();
+      if (a && (leftWrap.contains(a) || rightWrap.contains(a) || a.classList?.contains('ut-tbtn'))) {
+        if (typeof root.focus === 'function') root.focus({ preventScroll: true });
+      }
+    }
   }
 
   function clearCompactTimer(): void {
@@ -923,6 +960,11 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   };
   const onDockFocusOut = (e: Event): void => {
     const next = (e as FocusEvent).relatedTarget as Node | null;
+    // O foco saiu do painel aberto (e do botão dele) para outro lugar nosso: o painel fecha, sem puxar o foco.
+    if (openPop && next) {
+      const { panel, opener } = pops[openPop];
+      if (!panel.contains(next) && !opener.contains(next)) setPop(null);
+    }
     if (next && dock.contains(next)) return;
     focusInDock = false;
     refreshCompact();
@@ -939,9 +981,11 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
 
   /** "Voltou para “palavra”" na ilha da esquerda por 2 s, lido em aria-live polite. */
   function showJump(from: number, to: number): void {
-    const back = to <= from;
-    jumpEl.replaceChildren(icon(doc, back ? 'voltou' : 'pulou'),
-      el(doc, 'span', null, `${back ? 'Voltou' : 'Pulou'} para `, el(doc, 'span', { class: 'ut-jump-word' }, `“${wordText(model, to)}”`)));
+    const quoted = `“${wordText(model, to)}”`;
+    const text = jumpMessage(from, to, wordText(model, to));
+    // A regra (voltou/pulou) é a do jumpMessage; a palavra citada no fim ganha a cor do acento.
+    jumpEl.replaceChildren(icon(doc, to > from ? 'pulou' : 'voltou'),
+      el(doc, 'span', null, text.slice(0, text.length - quoted.length), el(doc, 'span', { class: 'ut-jump-word' }, quoted)));
     leftWrap.classList.add('ut-jumping');
     if (jumpTimer !== null) clearTimeout(jumpTimer);
     jumpTimer = setTimeout(() => {
@@ -1003,12 +1047,15 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     const wordEl = wordEls[current];
     if (!wordEl) return;
     const wr = wordEl.getBoundingClientRect();
-    if (!block) {
-      const top = (wr.top - cr.top) / h;
-      const bottom = (wr.bottom - cr.top) / h;
-      if (top >= 0.15 && bottom <= 0.85) return;
-    }
+    if (!block && wordInView(wr.top - cr.top, wr.bottom - cr.top, h, coveredByIslands(cr))) return;
     center(wr);
+  }
+
+  /** Quanto as ilhas cobrem da área de rolagem, de baixo para cima (medido; sem layout, a folga do CSS). */
+  function coveredByIslands(cr: DOMRect): number {
+    const dr = typeof dock.getBoundingClientRect === 'function' ? dock.getBoundingClientRect() : null;
+    if (!dr || dr.height <= 0) return ISLAND_CLEARANCE_PX;
+    return Math.max(0, cr.bottom - dr.top) + 12; // 12 px de respiro acima das ilhas
   }
 
   const suspendAutoScroll = (): void => {
@@ -1035,6 +1082,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   }
 
   function setDrawer(tab: DrawerTab | null): void {
+    if (tab !== null) setPop(null); // gaveta aberta: painel de ilha fechado (o Esc não pode fechar um invisível)
     const active = activeElement();
     const hadFocusInside = !!active && drawer.contains(active);
     const opener = drawerTab === 'sound' ? soundHdrBtn : lookBtn;
@@ -1128,7 +1176,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     if (!action) return;
     if (action === 'escape') {
       // Primeiro o painel da ilha, depois a gaveta, depois o overlay.
-      if (openPop) setPop(null, true);
+      if (openPop) setPop(null); // o foco volta ao botão só se estava dentro do painel
       else if (drawerTab) setDrawer(null);
       else if (overlay) close();
       else return; // na aba, Esc sem gaveta aberta não é nosso
@@ -1218,9 +1266,9 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
 
   lookBtn.addEventListener('click', () => toggleTab('look'));
   soundHdrBtn.addEventListener('click', () => toggleTab('sound'));
-  progressBtn.addEventListener('click', () => togglePop('progress'));
-  rateBtn.addEventListener('click', () => togglePop('rate'));
-  soundBtn.addEventListener('click', () => togglePop('sound'));
+  progressBtn.addEventListener('click', (e) => togglePop('progress', e));
+  rateBtn.addEventListener('click', (e) => togglePop('rate', e));
+  soundBtn.addEventListener('click', (e) => togglePop('sound', e));
   root.addEventListener('pointerdown', onRootPointerDown);
   root.addEventListener('pointermove', onPointer);
   root.addEventListener('pointerdown', onPointer);

@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
-import { after, before, describe, test } from 'node:test';
+import { after, before, describe, test, type TestContext } from 'node:test';
 import { parseHTML } from 'linkedom';
 import { Ambience } from './ambience.ts';
 import {
   COMPACT_DELAY_MS, JUMP_MESSAGE_MS, NO_VOICE_NOTICE, POINTER_NEAR_PX, canCompact, createHighlighter, formatRate,
   fractionToWord, isPointerNear, islandProgress, jumpMessage, keyAction, metaMinutes, minutesLeft, mountReader, nearestRate,
-  paragraphStarts, progressLabel, soundShort, soundSummary, statusText, trapIndex, wordFraction, wordText, type KeyTarget,
+  paragraphStarts, progressButtonLabel, progressLabel, soundShort, soundSummary, statusText, trapIndex, wordFraction,
+  wordInView, wordText, type KeyTarget,
 } from './app.ts';
 import { Narrator } from './narrator.ts';
 import { DEFAULT_SETTINGS, flushPending, setStorage, type StorageLike } from './settings.ts';
-import { ISLAND_VARS, READER_CSS } from './styles.ts';
+import { ISLAND_CLEARANCE_PX, ISLAND_VARS, READER_CSS } from './styles.ts';
 import { THEMES, THEME_IDS } from './themes.ts';
 import type { Article, Block, BlockKind, ReadingModel, Sentence, Word } from './types.ts';
 
@@ -174,6 +175,23 @@ describe('ilhas: textos e regras puras', () => {
     assert.equal(canCompact({ ...base, focusInside: true }), false, 'foco de teclado nas ilhas');
     assert.equal(canCompact({ ...base, panelOpen: true }), false);
     assert.equal(canCompact({ ...base, message: true }), false, 'a confirmação do salto precisa da ilha');
+  });
+
+  test('faixa visível da rolagem: o limite de baixo desconta as ilhas', () => {
+    // 600 px de altura: faixa sem ilhas 90..510; com 112 px cobertos, 90..488.
+    assert.equal(wordInView(300, 330, 600, 0), true);
+    assert.equal(wordInView(470, 500, 600, 0), true, 'sem ilhas, 500 ≤ 510 está visível');
+    assert.equal(wordInView(470, 500, 600, ISLAND_CLEARANCE_PX), false, 'atrás das ilhas: recentraliza');
+    assert.equal(wordInView(450, 480, 600, ISLAND_CLEARANCE_PX), true);
+    assert.equal(wordInView(80, 110, 600, ISLAND_CLEARANCE_PX), false, 'acima de 15%');
+    assert.equal(wordInView(470, 500, 600, 20), true, 'cobertura pequena: vale o 85%');
+    assert.equal(wordInView(0, 10, 0, 0), false);
+  });
+
+  test('nome do botão do progresso começa pelo texto visível (Label in Name)', () => {
+    assert.equal(progressButtonLabel({ top: '¶ 2 de 38', bottom: '11 min' }, 'Parágrafo 2 de 38 · 11 min restantes'),
+      '¶ 2 de 38, 11 min — Parágrafo 2 de 38 · 11 min restantes');
+    assert.equal(progressButtonLabel({ top: 'Fim', bottom: '' }, 'Fim do artigo'), 'Fim — Fim do artigo');
   });
 
   test('ponteiro perto: a menos de 160 px da borda de baixo', () => {
@@ -407,6 +425,21 @@ function click(node: Element) {
   node.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
 }
 
+/** Clique de teclado (Enter/Espaço num botão): o navegador manda `detail` 0. */
+function keyClick(node: Element) {
+  const e = new dom.window.Event('click', { bubbles: true });
+  Object.defineProperty(e, 'detail', { value: 0 });
+  node.dispatchEvent(e);
+}
+
+/** Clique do mouse: pointerdown e depois click com `detail` 1. */
+function mouseClick(node: Element) {
+  node.dispatchEvent(new dom.window.Event('pointerdown', { bubbles: true }));
+  const e = new dom.window.Event('click', { bubbles: true });
+  Object.defineProperty(e, 'detail', { value: 1 });
+  node.dispatchEvent(e);
+}
+
 describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
   const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -439,7 +472,7 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     assert.equal(progressBtn.tagName, 'BUTTON');
     assert.equal(root.querySelector('.ut-isl-top')?.textContent, 'Título');
     assert.match(root.querySelector('.ut-isl-bottom')?.textContent ?? '', /^\d+ min$/);
-    assert.match(progressBtn.getAttribute('aria-label') ?? '', /^Progresso: Título · \d+ min restantes?$/);
+    assert.match(progressBtn.getAttribute('aria-label') ?? '', /^Título, \d+ min — Título · \d+ min restantes?$/);
     assert.equal(root.querySelectorAll('.ut-ring circle').length, 2, 'anel: trilho e preenchimento');
     assert.match(root.querySelector('.ut-status')?.textContent ?? '', /^Título · \d+ min restantes?$/);
     const slider = root.querySelector('[role=slider]') as HTMLElement;
@@ -537,7 +570,9 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     const h1 = await mountReader(host, article(['One two three four.', 'Five six seven.'], 'https://ex.com/salvo#ancora'), { mode: 'tab' });
     const on = host.querySelector('.ut-w.on');
     assert.equal(on?.getAttribute('data-w'), '6');
-    assert.equal(host.querySelector('[role=slider]')?.getAttribute('aria-valuenow'), '6');
+    assert.equal(host.querySelector('[role=slider]')?.getAttribute('aria-valuenow'), '0', 'com o painel fechado o slider não anda');
+    click(host.querySelector('.ut-isl-progress') as HTMLElement);
+    assert.equal(host.querySelector('[role=slider]')?.getAttribute('aria-valuenow'), '6', 'posto ao abrir o painel');
     assert.equal(host.querySelector('.ut-play')?.getAttribute('aria-label'), 'Ouvir (Espaço)', 'parado');
     h1.destroy();
 
@@ -765,8 +800,8 @@ describe('overlay: as teclas não escapam para o site', () => {
       focused = islandFirst;
       keydown('Tab');
       assert.notEqual(focused, slider, 'painel fechado fica fora');
-      click(islandFirst);
-      assert.equal(focused, slider, 'ao abrir, o foco vai para o painel');
+      keyClick(islandFirst);
+      assert.equal(focused, slider, 'ao abrir pelo teclado, o foco vai para a barra');
       keydown('Escape');
       assert.equal(focused, islandFirst, 'Esc fecha o painel e o foco volta ao botão');
       assert.ok(root.parentNode, 'o Esc fechou só o painel, não o overlay');
@@ -866,6 +901,10 @@ describe('ordem dentro do gesto: a voz antes do som', () => {
 
 describe('ilhas no linkedom', () => {
   async function mountTab(paragraphs = ['One two three four.', 'Five six seven.']) {
+    // Começa do zero: sem posição salva nem preferência deixada por outro teste.
+    await flushPending();
+    saved.delete('positions');
+    saved.delete('settings');
     const host = dom.document.createElement('div');
     dom.document.body.appendChild(host);
     const h = await mountReader(host, article(paragraphs), { mode: 'tab' });
@@ -931,6 +970,8 @@ describe('ilhas no linkedom', () => {
     const undoFocus = spyOn(dom.HTMLElement.prototype as unknown as { focus(): void }, 'focus', (_o, self) => {
       focused = self as Element;
     });
+    // linkedom não acompanha o foco: o document devolve o que o espião registrou.
+    Object.defineProperty(dom.document, 'activeElement', { configurable: true, get: () => focused });
     try {
       const { q, done } = await mountTab();
       click(q('.ut-ratebtn'));
@@ -939,11 +980,12 @@ describe('ilhas no linkedom', () => {
       assert.equal(focused, q('.ut-ratebtn'));
       click(q('.ut-soundbtn'));
       assert.equal(focused, q('.ut-pop-sound-toggle'), 'som: o primeiro');
-      click(q('.ut-isl-progress'));
+      keyClick(q('.ut-isl-progress'));
       assert.equal(focused, q('[role=slider]'), 'abrir outro leva o foco para o novo painel');
       done();
     } finally {
       undoFocus();
+      delete (dom.document as { activeElement?: unknown }).activeElement;
     }
   });
 
@@ -1008,6 +1050,114 @@ describe('ilhas no linkedom', () => {
     done();
     await flushPending();
     saved.delete('settings');
+  });
+
+  test('T1: pointerdown e click no botão de um painel aberto fecham (o pointerdown não fecha antes do click reabrir)', async () => {
+    const { q, done } = await mountTab();
+    const opener = q('.ut-ratebtn');
+    mouseClick(opener);
+    assert.equal(q('#ut-pop-rate').hidden, false);
+    mouseClick(opener);
+    assert.equal(q('#ut-pop-rate').hidden, true, 'fechado depois do segundo clique');
+    assert.equal(opener.getAttribute('aria-expanded'), 'false');
+    // E o pointerdown em outro botão de painel fecha este e o click abre o outro.
+    mouseClick(opener);
+    mouseClick(q('.ut-soundbtn'));
+    assert.equal(q('#ut-pop-rate').hidden, true);
+    assert.equal(q('#ut-pop-sound').hidden, false);
+    done();
+  });
+
+  test('painel do progresso: pelo mouse o foco fica no painel, pelo teclado vai à barra; o slider só anda aberto', async () => {
+    let focused: Element | null = null;
+    const undoFocus = spyOn(dom.HTMLElement.prototype as unknown as { focus(): void }, 'focus', (_o, self) => {
+      focused = self as Element;
+    });
+    try {
+      const { q, done } = await mountTab();
+      const btn = q('.ut-isl-progress');
+      const panel = q('#ut-pop-progress');
+      const slider = q('[role=slider]');
+      assert.equal(panel.getAttribute('tabindex'), '-1', 'o painel recebe foco, mas não entra no Tab');
+      mouseClick(btn);
+      assert.equal(focused, panel, 'mouse: foco no próprio painel');
+      mouseClick(btn);
+      keyClick(btn);
+      assert.equal(focused, slider, 'teclado: foco na barra');
+      keydown('Escape');
+
+      const dbl = (i: number) => q(`.ut-w[data-w="${i}"]`).dispatchEvent(new dom.window.Event('dblclick', { bubbles: true, cancelable: true }));
+      const before = slider.getAttribute('aria-valuenow');
+      dbl(5);
+      assert.equal(slider.getAttribute('aria-valuenow'), before, 'fechado: não anda a cada palavra');
+      assert.notEqual(before, '5');
+      keyClick(btn);
+      assert.equal(slider.getAttribute('aria-valuenow'), '5', 'uma vez ao abrir');
+      assert.match(slider.getAttribute('aria-valuetext') ?? '', /^Parágrafo 1 de 2/);
+      dbl(7);
+      assert.equal(slider.getAttribute('aria-valuenow'), '7', 'aberto: acompanha');
+      keydown('Escape');
+      dbl(2);
+      assert.equal(slider.getAttribute('aria-valuenow'), '7', 'fechado de novo: parado');
+      done();
+    } finally {
+      undoFocus();
+    }
+  });
+
+  test('painel fecha ao abrir a gaveta e quando o foco sai dele; o Esc não puxa o foco de fora', async () => {
+    let focused: Element | null = null;
+    const undoFocus = spyOn(dom.HTMLElement.prototype as unknown as { focus(): void }, 'focus', (_o, self) => {
+      focused = self as Element;
+    });
+    Object.defineProperty(dom.document, 'activeElement', { configurable: true, get: () => focused });
+    try {
+      const { q, done } = await mountTab();
+      const lookBtn = q('.ut-header button');
+      const soundBtn = q('.ut-soundbtn');
+      const soundPop = q('#ut-pop-sound');
+
+      // Abrir a gaveta fecha o painel da ilha.
+      mouseClick(soundBtn);
+      assert.equal(soundPop.hidden, false);
+      click(lookBtn);
+      assert.equal(soundPop.hidden, true, 'gaveta aberta: painel fechado');
+      assert.equal(soundBtn.getAttribute('aria-expanded'), 'false');
+      click(lookBtn); // fecha a gaveta
+
+      // O foco sai do painel para fora dele e do botão: fecha, sem puxar o foco de volta.
+      mouseClick(soundBtn);
+      const inside = q('.ut-pop-sound-toggle');
+      const outside = q('.ut-header button');
+      focused = outside;
+      const out = new dom.window.Event('focusout', { bubbles: true });
+      Object.defineProperty(out, 'relatedTarget', { value: outside });
+      inside.dispatchEvent(out);
+      assert.equal(soundPop.hidden, true, 'foco saiu: painel fechado');
+      assert.equal(focused, outside, 'o foco fica onde a pessoa pôs');
+
+      // Dentro do painel o foco anda sem fechar.
+      mouseClick(soundBtn);
+      const move = new dom.window.Event('focusout', { bubbles: true });
+      Object.defineProperty(move, 'relatedTarget', { value: q('.ut-pop-sound-toggle[data-id=vento]') });
+      inside.dispatchEvent(move);
+      assert.equal(soundPop.hidden, false, 'foco de um som para outro: aberto');
+
+      // Esc com o painel aberto e o foco fora dele: fecha sem levar o foco para a ilha.
+      focused = outside;
+      keydown('Escape');
+      assert.equal(soundPop.hidden, true);
+      assert.equal(focused, outside, 'o Esc não puxou o foco');
+      // Com o foco dentro, o Esc devolve ao botão.
+      mouseClick(soundBtn);
+      focused = inside;
+      keydown('Escape');
+      assert.equal(focused, soundBtn);
+      done();
+    } finally {
+      undoFocus();
+      delete (dom.document as { activeElement?: unknown }).activeElement;
+    }
   });
 
   test('duplo clique: a ilha da esquerda confirma o salto por 2 s, em aria-live', async (t) => {
@@ -1108,6 +1258,102 @@ describe('ilhas no linkedom', () => {
       undo();
       if (hadHeight) Object.defineProperty(dom.window, 'innerHeight', hadHeight);
       else delete (dom.window as { innerHeight?: number }).innerHeight;
+    }
+  });
+  async function playingTab(t: TestContext) {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let toggles = 0;
+    const undoToggle = spyOn(Narrator.prototype, 'toggle', (_o, self) => {
+      toggles++;
+      const n = self as unknown as { playing: boolean; events: { onPlayState(p: boolean): void } };
+      n.playing = !n.playing;
+      n.events.onPlayState(n.playing);
+    });
+    let focused: Element | null = null;
+    const undoFocus = spyOn(dom.HTMLElement.prototype as unknown as { focus(): void }, 'focus', (_o, self) => {
+      focused = self as Element;
+    });
+    Object.defineProperty(dom.document, 'activeElement', { configurable: true, get: () => focused });
+    const m = await mountTab();
+    return {
+      ...m,
+      toggles: () => toggles,
+      focused: () => focused,
+      setFocused: (el: Element | null) => (focused = el),
+      restore() {
+        undoToggle();
+        undoFocus();
+        delete (dom.document as { activeElement?: unknown }).activeElement;
+      },
+    };
+  }
+
+  test('compacto com foco do mouse num botão que some: o foco vai para a raiz e o Espaço pausa', async (t) => {
+    const p = await playingTab(t);
+    try {
+      const { root, q } = p;
+      click(q('.ut-play'));
+      assert.equal(p.toggles(), 1);
+      // Clique do mouse em "Próxima frase": o foco fica no botão, mas não é de teclado.
+      const next = q('.ut-tbtn[aria-label="Próxima frase"]');
+      next.dispatchEvent(new dom.window.Event('pointerdown', { bubbles: true }));
+      p.setFocused(next);
+      next.dispatchEvent(new dom.window.Event('focusin', { bubbles: true }));
+      t.mock.timers.tick(COMPACT_DELAY_MS);
+      assert.ok(root.classList.contains('ut-compact'));
+      assert.equal(p.focused(), root, 'o foco saiu do botão que sumiu');
+      const space = keydown(' ', { target: root });
+      assert.equal(space.defaultPrevented, true);
+      assert.equal(p.toggles(), 2, 'o Espaço pausou');
+      assert.equal(root.classList.contains('ut-compact'), false);
+
+      // Foco no play (que fica à vista) não é mexido.
+      click(q('.ut-play'));
+      p.setFocused(q('.ut-play'));
+      t.mock.timers.tick(COMPACT_DELAY_MS);
+      assert.ok(root.classList.contains('ut-compact'));
+      assert.equal(p.focused(), q('.ut-play'));
+      p.done();
+      t.mock.timers.reset();
+      await flushPending();
+      saved.delete('settings');
+    } finally {
+      p.restore();
+    }
+  });
+
+  test('T2: o foco que segura as ilhas é o :focus-visible do navegador (não só o último jeito de interagir)', async (t) => {
+    let visible = false;
+    const undoMatches = spyOn(dom.Element.prototype as unknown as { matches(s: string): boolean }, 'matches', (orig, self, args) =>
+      args[0] === ':focus-visible' ? visible : orig.apply(self, args));
+    const p = await playingTab(t);
+    try {
+      const { root, q } = p;
+      const compact = () => root.classList.contains('ut-compact');
+      const tbtn = q('.ut-tbtn');
+      click(q('.ut-play'));
+
+      // Última tecla foi do teclado, mas o navegador diz que o foco não é visível: não segura.
+      keydown('Tab');
+      visible = false;
+      tbtn.dispatchEvent(new dom.window.Event('focusin', { bubbles: true }));
+      t.mock.timers.tick(COMPACT_DELAY_MS);
+      assert.equal(compact(), true, ':focus-visible falso manda, mesmo com a última entrada de teclado');
+
+      // Última entrada foi o mouse, mas o navegador diz que o foco é visível: segura.
+      tbtn.dispatchEvent(new dom.window.Event('pointerdown', { bubbles: true }));
+      visible = true;
+      tbtn.dispatchEvent(new dom.window.Event('focusin', { bubbles: true }));
+      assert.equal(compact(), false, ':focus-visible verdadeiro desfaz o compacto');
+      t.mock.timers.tick(COMPACT_DELAY_MS * 2);
+      assert.equal(compact(), false);
+      p.done();
+      t.mock.timers.reset();
+      await flushPending();
+      saved.delete('settings');
+    } finally {
+      p.restore();
+      undoMatches();
     }
   });
 });

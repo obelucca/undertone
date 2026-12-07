@@ -25,6 +25,12 @@ export const ISLAND_VARS = {
   '--isl-shadow': '0 10px 30px rgba(0,0,0,.55),0 0 0 1px #2A2B30',
 } as const;
 
+/**
+ * Folga, em px, que as ilhas pedem na borda de baixo da área de rolagem (24 de margem + 64 da ilha do
+ * meio + respiro). Vai no scroll-padding-bottom e é a reserva da rolagem automática quando não dá para medir.
+ */
+export const ISLAND_CLEARANCE_PX = 112;
+
 const ISLAND_CSS_VARS = Object.entries(ISLAND_VARS).map(([k, v]) => `${k}:${v};`).join('');
 
 export const READER_CSS = `
@@ -63,7 +69,7 @@ export const READER_CSS = `
 
 /* ---------------------------------------------------------------- corpo: texto + gaveta */
 .ut-body{flex:1;min-height:0;display:flex;position:relative}
-.ut-scroll{flex:1;min-width:0;height:100%;overflow:auto;padding:0 32px;overscroll-behavior:contain;scroll-padding-bottom:112px}
+.ut-scroll{flex:1;min-width:0;height:100%;overflow:auto;padding:0 32px;overscroll-behavior:contain;scroll-padding-bottom:${ISLAND_CLEARANCE_PX}px}
 .ut-text{max-width:var(--width);margin:0 auto;padding:28vh 0 max(50vh,120px);font-family:var(--font);font-size:var(--size);line-height:var(--lh);color:var(--text)}
 .ut-text .ut-b{--k:1;font-size:calc(var(--size) * var(--k));margin:0 0 .9em;padding:0;font-weight:400;transition:opacity .25s ease}
 .ut-text .ut-title-block{--k:1.45;line-height:1.25;font-weight:600;margin:0 0 .3em}
@@ -176,6 +182,7 @@ export const READER_CSS = `
 .ut-soundbtn-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 
 /* Painéis: abrem para cima, ancorados na ilha. */
+.ut-pop:focus{outline:none}
 .ut-pop{position:absolute;bottom:calc(100% + 10px);z-index:2;background:var(--isl-bg);color:var(--isl-text);box-shadow:var(--isl-shadow);border-radius:28px;padding:14px;max-width:calc(100vw - 32px)}
 .ut-pop-progress{left:0;width:340px;display:flex;flex-direction:column;gap:12px;padding:16px 18px 18px}
 .ut-status{font-size:12px;color:var(--isl-muted);text-align:center}
@@ -211,7 +218,7 @@ export const READER_CSS = `
   .ut-root.ut-drawer-open .ut-dock{right:340px}
 }
 @media (max-width:899px){
-  .ut-drawer{z-index:3;position:absolute;top:0;right:0;bottom:0;max-width:calc(100% - 24px);z-index:2;box-shadow:0 16px 40px rgba(0,0,0,.28)}
+  .ut-drawer{position:absolute;top:0;right:0;bottom:0;max-width:calc(100% - 24px);z-index:2;box-shadow:0 16px 40px rgba(0,0,0,.28)}
 }
 @media (max-width:699px){
   .ut-hbtn .ut-label{display:none}
@@ -232,6 +239,22 @@ export const READER_CSS = `
   .ut-tbtn{width:34px;height:34px}
   /* A ilha da esquerda fica perto da borda: a confirmação do salto cresce para a direita. */
   .ut-jump{left:0;right:auto}
+}
+@media (max-width:419px){
+  /* Telas de 360 px: 344 px úteis (padding 8 + 8). A conta, com gap 6 entre as ilhas (2 × 6 = 12):
+     esquerda  = anel 36 + padding 8 + 8                                  =  52
+     centro    = play 40 + 4 botões × 30 + 4 gaps × 2 + padding 6 + 6     = 180
+     direita   = padding 6 + 6 + velocidade (8 + ~26 do "1,2×" + 8 = 42)
+                 + gap 4 + som só com ícone (11 + 14 + 11 = 36)           =  94
+     total     = 52 + 180 + 94 + 12                                       = 338 ≤ 344
+     A velocidade fica: ela não está na gaveta nem tem atalho. */
+  .ut-isl-progress{padding:0 8px}
+  .ut-isl-transport{padding:0 6px}
+  .ut-tbtn{width:30px;height:30px}
+  .ut-play{width:40px;height:40px}
+  .ut-isl-right{padding:0 6px}
+  .ut-ratebtn{padding:0 8px}
+  .ut-soundbtn{padding:0 11px}
 }
 @media (prefers-reduced-motion:reduce){
   .ut-text .ut-b,.ut-text .ut-meta{transition:none}

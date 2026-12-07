@@ -163,7 +163,7 @@ ficam os ícones com `aria-label`.
   em `--word`.
 - Tamanhos por tipo via variável: título ×1,45, h2 ×1,2, h3 ×1,08, legenda e código ×0,7.
 - **Rolagem automática**: na troca de bloco, centraliza o bloco (se ele couber em 60% da altura;
-  senão, a palavra). A cada palavra, se ela sair da faixa 15–85% da altura, centraliza a palavra.
+  senão, a palavra). A cada palavra, se ela sair da faixa 15–85% da altura (o limite de baixo desconta as ilhas), centraliza a palavra.
   Rolagem da pessoa (wheel/touch) suspende a automática por 4 s. Salto explícito sempre rola.
 - **Duplo clique numa palavra** vai para ela e começa a tocar; o duplo clique não pode selecionar o texto
   (mousedown com `detail > 1` → preventDefault). Clique simples não faz nada (reservado para tradução na v0.3).
@@ -173,7 +173,9 @@ ficam os ícones com `aria-label`.
   elas, sem faixa de fundo atrás. Grade `1fr auto 1fr`: a ilha do meio fica no centro da área do texto
   (com a gaveta encostada, acima de 900 px, as ilhas centralizam no espaço que sobra à esquerda dela).
   Abaixo de 540 px o conjunto todo centraliza e os textos das ilhas laterais somem (ficam o anel e o
-  ícone, com `aria-label`). O texto ganha folga embaixo (`scroll-padding-bottom` e respiro ≥ 120 px).
+  ícone, com `aria-label`); abaixo de 420 px os botões encolhem para caber em 360 px. O texto ganha folga
+  embaixo (`scroll-padding-bottom` e respiro ≥ 120 px), e a rolagem automática desconta a altura das
+  ilhas no limite de baixo da faixa visível.
 - **Sempre pretas, em qualquer tema**, com tokens próprios (`ISLAND_VARS` em `styles.ts`, variáveis
   `--isl-*` na `.ut-dock`): fundo #0A0A0C, texto #E4E4E7, secundário #A0A0A8, linha #2A2B30, botão de
   dentro #1E1F24, acento #8FA8E0 com texto #14181F sobre ele, som ligado #2E3B5E com texto #FFFFFF;
@@ -192,13 +194,18 @@ ficam os ícones com `aria-label`.
   #2E3B5E com anel #8FA8E0) e o controle "Fundo" (volume geral, o mesmo da gaveta). Tocar num som chama
   `ambience.start()` síncrono no clique.
 - **Painéis das ilhas**: só um aberto por vez, para cima, ancorado na sua ilha; `aria-expanded` e
-  `aria-controls` nos botões. Fecham com `Esc`, com clique fora e ao abrir outro. Ao abrir, o foco vai
-  para o painel (a barra; a velocidade escolhida; o primeiro som); ao fechar, volta ao botão.
+  `aria-controls` nos botões. Fecham com `Esc`, com clique fora, ao abrir outro, ao abrir a gaveta e
+  quando o foco sai do painel e do botão dele. Ao abrir, o foco vai para o painel (velocidade: a
+  escolhida; som: o primeiro; progresso: pelo teclado a barra, pelo mouse o próprio painel); ao fechar,
+  volta ao botão se estava dentro do painel. O valor do slider (`aria-valuenow`/`aria-valuetext`) só
+  anda com o painel do progresso aberto (e é posto uma vez ao abrir), para o leitor de tela não o
+  repetir a cada palavra. O nome do botão do progresso começa pelo texto visível ("¶ 2 de 38, 11 min — …").
 - **Compacto**: tocando, sem o ponteiro a menos de 160 px da borda de baixo, sem foco de teclado nas
   ilhas, sem painel aberto e sem a confirmação do salto por **2,5 s**, as ilhas laterais somem (opacidade
   + escala 0,92, 200 ms) e a do centro encolhe para só o play com o anel de progresso em volta (64 px).
   Volta na hora ao chegar o ponteiro perto, ao focar pelo teclado ou ao pausar; pausado nunca compacta.
-  Nada sai da ordem do Tab (os botões só encolhem; focar um deles desfaz o compacto). Foco deixado pelo
+  Nada sai da ordem do Tab (os botões só encolhem; focar um deles desfaz o compacto). Se o foco deixado
+  pelo mouse estiver num botão que some, ao compactar ele vai para a raiz (o Espaço continua pausando). Foco deixado pelo
   clique do mouse não segura as ilhas (vale o `:focus-visible`). `prefers-reduced-motion`: troca sem animação.
 - **Duplo clique numa palavra**: a ilha da esquerda mostra por 2 s "Voltou para “palavra”" (ou "Pulou
   para “palavra”" se o salto foi para frente), com ícone, em `aria-live="polite"`; depois volta ao progresso.
@@ -221,8 +228,11 @@ ficam os ícones com `aria-label`.
 **Teclado** (ignora quando o foco está em input/select/textarea; setas não são capturadas num range):
 `Espaço` play/pausa · `←`/`→` palavra · `Shift+←`/`Shift+→` frase · `Esc` fecha o painel da ilha, depois a
 gaveta, depois o overlay.
-No overlay, o listener é de captura na `window` e para a propagação das teclas tratadas (o site não
-recebe). Para pegar o alvo real dentro do shadow root, usar `composedPath()[0]`.
+No overlay, o listener é de captura na `window` e para a propagação das teclas tratadas. Além disso,
+**nenhuma tecla nascida dentro do leitor sai para o site** (keydown, keyup e keypress param no host, desde a
+F3), e isso é intencional: atalhos do site (o `k` do YouTube, o `s` do GitHub) não podem disparar por baixo
+do leitor. Sem `preventDefault` nesse ponto: o comportamento nativo dos nossos campos continua. Para pegar o
+alvo real dentro do shadow root, usar `composedPath()[0]`.
 
 **Ambiente e gestos:** o primeiro play, duplo clique ou toque num som chama `ambience.start()`. Ducking
 liga quando a voz toca e desliga ao pausar. Pausar a voz **não** para o ambiente. Fechar o leitor para tudo.
