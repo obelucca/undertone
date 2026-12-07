@@ -149,7 +149,7 @@ ficam os ícones com `aria-label`.
 **Texto (opção B):**
 - Coluna central com largura máxima `--width`, fonte `--font`, tamanho `--size`, entrelinha `--lh`.
 - **Modo foco ligado** (padrão): o bloco atual fica grande (×1,18) e nítido; os outros menores (×0,82)
-  e apagados (opacidade 0,38, transição só de opacidade). No bloco atual, **karaokê**: palavras já
+  e apagados (opacidade 0,38, transição só de opacidade); a linha de meta não apaga, para manter 4,5:1. No bloco atual, **karaokê**: palavras já
   lidas na cor do texto, as que faltam em `--upcoming`; a palavra atual com fundo `--word`,
   texto `--word-text` e sublinhado interno `--word-line`. Respiro em cima (28vh) e embaixo (50vh) para o
   primeiro e o último parágrafo poderem ficar no centro.
