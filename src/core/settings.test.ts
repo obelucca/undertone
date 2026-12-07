@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import {
-  DEFAULT_LAYER_VOLUME, DEFAULT_SETTINGS, MAX_POSITIONS, MAX_POSITION_URL_CHARS, POSITIONS_KEY, RATES, flushPending, loadPosition, loadSettings,
+  DEFAULT_SETTINGS, DEFAULT_SOUND_VOLUME, legacySoundVolume, MAX_POSITIONS, MAX_POSITION_URL_CHARS, POSITIONS_KEY, RATES, flushPending, loadPosition, loadSettings,
   mergeSettings, nearestRate, positionKey, savePosition, saveSettings, setStorage, type StorageLike,
 } from './settings.ts';
 
@@ -45,11 +45,7 @@ describe('mergeSettings', () => {
     const s = mergeSettings(undefined);
     assert.deepEqual(s, {
       theme: 'sepia', font: 'literata', size: 22, lineHeight: 1.7, width: 720, focus: true, rate: 0.9,
-      voice: 'kitten-bella', browserVoiceURI: null, ambientVolume: 60,
-      layers: {
-        chuva: { on: false, volume: 55 }, lareira: { on: false, volume: 55 }, ondas: { on: false, volume: 55 },
-        vento: { on: false, volume: 55 }, riacho: { on: false, volume: 55 }, floresta: { on: false, volume: 55 },
-      },
+      voice: 'kitten-bella', browserVoiceURI: null, voiceVolume: 100, sound: null, soundVolume: 57,
     });
     assert.deepEqual(mergeSettings(null), s);
     assert.deepEqual(mergeSettings('lixo'), s);
@@ -62,13 +58,15 @@ describe('mergeSettings', () => {
     assert.equal(s.size, 28);
     assert.equal(s.font, 'literata');
     assert.equal(s.focus, true);
-    assert.equal(s.layers.chuva.volume, 55);
+    assert.equal(s.voiceVolume, 100);
+    assert.equal(s.sound, null);
+    assert.equal(s.soundVolume, DEFAULT_SOUND_VOLUME);
   });
 
   test('valor inválido cai no padrão; número fora da faixa entra na faixa', () => {
     const s = mergeSettings({
       theme: 'roxo', font: 42, size: 'grande', lineHeight: 9, width: 100, focus: 'sim', rate: 0.93,
-      voice: 'robo', browserVoiceURI: 7, ambientVolume: -5,
+      voice: 'robo', browserVoiceURI: 7, voiceVolume: 'alto', sound: 'marrom', soundVolume: Number.POSITIVE_INFINITY,
     });
     assert.equal(s.theme, 'sepia');
     assert.equal(s.font, 'literata');
@@ -79,7 +77,12 @@ describe('mergeSettings', () => {
     assert.equal(s.rate, 0.9);
     assert.equal(s.voice, 'kitten-bella');
     assert.equal(s.browserVoiceURI, null);
-    assert.equal(s.ambientVolume, 0);
+    assert.equal(s.voiceVolume, 100);
+    assert.equal(s.sound, null, 'som que não existe: sem som');
+    assert.equal(s.soundVolume, DEFAULT_SOUND_VOLUME);
+    assert.equal(mergeSettings({ voiceVolume: 140, soundVolume: -3 }).voiceVolume, 100);
+    assert.equal(mergeSettings({ voiceVolume: 140, soundVolume: -3 }).soundVolume, 0);
+    assert.equal(mergeSettings({ voiceVolume: 33.6, soundVolume: 70.4 }).voiceVolume, 34, 'inteiro');
     assert.equal(mergeSettings({ size: Number.NaN }).size, 22);
   });
 
@@ -124,44 +127,86 @@ describe('mergeSettings', () => {
     });
   });
 
-  test('camadas: mescla som a som, e campo a campo dentro do som', () => {
-    const s = mergeSettings({ layers: { chuva: { on: true }, ondas: { volume: 80 }, vento: 'x', inexistente: { on: true } } });
-    assert.deepEqual(s.layers.chuva, { on: true, volume: 55 });
-    assert.deepEqual(s.layers.ondas, { on: false, volume: 80 });
-    assert.deepEqual(s.layers.vento, { on: false, volume: 55 });
-    assert.equal('inexistente' in s.layers, false);
-    assert.deepEqual(mergeSettings({ layers: null }).layers, DEFAULT_SETTINGS.layers);
+  test('formato novo: som e volumes voltam como foram salvos; mesclar de novo não muda nada', () => {
+    const s = mergeSettings({ theme: 'cinza', sound: 'riacho', soundVolume: 80, voiceVolume: 45 });
+    assert.equal(s.sound, 'riacho');
+    assert.equal(s.soundVolume, 80);
+    assert.equal(s.voiceVolume, 45);
+    assert.deepEqual(mergeSettings(s), s);
+    assert.equal(mergeSettings({ sound: null, layers: { chuva: { on: true, volume: 90 } } }).sound, null,
+      'sem som salvo no formato novo vale mais que camada velha');
+    assert.equal('layers' in s, false);
+    assert.equal('ambientVolume' in s, false);
   });
 
-  test('migração F6: marrom e rosa salvos somem; riacho e floresta entram desligados com o padrão', () => {
+  test('migração F9: de várias camadas fica a primeira ligada na ordem de SOUNDS; volume = camada × geral', () => {
     const antigo = {
-      theme: 'noite',
-      ambientVolume: 40,
+      ambientVolume: 80,
       layers: {
-        chuva: { on: true, volume: 70 }, lareira: { on: false, volume: 50 }, marrom: { on: true, volume: 90 },
-        ondas: { on: false, volume: 50 }, vento: { on: true, volume: 30 }, rosa: { on: true, volume: 65 },
+        floresta: { on: true, volume: 90 }, ondas: { on: true, volume: 40 }, chuva: { on: false, volume: 100 },
       },
     };
     const s = mergeSettings(antigo);
-    assert.deepEqual(Object.keys(s.layers), ['chuva', 'lareira', 'ondas', 'vento', 'riacho', 'floresta']);
-    assert.equal('marrom' in s.layers, false);
-    assert.equal('rosa' in s.layers, false);
-    assert.deepEqual(s.layers.chuva, { on: true, volume: 70 }, 'o que continua existindo fica como estava');
-    assert.deepEqual(s.layers.vento, { on: true, volume: 30 });
-    assert.deepEqual(s.layers.lareira, { on: false, volume: 50 });
-    assert.deepEqual(s.layers.riacho, { on: false, volume: DEFAULT_LAYER_VOLUME });
-    assert.deepEqual(s.layers.floresta, { on: false, volume: DEFAULT_LAYER_VOLUME });
-    assert.equal(s.ambientVolume, 40);
+    assert.equal(s.sound, 'ondas', 'ondas vem antes de floresta em SOUNDS, a ordem salva não importa');
+    // ondas 40 × geral 80 = ganho 0,32 → √0,32 = 0,566 → 57
+    assert.equal(s.soundVolume, 57);
+    assert.equal(s.soundVolume, legacySoundVolume(40, 80));
+    assert.equal(s.voiceVolume, 100, 'volume da voz entra com o padrão');
+    assert.equal('layers' in s, false, 'o formato velho não volta');
+    assert.equal('ambientVolume' in s, false);
     assert.deepEqual(mergeSettings(s), s, 'mesclar de novo não muda nada');
-    // só ruído ligado antes: fica sem som (não liga outro no lugar)
-    const soRuido = mergeSettings({ layers: { marrom: { on: true, volume: 80 } } });
-    assert.ok(Object.values(soRuido.layers).every((l) => !l.on));
+    // o máximo continua o máximo, o mínimo continua mudo
+    assert.equal(mergeSettings({ ambientVolume: 100, layers: { vento: { on: true, volume: 100 } } }).soundVolume, 100);
+    assert.equal(mergeSettings({ ambientVolume: 0, layers: { vento: { on: true, volume: 100 } } }).soundVolume, 0);
+  });
+
+  test('migração F9: o padrão antigo (55 × 60) vira o padrão novo; sem camada ligada, o geral salvo com camada 55', () => {
+    assert.equal(legacySoundVolume(55, 60), DEFAULT_SOUND_VOLUME);
+    assert.equal(mergeSettings({ ambientVolume: 60, layers: { chuva: { on: true, volume: 55 } } }).soundVolume, DEFAULT_SOUND_VOLUME);
+    const nenhuma = mergeSettings({ ambientVolume: 30, layers: { chuva: { on: false, volume: 90 } } });
+    assert.equal(nenhuma.sound, null);
+    assert.equal(nenhuma.soundVolume, legacySoundVolume(55, 30), 'a camada desligada não conta: 55 × 30');
+    assert.equal(mergeSettings({ layers: { chuva: { on: true } } }).soundVolume, DEFAULT_SOUND_VOLUME, 'volume ausente: 55 × 60');
+  });
+
+  test('migração F9 com lixo: camada malformada, ruído que saiu na F6 e volumes estranhos', () => {
+    // só ruído ligado antes (marrom e rosa saíram na F6): fica sem som (não liga outro no lugar)
+    assert.equal(mergeSettings({ layers: { marrom: { on: true, volume: 80 } } }).sound, null);
+    const s = mergeSettings({
+      ambientVolume: 'muito',
+      layers: { chuva: 'x', lareira: { on: 'sim', volume: 70 }, ondas: { on: true, volume: 500 }, vento: null },
+    });
+    assert.equal(s.sound, 'ondas', 'on precisa ser true de verdade');
+    assert.equal(s.soundVolume, legacySoundVolume(100, 60), 'volume fora da faixa entra nela; geral inválido vira 60');
+    assert.equal(mergeSettings({ layers: [1, 2] }).sound, null);
+    assert.equal(mergeSettings({ layers: null }).soundVolume, DEFAULT_SOUND_VOLUME);
+    assert.equal(mergeSettings({ sound: 'ondas', layers: { chuva: { on: true, volume: 10 } }, ambientVolume: 10 }).sound, 'ondas',
+      'o formato novo vale primeiro');
+  });
+
+  test('migração F9: com sound novo válido e sem soundVolume, o volume vem da camada desse som (nunca de outra)', () => {
+    const camadas = { chuva: { on: true, volume: 100 }, ondas: { on: false, volume: 30 } };
+    assert.equal(mergeSettings({ sound: 'ondas', ambientVolume: 60, layers: camadas }).soundVolume, legacySoundVolume(30, 60));
+    assert.equal(mergeSettings({ sound: 'vento', ambientVolume: 60, layers: camadas }).soundVolume, DEFAULT_SOUND_VOLUME,
+      'sem camada do som escolhido: o padrão (55 × 60), não a da chuva');
+    assert.equal(mergeSettings({ sound: null, layers: camadas }).soundVolume, DEFAULT_SOUND_VOLUME, 'sem som: o padrão');
+  });
+
+  test('as duas migrações juntas: preferência da v0.1 com voiceURI e camadas', () => {
+    const s = mergeSettings({ voiceURI: 'Google US English', ambientVolume: 60, layers: { vento: { on: true, volume: 55 }, riacho: { on: true } } });
+    assert.equal(s.voice, 'kitten-bella');
+    assert.equal(s.browserVoiceURI, 'Google US English');
+    assert.equal(s.sound, 'vento');
+    assert.equal(s.soundVolume, DEFAULT_SOUND_VOLUME);
+    assert.equal(s.voiceVolume, 100);
+    for (const k of ['voiceURI', 'layers', 'ambientVolume']) assert.equal(k in s, false, k);
+    assert.deepEqual(mergeSettings(s), s);
   });
 
   test('não compartilha objeto com os padrões', () => {
     const s = mergeSettings(undefined);
-    s.layers.chuva.on = true;
-    assert.equal(DEFAULT_SETTINGS.layers.chuva.on, false);
+    s.sound = 'chuva';
+    assert.equal(DEFAULT_SETTINGS.sound, null);
   });
 });
 
@@ -238,7 +283,8 @@ describe('gravação com debounce', () => {
     st.data.settings = { theme: 'noite', layers: { chuva: { on: true } } };
     const s = await loadSettings();
     assert.equal(s.theme, 'noite');
-    assert.deepEqual(s.layers.chuva, { on: true, volume: 55 });
+    assert.equal(s.sound, 'chuva', 'preferência do formato de camadas migra na leitura');
+    assert.equal(s.soundVolume, DEFAULT_SOUND_VOLUME);
   });
 
   test('savePosition agrupa por 1 s sem reiniciar a janela (tocando sem parar ainda grava)', async () => {

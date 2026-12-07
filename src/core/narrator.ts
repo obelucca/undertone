@@ -173,6 +173,8 @@ export class Narrator implements NarratorCore {
   private Utterance: typeof SpeechSynthesisUtterance | null;
 
   private rate = 1;
+  /** Volume da voz, 0–1 (utterance.volume). */
+  private volume = 1;
   private voice: SpeechSynthesisVoice | null = null;
   /** Sobe a cada fala nova ou parada: evento de utterance de geração velha é ignorado. */
   private gen = 0;
@@ -280,6 +282,19 @@ export class Narrator implements NarratorCore {
   setVoice(voice: SpeechSynthesisVoice | null): void {
     if (this.destroyed || voice === this.voice) return;
     this.voice = voice;
+    if (this.playing) this.restart();
+  }
+
+  /**
+   * Volume da voz (0–1; fora da faixa vem para dentro). A Web Speech API não muda o volume de uma
+   * utterance que já está falando: tocando, recomeça da palavra atual, como a troca de velocidade (o
+   * atraso do restart junta os passos de quem arrasta o controle numa retomada só).
+   */
+  setVolume(volume: number): void {
+    if (this.destroyed || !Number.isFinite(volume)) return;
+    const v = Math.max(0, Math.min(1, volume));
+    if (v === this.volume) return;
+    this.volume = v;
     if (this.playing) this.restart();
   }
 
@@ -441,6 +456,7 @@ export class Narrator implements NarratorCore {
 
     const u = new Utterance(text);
     u.rate = rate;
+    u.volume = this.volume;
     if (this.voice) {
       u.voice = this.voice;
       u.lang = this.voice.lang;

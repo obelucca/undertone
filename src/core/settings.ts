@@ -1,8 +1,8 @@
 // Preferências e posição de leitura em chrome.storage.local.
 // O storage se lê na chamada (nunca no import); os testes trocam por um falso com setStorage().
-import { SOUNDS } from './sounds.ts';
+import { SOUNDS, soundVolumeForGain } from './sounds.ts';
 import { FONT_IDS, THEME_IDS } from './themes.ts';
-import type { FontId, LayerSetting, Settings, SoundId, ThemeId, VoiceChoice } from './types.ts';
+import type { FontId, Settings, SoundId, ThemeId, VoiceChoice } from './types.ts';
 
 export const RATES: readonly number[] = [0.7, 0.8, 0.9, 1, 1.2];
 
@@ -15,16 +15,26 @@ export const SETTINGS_DEBOUNCE_MS = 300;
 export const POSITION_DEBOUNCE_MS = 1000;
 
 /**
- * Camadas desligadas, todas a 55: os arquivos saem no mesmo nível (−26 dBFS RMS), então nenhum começa
- * mais alto que outro. 55 é o volume da conta de níveis em ambience.ts (≈ −27 dBFS com a voz parada).
+ * Volumes do formato antigo (até a F8: uma camada por som, cada uma com volume, e o volume geral do
+ * fundo, `ambientVolume`). Só a migração usa: o padrão de então era camada 55 × geral 60.
  */
-export const DEFAULT_LAYER_VOLUME = 55;
+export const LEGACY_LAYER_VOLUME = 55;
+export const LEGACY_AMBIENT_VOLUME = 60;
 
-function defaultLayers(): Record<SoundId, LayerSetting> {
-  const layers = {} as Record<SoundId, LayerSetting>;
-  for (const s of SOUNDS) layers[s.id] = { on: false, volume: DEFAULT_LAYER_VOLUME };
-  return layers;
+/**
+ * A posição do controle único "Som ambiente" que dá o mesmo ganho que camada × geral davam (os dois
+ * eram lineares: ganho = camada/100 × geral/100; o controle novo tem a curva de `soundVolumeGain`).
+ */
+export function legacySoundVolume(layer: number, ambient: number): number {
+  return soundVolumeForGain((layer / 100) * (ambient / 100));
 }
+
+/**
+ * Padrão do "Som ambiente": 57, a posição que soa como o padrão antigo (camada 55 × geral 60 = ganho
+ * 0,33; 57² = 0,3249, −0,13 dB de diferença, abaixo do que se ouve).
+ */
+export const DEFAULT_SOUND_VOLUME = legacySoundVolume(LEGACY_LAYER_VOLUME, LEGACY_AMBIENT_VOLUME);
+export const DEFAULT_VOICE_VOLUME = 100;
 
 export const DEFAULT_SETTINGS: Settings = Object.freeze({
   theme: 'sepia',
@@ -36,8 +46,9 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   rate: 0.9,
   voice: 'kitten-bella',
   browserVoiceURI: null,
-  ambientVolume: 60,
-  layers: defaultLayers(),
+  voiceVolume: DEFAULT_VOICE_VOLUME,
+  sound: null,
+  soundVolume: DEFAULT_SOUND_VOLUME,
 }) as Settings;
 
 /** A velocidade de RATES mais próxima (empate: a menor). Valor não finito → padrão. */
@@ -63,11 +74,41 @@ function num(v: unknown, fallback: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
 
+function isSoundId(v: unknown): v is SoundId {
+  return SOUNDS.some((s) => s.id === v);
+}
+
 /**
- * Mescla o que foi salvo com os padrões, campo a campo e camada a camada. Campo ausente ou do tipo
- * errado fica no padrão; número fora da faixa é trazido para dentro; velocidade vai para a de RATES
- * mais próxima. Camada que não existe mais (os ruídos `marrom` e `rosa`, que saíram na F6) é descartada
- * e camada nova entra com o padrão. Puro: não toca no storage.
+ * O som e o volume dele. Formato novo (`sound`, `soundVolume`) vale primeiro. Formato antigo (`layers`,
+ * `ambientVolume`, até a F8): fica a primeira camada ligada na ordem de SOUNDS (as que saíram, como
+ * `marrom` e `rosa`, não contam), e o volume é o que soa igual a camada × geral salvos (camada da que
+ * ficou, ou 55 se nenhuma estava ligada; geral salvo, ou 60). Sem nada salvo, dá o padrão.
+ */
+function mergeSound(s: Record<string, unknown>): { sound: SoundId | null; soundVolume: number } {
+  const layers = isRecord(s.layers) ? s.layers : {};
+  const legacy = SOUNDS.find(({ id }) => isRecord(layers[id]) && layers[id].on === true)?.id ?? null;
+  let sound: SoundId | null;
+  if (isSoundId(s.sound)) sound = s.sound;
+  else if (s.sound === null) sound = null;
+  else sound = legacy;
+  let soundVolume: number;
+  if (typeof s.soundVolume === 'number' && Number.isFinite(s.soundVolume)) {
+    soundVolume = Math.round(num(s.soundVolume, DEFAULT_SOUND_VOLUME, 0, 100));
+  } else {
+    // A camada do som que ficou (o do formato novo, se válido; senão a primeira ligada), nunca a de outro.
+    const entry = sound ? layers[sound] : undefined;
+    const l = isRecord(entry) ? entry : {};
+    const layer = num(l.volume, LEGACY_LAYER_VOLUME, 0, 100);
+    soundVolume = legacySoundVolume(layer, num(s.ambientVolume, LEGACY_AMBIENT_VOLUME, 0, 100));
+  }
+  return { sound, soundVolume };
+}
+
+/**
+ * Mescla o que foi salvo com os padrões, campo a campo. Campo ausente ou do tipo errado fica no padrão;
+ * número fora da faixa é trazido para dentro; velocidade vai para a de RATES mais próxima. Som e volume
+ * do som migram do formato de camadas (ver mergeSound); `layers` e `ambientVolume` não voltam. Puro: não
+ * toca no storage.
  *
  * Voz (migração da voz neural): `voice` válido fica. Sem ele, quem tinha `voiceURI` (a voz do navegador
  * escolhida até a v0.1) passa para o Kitten, e o `voiceURI` vira `browserVoiceURI`, a reserva lembrada.
@@ -77,16 +118,6 @@ function num(v: unknown, fallback: number, min: number, max: number): number {
 export function mergeSettings(saved: unknown): Settings {
   const d = DEFAULT_SETTINGS;
   const s = isRecord(saved) ? saved : {};
-  const layers = {} as Record<SoundId, LayerSetting>;
-  const savedLayers = isRecord(s.layers) ? s.layers : {};
-  for (const { id } of SOUNDS) {
-    const def = d.layers[id];
-    const l = isRecord(savedLayers[id]) ? savedLayers[id] : {};
-    layers[id] = {
-      on: typeof l.on === 'boolean' ? l.on : def.on,
-      volume: Math.round(num(l.volume, def.volume, 0, 100)),
-    };
-  }
   return {
     theme: THEME_IDS.includes(s.theme as ThemeId) ? (s.theme as ThemeId) : d.theme,
     font: FONT_IDS.includes(s.font as FontId) ? (s.font as FontId) : d.font,
@@ -97,8 +128,8 @@ export function mergeSettings(saved: unknown): Settings {
     rate: typeof s.rate === 'number' ? nearestRate(s.rate) : d.rate,
     voice: VOICE_CHOICES.includes(s.voice as VoiceChoice) ? (s.voice as VoiceChoice) : d.voice,
     browserVoiceURI: uri(s.browserVoiceURI) ?? uri(s.voiceURI) ?? d.browserVoiceURI,
-    ambientVolume: Math.round(num(s.ambientVolume, d.ambientVolume, 0, 100)),
-    layers,
+    voiceVolume: Math.round(num(s.voiceVolume, d.voiceVolume, 0, 100)),
+    ...mergeSound(s),
   };
 }
 

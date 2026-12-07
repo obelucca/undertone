@@ -42,5 +42,7 @@ export class NeuralNarrator implements NarratorCore {
   backSentence(): void { throw new Error(NOT_YET); }
   forwardSentence(): void { throw new Error(NOT_YET); }
   setRate(rate: number): void { void rate; throw new Error(NOT_YET); }
+  /** 0–1; multiplica o ganho de normalização da voz (F9 deixou no contrato, o N1 implementa). */
+  setVolume(volume: number): void { void volume; throw new Error(NOT_YET); }
   destroy(): void { throw new Error(NOT_YET); }
 }

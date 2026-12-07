@@ -229,6 +229,43 @@ test('setRate tocando recomeça da palavra atual com a velocidade nova', (t) => 
   assert.equal(synth.last.rate, 1.2);
 });
 
+test('setVolume: parado só guarda; a utterance sai com o volume; tocando recomeça da palavra atual', (t) => {
+  const { n, synth, tick } = setup(t);
+  n.play();
+  assert.equal(synth.last.volume, 1, 'padrão: volume cheio');
+  n.pause();
+  n.setVolume(0.4);
+  assert.equal(synth.spoken.length, 1, 'parado não fala');
+  n.play();
+  assert.equal(synth.last.volume, 0.4);
+  synth.last.boundary(12);
+  n.setVolume(0.7);
+  n.setVolume(0.75); // arrastando: o atraso do restart junta os passos
+  assert.equal(synth.spoken.length, 2, 'nada fala antes do atraso');
+  tick(JUMP_DELAY_MS);
+  assert.equal(synth.spoken.length, 3, 'uma retomada só');
+  assert.equal(synth.last.text, 'new world.', 'da palavra atual');
+  assert.equal(synth.last.volume, 0.75);
+  n.setVolume(0.75); // o mesmo volume não recomeça
+  tick(JUMP_DELAY_MS);
+  assert.equal(synth.spoken.length, 3);
+});
+
+test('setVolume: fora da faixa vem para dentro; lixo é ignorado', (t) => {
+  const { n, synth } = setup(t);
+  n.setVolume(1.5);
+  n.play();
+  assert.equal(synth.last.volume, 1);
+  n.pause();
+  n.setVolume(-2);
+  n.play();
+  assert.equal(synth.last.volume, 0);
+  n.pause();
+  n.setVolume(Number.NaN);
+  n.play();
+  assert.equal(synth.last.volume, 0, 'NaN não muda nada');
+});
+
 test('pausar na pausa entre blocos cancela o timer', (t) => {
   const { n, synth, tick } = setup(t);
   n.jumpTo(4, true);

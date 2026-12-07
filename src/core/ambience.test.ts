@@ -4,18 +4,28 @@ import {
   AMBIENT_MAX_RMS, AMBIENT_NET_GAIN, Ambience, busGain, ceilingCurve, DUCK_FACTOR, FILE_RMS, LIMITER, LIMITER_MAKEUP,
   limiterMakeup, PEAK_CEILING,
 } from './ambience.ts';
+import { DEFAULT_SOUND_VOLUME, LEGACY_AMBIENT_VOLUME, LEGACY_LAYER_VOLUME } from './settings.ts';
+import { soundVolumeGain } from './sounds.ts';
 import type { SoundStatus } from './sounds.ts';
 import type { SoundId } from './types.ts';
 
 const db = (x: number): number => 20 * Math.log10(x);
 
 /**
- * Saída RMS (dBFS) de uma camada, pelos ganhos que o Ambience põe nos nós: arquivo (FILE_RMS) × camada
- * (volume/100, trim 1) × bus (busGain) × compensação do limitador. A compensação NÃO vem da fórmula:
+ * Saída RMS (dBFS) do som, pelos ganhos que o Ambience põe nos nós: arquivo (FILE_RMS) × fade (trim 1) ×
+ * bus (busGain do controle "Som ambiente") × compensação do limitador. A compensação NÃO vem da fórmula:
  * é a medida no Chromium (MEDIDO, abaixo), para o teste não conferir a conta com ela mesma.
  */
-const saida = (master: number, camada: number, ducking: boolean, camadas = 1): number =>
-  db(FILE_RMS) + db(camada / 100) + db(busGain(master, camadas, ducking)) + MEDIDO.compensacaoDb[LIMITER.threshold]!;
+const saida = (volume: number, ducking: boolean): number =>
+  db(FILE_RMS) + db(busGain(volume, ducking)) + MEDIDO.compensacaoDb[LIMITER.threshold]!;
+
+/**
+ * A mesma saída pela conta de antes da F9 (dois controles lineares: camada × geral, cada um /100), para
+ * conferir que o padrão novo soa como o velho e que o máximo não mudou.
+ */
+const saidaAntiga = (geral: number, camada: number, ducking: boolean): number =>
+  db(FILE_RMS) + db(camada / 100) + db((AMBIENT_NET_GAIN * (geral / 100) * (ducking ? DUCK_FACTOR : 1)) / LIMITER_MAKEUP) +
+  MEDIDO.compensacaoDb[LIMITER.threshold]!;
 
 /**
  * Medido no Chromium 151 (Playwright, 07/12/2026), render offline da cadeia real:
@@ -38,35 +48,51 @@ test('limitador: a compensação calculada bate com a medida no Chromium', () =>
   assert.ok(Math.abs(db(LIMITER_MAKEUP) - MEDIDO.compensacaoDb[-6]!) <= 0.05);
 });
 
-test('níveis: padrão ≈ −30 dBFS com a voz falando e ≈ −27 parada; 100/100 ≈ −18 (e batem com a medida)', () => {
+test('níveis: padrão ≈ −30 dBFS com a voz falando e ≈ −27 parada; máximo ≈ −18 (e batem com a medida)', () => {
   const perto = (v: number, alvo: number, tol: number, msg: string) =>
     assert.ok(Math.abs(v - alvo) <= tol, `${msg}: ${v.toFixed(2)} dBFS, alvo ${alvo}`);
-  perto(saida(60, 55, true), -30, 0.5, 'padrão, voz falando');
-  perto(saida(60, 55, false), -27, 0.5, 'padrão, voz parada');
-  perto(saida(100, 100, false), -18, 0.5, 'geral 100, camada 100');
-  perto(saida(60, 55, true), MEDIDO.lareira.padraoFalando, 0.5, 'medido, padrão falando');
-  perto(saida(60, 55, false), MEDIDO.lareira.padraoParado, 0.5, 'medido, padrão parado');
-  perto(saida(100, 100, false), MEDIDO.lareira.maximo, 0.5, 'medido, máximo');
-  // com duas camadas o total não sobe (ruídos independentes somam em potência: +3 dB, e o bus tira 3 dB)
-  perto(saida(100, 100, false, 2) + 10 * Math.log10(2), saida(100, 100, false), 0.01, 'duas camadas');
+  const d = DEFAULT_SOUND_VOLUME;
+  perto(saida(d, true), -30.5, 0.5, 'padrão, voz falando');
+  perto(saida(d, false), -27.5, 0.5, 'padrão, voz parada');
+  perto(saida(100, false), -18, 0.5, 'controle em 100');
+  perto(saida(d, true), MEDIDO.lareira.padraoFalando, 0.5, 'medido, padrão falando');
+  perto(saida(d, false), MEDIDO.lareira.padraoParado, 0.5, 'medido, padrão parado');
+  perto(saida(100, false), MEDIDO.lareira.maximo, 0.5, 'medido, máximo');
 });
 
-test('busGain: √camadas, ducking −3 dB, zero sem camada, cresce com o volume geral', () => {
+test('controle único: o padrão (57) soa como o padrão antigo (camada 55 × geral 60), o máximo não mudou', () => {
+  assert.equal(DEFAULT_SOUND_VOLUME, 57);
+  for (const ducking of [false, true]) {
+    const novo = saida(DEFAULT_SOUND_VOLUME, ducking);
+    const velho = saidaAntiga(LEGACY_AMBIENT_VOLUME, LEGACY_LAYER_VOLUME, ducking);
+    assert.ok(Math.abs(novo - velho) <= 0.2, `padrão: ${novo.toFixed(2)} contra ${velho.toFixed(2)} dBFS`);
+  }
+  assert.ok(Math.abs(saida(100, false) - saidaAntiga(100, 100, false)) < 1e-9, 'máximo: o mesmo de antes');
+  // a curva é o quadrado: o ganho do padrão é 0,57² e fica a menos de 0,2 dB de 0,55 × 0,60
+  assert.ok(Math.abs(soundVolumeGain(DEFAULT_SOUND_VOLUME) - 0.57 ** 2) < 1e-12);
+  assert.ok(Math.abs(db(soundVolumeGain(DEFAULT_SOUND_VOLUME)) - db(0.55 * 0.6)) <= 0.2);
+});
+
+test('busGain: ducking −3 dB, zero no 0, cresce com o controle, fora da faixa vem para dentro', () => {
   assert.ok(Math.abs(db(FILE_RMS) + 26) < 1e-9);
-  assert.ok(Math.abs(busGain(100, 4, false) - busGain(100, 1, false) / 2) < 1e-12);
-  assert.ok(Math.abs(busGain(100, 1, true) - busGain(100, 1, false) * DUCK_FACTOR) < 1e-12);
+  assert.ok(Math.abs(busGain(100, true) - busGain(100, false) * DUCK_FACTOR) < 1e-12);
   assert.ok(Math.abs(db(DUCK_FACTOR) + 3) < 0.2);
-  assert.equal(busGain(100, 0, false), 0);
-  assert.equal(busGain(0, 3, false), 0);
-  assert.equal(busGain(150, 1, false), busGain(100, 1, false), 'fora da faixa vai para 100');
-  for (let m = 10; m <= 100; m += 10) assert.ok(busGain(m, 1, false) > busGain(m - 10, 1, false));
-  assert.ok(Math.abs(busGain(100, 1, false) * LIMITER_MAKEUP - AMBIENT_NET_GAIN) < 1e-12);
+  assert.equal(busGain(0, false), 0);
+  assert.equal(busGain(150, false), busGain(100, false), 'fora da faixa vai para 100');
+  assert.equal(busGain(-5, false), 0);
+  assert.equal(busGain(Number.NaN, false), 0, 'lixo não toca');
+  for (let v = 10; v <= 100; v += 10) assert.ok(busGain(v, false) > busGain(v - 10, false));
+  assert.ok(Math.abs(busGain(100, false) * LIMITER_MAKEUP - AMBIENT_NET_GAIN) < 1e-12);
+  // a curva quadrada espalha o curso em dB: metade do controle = −12 dB, um décimo = −40 dB
+  assert.ok(Math.abs(db(busGain(50, false) / busGain(100, false)) + 12.04) < 0.01);
+  assert.ok(Math.abs(db(busGain(10, false) / busGain(100, false)) + 40) < 0.01);
 });
 
-test('AMBIENT_MAX_RMS: saída com geral 100, camada 100, sem ducking (referência para a voz)', () => {
-  assert.ok(Math.abs(AMBIENT_MAX_RMS - FILE_RMS * busGain(100, 1, false) * LIMITER_MAKEUP) < 1e-12);
-  assert.ok(Math.abs(db(AMBIENT_MAX_RMS) - saida(100, 100, false)) < 0.05, 'a mesma saída que a cadeia dá');
+test('AMBIENT_MAX_RMS: saída com o controle em 100, sem ducking (referência para a voz)', () => {
+  assert.ok(Math.abs(AMBIENT_MAX_RMS - FILE_RMS * busGain(100, false) * LIMITER_MAKEUP) < 1e-12);
+  assert.ok(Math.abs(db(AMBIENT_MAX_RMS) - saida(100, false)) < 0.05, 'a mesma saída que a cadeia dá');
   assert.ok(Math.abs(db(AMBIENT_MAX_RMS) + 18) <= 0.5, `${db(AMBIENT_MAX_RMS).toFixed(2)} dBFS`);
+  assert.ok(Math.abs(AMBIENT_MAX_RMS - 0.13) < 0.001, `${AMBIENT_MAX_RMS.toFixed(4)} (≈ 0,130)`);
 });
 
 test('teto de pico: nunca passa de −1 dBFS, identidade até −3 dBFS, monótono e simétrico', () => {
@@ -161,8 +187,8 @@ test('Ambience: contexto síncrono no start, cadeia com limitador e teto, estado
   mock.timers.enable({ apis: ['setTimeout'] });
   const io = fakeIo();
   const a = new Ambience(io.opts);
-  a.setMaster(100);
-  a.setLayer('chuva', { on: true, volume: 80 });
+  a.setVolume(100);
+  a.setSound('chuva');
   assert.equal(created, 0, 'nada de AudioContext antes do start');
   const p = a.start();
   assert.equal(created, 1, 'AudioContext criado antes de qualquer await');
@@ -181,11 +207,10 @@ test('Ambience: pré-aquecimento antes do start() decodifica sem AudioContext; o
   mock.timers.enable({ apis: ['setTimeout'] });
   const io = fakeIo();
   const a = new Ambience(io.opts);
-  a.setLayer('chuva', { on: true, volume: 50 });
-  a.setLayer('ondas', { on: false, volume: 50 });
+  a.setSound('chuva');
   assert.deepEqual(io.fetched, [], 'agendado em ocioso, não síncrono');
   await flush();
-  assert.deepEqual(io.fetched, ['chuva'], 'só a camada ligada é aquecida');
+  assert.deepEqual(io.fetched, ['chuva'], 'o som escolhido é aquecido');
   assert.equal(created, 0, 'sem AudioContext real');
   assert.equal(a.status('chuva'), 'ready');
   await a.start();
@@ -195,82 +220,155 @@ test('Ambience: pré-aquecimento antes do start() decodifica sem AudioContext; o
   a.destroy();
 });
 
-test('Ambience: ligar depois do start busca fora do gesto e a fonte nasce quando decodificar', async () => {
+test('Ambience: trocar antes do start aquece só o último e solta o aquecido antes', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const io = fakeIo();
   const a = new Ambience(io.opts);
-  await a.start();
-  a.setLayer('vento', { on: true, volume: 50 });
-  a.setLayer('riacho', { on: true, volume: 50 });
-  assert.equal(starts(), 0, 'nada toca antes de decodificar');
+  a.setSound('chuva');
+  a.setSound('ondas'); // o aquecimento da chuva, ainda agendado, é cancelado
   await flush();
-  assert.equal(starts(), 2);
-  assert.deepEqual(io.statuses, ['vento:loading', 'riacho:loading', 'vento:ready', 'riacho:ready']);
+  assert.deepEqual(io.fetched, ['ondas']);
+  a.setSound('vento');
+  assert.equal(a.status('ondas'), 'idle', 'o aquecido que deixou de ser o escolhido sai do cache');
+  await flush();
+  assert.deepEqual(io.fetched, ['ondas', 'vento']);
+  await a.start();
+  assert.equal(starts(), 1, 'só o escolhido toca');
   a.destroy();
 });
 
-test('Ambience: fade antes do stop, religar cria fonte nova (do cache), bus acompanha as camadas', async () => {
+test('Ambience: escolher depois do start busca fora do gesto e a fonte nasce quando decodificar', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const io = fakeIo();
   const a = new Ambience(io.opts);
   await a.start();
-  a.setMaster(100);
-  a.setLayer('chuva', { on: true, volume: 50 });
-  a.setLayer('floresta', { on: true, volume: 50 });
+  a.setSound('vento');
+  assert.equal(starts(), 0, 'nada toca antes de decodificar');
   await flush();
-  const dois = busGain(100, 2, false).toFixed(4);
-  assert.ok(log.some((l) => l.includes(`target ${dois}`)), 'bus dividido por √2 com duas camadas');
+  assert.equal(starts(), 1);
+  assert.deepEqual(io.statuses, ['vento:loading', 'vento:ready']);
+  a.destroy();
+});
+
+/** Fontes ainda tocando ou no fade-out (iniciadas e não paradas). */
+const alive = () => starts() - log.filter((l) => l.endsWith('.stop')).length;
+
+test('Ambience: trocar de som faz crossfade — o velho sai com fade-out (e só então para), o novo entra', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const io = fakeIo();
+  const a = new Ambience(io.opts);
+  await a.start();
+  a.setSound('chuva');
+  await flush();
+  assert.equal(starts(), 1);
+  a.setSound('floresta');
+  await flush();
+  assert.equal(starts(), 2, 'a floresta nasceu');
+  assert.ok(log.some((l) => /target 0\.0000 tc=0\.2/.test(l)), 'fade-out da chuva');
+  assert.ok(log.some((l) => /target 1\.0000 tc=0\.2/.test(l)), 'fade-in da floresta (até o trim)');
+  assert.equal(alive(), 2, 'as duas se cruzam durante o fade');
+  mock.timers.tick(1000);
+  assert.equal(alive(), 1, 'a chuva parou depois do fade');
+  assert.equal(a.status('chuva'), 'idle', 'e soltou o buffer');
+  assert.equal(a.status('floresta'), 'ready');
+  a.destroy();
+});
+
+test('Ambience: null desliga com fade-out; voltar durante o fade cria fonte nova do cache e não solta', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const io = fakeIo();
+  const a = new Ambience(io.opts);
+  await a.start();
+  a.setSound('ondas');
+  await flush();
   log.length = 0;
-  a.setLayer('floresta', { on: false, volume: 50 });
-  assert.ok(log.some((l) => /target 0\.0000 tc=0\.2/.test(l)), 'fade-out da camada');
+  a.setSound(null);
+  assert.ok(log.some((l) => /target 0\.0000 tc=0\.2/.test(l)), 'fade-out');
   assert.ok(!log.some((l) => l.endsWith('.stop')), 'fonte ainda não parou');
-  assert.ok(log.some((l) => l.includes(`target ${busGain(100, 1, false).toFixed(4)}`)), 'bus volta ao de uma camada');
-  log.length = 0;
-  a.setLayer('floresta', { on: true, volume: 50 }); // religa durante o fade-out
+  mock.timers.tick(300);
+  a.setSound('ondas'); // volta durante o fade-out
   assert.equal(starts(), 1, 'fonte nova na hora, do cache');
   mock.timers.tick(2000);
   assert.equal(log.filter((l) => l.endsWith('.stop')).length, 1, 'só a velha para, depois do fade');
-  log.length = 0;
-  a.duck(true);
-  assert.ok(log.some((l) => l.includes(`target ${busGain(100, 2, true).toFixed(4)}`)), 'ducking');
-  assert.deepEqual(io.fetched, ['chuva', 'floresta'], 'cada som buscado uma vez');
+  assert.equal(a.status('ondas'), 'ready', 'o escolhido não sai do cache');
+  assert.deepEqual(io.fetched, ['ondas'], 'buscado uma vez');
+  a.setSound(null);
+  mock.timers.tick(1000);
+  assert.equal(a.status('ondas'), 'idle', 'desligado, solta depois do fade');
+  a.setSound('ondas');
+  await flush();
+  assert.deepEqual(io.fetched, ['ondas', 'ondas'], 'voltar depois refaz a busca');
   a.destroy();
 });
 
-test('Ambience: som que não carrega fica indisponível e não derruba os outros; ligar de novo tenta outra vez', async () => {
+test('Ambience: volume e ducking mexem só no bus, pela curva do controle', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const a = new Ambience(fakeIo().opts);
+  await a.start(); // gain1 é o bus
+  a.setSound('chuva');
+  await flush();
+  a.setVolume(80);
+  assert.equal(lastBus()!.toFixed(4), busGain(80, false).toFixed(4));
+  a.duck(true);
+  assert.equal(lastBus()!.toFixed(4), busGain(80, true).toFixed(4), 'ducking');
+  a.setVolume(Number.NaN);
+  assert.equal(lastBus()!.toFixed(4), busGain(80, true).toFixed(4), 'lixo é ignorado');
+  a.setSound(null);
+  assert.equal(lastBus()!.toFixed(4), busGain(80, true).toFixed(4), 'desligar não corta o bus: o fade-out do som é que some');
+  a.destroy();
+});
+
+test('Ambience: som que não carrega fica indisponível; escolher de novo tenta outra vez', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const fail: SoundId[] = ['lareira'];
   const io = fakeIo(fail);
   const a = new Ambience(io.opts);
-  a.setLayer('lareira', { on: true, volume: 50 });
-  a.setLayer('chuva', { on: true, volume: 50 });
+  a.setSound('lareira');
   await a.start();
   await flush();
   assert.equal(a.status('lareira'), 'error');
   assert.ok(io.statuses.includes('lareira:error'));
-  assert.equal(starts(), 1, 'a chuva toca');
+  assert.equal(starts(), 0);
+  a.setSound('chuva');
+  await flush();
+  assert.equal(starts(), 1, 'trocar para outro toca');
   fail.length = 0;
-  a.setLayer('lareira', { on: false, volume: 50 });
-  a.setLayer('lareira', { on: true, volume: 50 });
+  a.setSound('lareira');
   await flush();
   assert.equal(a.status('lareira'), 'ready');
   assert.equal(starts(), 2);
   a.destroy();
 });
 
-test('Ambience: ligar e desligar antes da carga não cria fonte; ligar-desligar-ligar cria uma só', async () => {
+test('Ambience: som indisponível escolhido antes do start busca uma vez só no primeiro gesto (QA)', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
-  const a = new Ambience(fakeIo().opts);
+  const io = fakeIo(['riacho']);
+  const a = new Ambience(io.opts);
+  a.setSound('riacho'); // sem contexto: pré-aquecimento agendado em ocioso
+  await a.start(); // o gesto: build → startVoice busca na hora
+  await flush();
+  assert.equal(a.status('riacho'), 'error');
+  assert.deepEqual(io.fetched, ['riacho'], 'o agendado foi cancelado: nada de segunda busca');
+  a.destroy();
+});
+
+test('Ambience: trocar antes da carga não cria fonte do velho; ir e voltar cria uma só', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const io = fakeIo();
+  const a = new Ambience(io.opts);
   await a.start();
-  a.setLayer('ondas', { on: true, volume: 50 });
-  a.setLayer('ondas', { on: false, volume: 50 });
+  a.setSound('ondas');
+  a.setSound(null);
   await flush();
   assert.equal(starts(), 0);
-  a.setLayer('vento', { on: true, volume: 50 });
-  a.setLayer('vento', { on: false, volume: 50 });
-  a.setLayer('vento', { on: true, volume: 50 });
+  assert.equal(a.status('ondas'), 'idle', 'desligado durante a carga: o buffer não fica');
+  assert.deepEqual(io.statuses, ['ondas:loading', 'ondas:idle'], 'sem um "ready" velho depois do "idle"');
+  a.setSound('vento');
+  a.setSound('riacho');
+  a.setSound('vento');
   await flush();
-  assert.equal(starts(), 1, 'uma fonte só');
+  assert.equal(starts(), 1, 'uma fonte só, a do vento');
+  assert.equal(a.status('riacho'), 'idle');
   a.destroy();
 });
 
@@ -278,9 +376,9 @@ test('Ambience: destroy antes da carga não cria nada nem avisa', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const io = fakeIo();
   const a = new Ambience(io.opts);
-  a.setLayer('riacho', { on: true, volume: 50 }); // aquecimento agendado
+  a.setSound('riacho'); // aquecimento agendado
   const p = a.start(); // o contexto já existe; a busca da riacho começou
-  a.setLayer('ondas', { on: true, volume: 50 }); // busca em andamento
+  a.setSound('ondas'); // busca em andamento
   a.destroy();
   await p;
   await flush();
@@ -288,88 +386,19 @@ test('Ambience: destroy antes da carga não cria nada nem avisa', async () => {
   assert.ok(!io.statuses.some((s) => s.endsWith(':ready')), 'nada de aviso depois de fechado');
 });
 
-/** Os nós de cada camada, por dentro (só para conferir invariantes). */
-const voices = (a: Ambience) =>
-  (a as unknown as { layers: Record<SoundId, { setting: { on: boolean }; voice: unknown }> }).layers;
+/** O estado de dentro (só para conferir invariantes). */
+const inner = (a: Ambience) => a as unknown as { sound: SoundId | null; voice: { id: SoundId } | null; retiring: Set<unknown> };
 const lastBus = () => {
   const l = [...log].reverse().find((x) => /^gain1\.gain\.target/.test(x));
   return l ? Number(/target ([\d.]+)/.exec(l)![1]) : null;
 };
-
-test('Ambience: a √camadas conta só as que soam (indisponível e carregando não abaixam a outra)', async () => {
-  mock.timers.enable({ apis: ['setTimeout'] });
-  let releaseVento: (() => void) | null = null;
-  const io = fakeIo(['lareira']);
-  const fetchBytes = io.opts.fetchBytes;
-  const a = new Ambience({
-    ...io.opts,
-    fetchBytes: (id: SoundId) => id === 'vento' ? new Promise<ArrayBuffer>((r) => { releaseVento = () => r(new ArrayBuffer(8)); }) : fetchBytes(id),
-  });
-  await a.start(); // gain1 é o bus
-  a.setMaster(100);
-  a.setLayer('chuva', { on: true, volume: 50 });
-  a.setLayer('lareira', { on: true, volume: 50 });
-  a.setLayer('vento', { on: true, volume: 50 });
-  await flush();
-  assert.equal(a.status('lareira'), 'error');
-  assert.equal(a.status('vento'), 'loading');
-  assert.equal(lastBus()!.toFixed(4), busGain(100, 1, false).toFixed(4), 'só a chuva soa: bus de uma camada');
-  releaseVento!();
-  await flush();
-  assert.equal(lastBus()!.toFixed(4), busGain(100, 2, false).toFixed(4), 'o vento nasceu: bus de duas');
-  a.destroy();
-});
-
-test('Ambience: camada desligada solta o buffer depois do fade-out; religar busca de novo', async () => {
-  mock.timers.enable({ apis: ['setTimeout'] });
-  const io = fakeIo();
-  const a = new Ambience(io.opts);
-  await a.start();
-  a.setLayer('ondas', { on: true, volume: 50 });
-  a.setLayer('chuva', { on: true, volume: 50 });
-  await flush();
-  assert.equal(a.status('ondas'), 'ready');
-  a.setLayer('ondas', { on: false, volume: 50 });
-  assert.equal(a.status('ondas'), 'ready', 'ainda no fade-out');
-  mock.timers.tick(999);
-  assert.equal(a.status('ondas'), 'ready');
-  mock.timers.tick(1);
-  assert.equal(a.status('ondas'), 'idle', 'soltou depois do fade');
-  assert.equal(a.status('chuva'), 'ready', 'a ligada continua no cache');
-  assert.ok(io.statuses.includes('ondas:idle'));
-  a.setLayer('ondas', { on: true, volume: 50 });
-  await flush();
-  assert.deepEqual(io.fetched.filter((x) => x === 'ondas').length, 2, 'religar refaz a busca');
-  assert.equal(starts(), 3);
-  // religada durante o fade-out: não solta
-  a.setLayer('ondas', { on: false, volume: 50 });
-  mock.timers.tick(300);
-  a.setLayer('ondas', { on: true, volume: 50 });
-  mock.timers.tick(2000);
-  assert.equal(a.status('ondas'), 'ready');
-  a.destroy();
-});
-
-test('Ambience: desligada enquanto carregava, o buffer não fica no cache', async () => {
-  mock.timers.enable({ apis: ['setTimeout'] });
-  const io = fakeIo();
-  const a = new Ambience(io.opts);
-  await a.start();
-  a.setLayer('floresta', { on: true, volume: 50 });
-  a.setLayer('floresta', { on: false, volume: 50 });
-  await flush();
-  assert.equal(a.status('floresta'), 'idle');
-  assert.equal(starts(), 0);
-  assert.deepEqual(io.statuses, ['floresta:loading', 'floresta:idle'], 'sem um "ready" velho depois do "idle"');
-  a.destroy();
-});
 
 test('Ambience: quem escuta o estado falhar não impede a fonte de nascer', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const errors = mock.method(console, 'error', () => {});
   const a = new Ambience({ ...fakeIo().opts, onStatus: () => { throw new Error('tela quebrada'); } });
   await a.start();
-  a.setLayer('riacho', { on: true, volume: 50 });
+  a.setSound('riacho');
   await flush();
   assert.equal(starts(), 1);
   assert.equal(a.status('riacho'), 'ready');
@@ -378,9 +407,10 @@ test('Ambience: quem escuta o estado falhar não impede a fonte de nascer', asyn
   a.destroy();
 });
 
-test('Ambience: ordem qualquer de ligar, desligar, start e cargas — no fim, ligada e pronta tem fonte', async () => {
-  // Procura a corrida do QA (camada ligada sem fonte): sequências aleatórias com cargas que terminam fora
-  // de ordem. Invariante ao assentar: ligada ⇔ fonte (todas as cargas dão certo), nada preso em 'loading'.
+test('Ambience: ordem qualquer de trocar, start e cargas — no fim, o escolhido toca e só ele está no cache', async () => {
+  // Procura corridas (som escolhido sem fonte, fonte de outro som, buffer esquecido no cache): sequências
+  // aleatórias com cargas que terminam fora de ordem. Invariantes ao assentar: fonte ⇔ há som escolhido
+  // (todas as cargas dão certo) e é dele; nada no fade-out; só o escolhido 'ready'; nada preso em 'loading'.
   mock.timers.enable({ apis: ['setTimeout'] });
   let seed = 12345;
   const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32);
@@ -395,7 +425,7 @@ test('Ambience: ordem qualquer de ligar, desligar, start e cargas — no fim, li
     for (let step = 0; step < 25; step++) {
       const x = rnd();
       if (x < 0.5) {
-        a.setLayer(ids[Math.floor(rnd() * ids.length)]!, { on: rnd() < 0.6, volume: 50 });
+        a.setSound(rnd() < 0.2 ? null : ids[Math.floor(rnd() * ids.length)]!);
       } else if (x < 0.6 && !started) {
         started = true;
         void a.start();
@@ -413,10 +443,12 @@ test('Ambience: ordem qualquer de ligar, desligar, start e cargas — no fim, li
       mock.timers.tick(1500);
       await new Promise((r) => setImmediate(r));
     }
+    const st = inner(a);
+    assert.equal(st.retiring.size, 0, `rodada ${round}: fade-out pendurado`);
+    assert.equal(st.voice?.id ?? null, st.sound, `rodada ${round}: escolhido ${st.sound}, fonte de ${st.voice?.id ?? null}`);
     for (const id of ids) {
-      const l = voices(a)[id];
       assert.notEqual(a.status(id), 'loading', `rodada ${round}: ${id} preso em loading`);
-      assert.equal(!!l.voice, l.setting.on, `rodada ${round}: ${id} ligada=${l.setting.on} com fonte=${!!l.voice}`);
+      assert.equal(a.status(id) === 'ready', id === st.sound, `rodada ${round}: ${id} ${a.status(id)} (escolhido ${st.sound})`);
     }
     a.destroy();
   }

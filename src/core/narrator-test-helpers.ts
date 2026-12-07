@@ -44,6 +44,7 @@ export function buildTestModel(spec: Array<string[] | { code: string }>, lang = 
 export class FakeUtterance {
   text: string;
   rate = 1;
+  volume = 1;
   lang = '';
   voice: unknown = null;
   onstart: ((ev: unknown) => void) | null = null;
