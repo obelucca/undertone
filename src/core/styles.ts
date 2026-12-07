@@ -158,8 +158,11 @@ export const READER_CSS = `
 .ut-rate[aria-pressed="true"]{background:var(--isl-accent);color:var(--isl-on-accent)}
 
 /* ---------------------------------------------------------------- painel de ajustes (prancha P2) */
-/* Cartão que sobe das ilhas, dentro da .ut-dock: só tokens --isl-*, nunca as variáveis do tema. */
-.ut-drawer{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(100% + 12px);z-index:2;width:640px;max-width:calc(100% - 32px);max-height:calc(100vh - 172px);overflow:auto;overscroll-behavior:contain;border-radius:32px;padding:16px 22px 20px;display:flex;flex-direction:column;gap:16px;background:var(--isl-bg);color:var(--isl-text);box-shadow:0 14px 40px rgba(0,0,0,.6),0 0 0 1px var(--isl-line);text-align:center}
+/* Cartão que sobe das ilhas, dentro da .ut-dock: só tokens --isl-*, nunca as variáveis do tema.
+   Altura máxima: a tela menos 230 px. Embaixo ficam 100 (ilhas a 24 + 64 + 12 de respiro); em cima, 130:
+   o aviso (L10) em 72 px, com ~30 de altura, e uma linha de texto acima do cartão. */
+.ut-drawer{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(100% + 12px);z-index:2;width:640px;max-width:calc(100% - 32px);max-height:calc(100vh - 230px);overflow:auto;overscroll-behavior:contain;border-radius:32px;padding:16px 22px 20px;display:flex;flex-direction:column;gap:16px;background:var(--isl-bg);color:var(--isl-text);box-shadow:0 14px 40px rgba(0,0,0,.6),0 0 0 1px var(--isl-line);text-align:center}
+.ut-drawer:focus{outline:none}
 .ut-drawer .ut-tabs{align-self:center;flex:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;width:260px;padding:4px;border-radius:20px;background:var(--isl-raised)}
 .ut-drawer .ut-tab{height:32px;border-radius:16px;font-size:13px;text-align:center;color:var(--isl-text)}
 .ut-drawer .ut-tab[aria-selected="true"]{background:var(--isl-text);color:var(--isl-bg);font-weight:600}
@@ -214,6 +217,20 @@ export const READER_CSS = `
 .ut-notice{position:absolute;left:50%;bottom:calc(100% + 14px);transform:translateX(-50%);max-width:calc(100% - 48px);padding:6px 14px;border-radius:999px;background:var(--chip);color:var(--text);font-size:13px;text-align:center;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.18)}
 .ut-notice:empty{display:none}
 .ut-root.ut-drawer-open .ut-notice{position:fixed;top:72px;bottom:auto;z-index:3}
+/* Com o painel aberto, o fim do artigo também precisa poder subir até a área acima do cartão. */
+.ut-root.ut-drawer-open .ut-text{padding-bottom:100vh}
+
+/* O rótulo do botão do som só aparece quando cabe inteiro. Referência: "Floresta + 1" (63 px a 12 px; os
+   nomes sozinhos e "Sem som" são menores). A ilha da direita pede então
+     padding 8 + 8 + velocidade 50 ("0,9×" 25 + 12 + 12) + 4 + som (14 + ícone 14 + 6 + 64 + 14 = 112)
+     + 4 + "Aa" 40 = 226 px,
+   e a coluna 1fr ao lado do transporte (240) tem (largura − 32 − 240 − 20) / 2 a partir de 700 px
+   (padding 16, gap 10): 226 pede 744 px. Abaixo de 700 (padding 8, gap 6) seria (largura − 268) / 2,
+   que só chega a 226 em 720 px: também não cabe. Então abaixo de 744 px fica só o ícone; o aria-label
+   continua com o resumo inteiro. */
+@media (max-width:743px){
+  .ut-soundbtn-text{display:none}
+}
 
 @media (max-width:671px){
   .ut-drawer{width:calc(100% - 32px)}

@@ -183,6 +183,16 @@ export function wordInView(top: number, bottom: number, height: number, coveredB
 }
 
 /**
+ * Quanto a rolagem automática desconta embaixo (px a partir da borda de baixo da área de altura `height`):
+ * as ilhas (`islands`) ou, com o painel de ajustes aberto (`area` < `height`), tudo abaixo da área acima
+ * dele e mais uma linha (`line`), para recentralizar uma linha antes de a palavra entrar atrás do cartão.
+ */
+export function coveredBottom(islands: number, height: number, area: number, line: number): number {
+  if (area >= height) return islands;
+  return Math.max(islands, height - area + Math.max(0, line));
+}
+
+/**
  * Altura útil da área de rolagem (de `height` px) quando algo a cobre a partir de `coverTop` px do topo
  * dela (o painel de ajustes aberto): a palavra centraliza no que sobra acima. Cobertura fora da área
  * (ou que tomaria tudo) não conta.
@@ -253,6 +263,8 @@ export interface KeyTarget {
   type?: string | null;
   role?: string | null;
   editable?: boolean;
+  /** Controle DENTRO do painel de ajustes (tema, fonte, som, switch, aba). O próprio painel não conta. */
+  inPanel?: boolean;
 }
 
 /**
@@ -263,6 +275,8 @@ export interface KeyTarget {
  * - Espaço em button, [role=switch], [role=slider] ou range: nativo (L9).
  * - Setas num range: nativas.
  * - Setas numa aba ([role=tab]): da lista de abas, que troca a aba (a palavra não anda).
+ * - Setas num controle do painel de ajustes: nada (a pessoa está ajustando, não lendo). Com o foco no
+ *   próprio painel (aberto pelo mouse), as setas continuam saltando palavra.
  */
 export function keyAction(k: KeyInput, target: KeyTarget | null): KeyAction | null {
   if (k.ctrlKey || k.altKey || k.metaKey) return null;
@@ -278,7 +292,7 @@ export function keyAction(k: KeyInput, target: KeyTarget | null): KeyAction | nu
     return 'toggle';
   }
   if (k.key === 'ArrowLeft' || k.key === 'ArrowRight') {
-    if (isRange || role === 'tab') return null;
+    if (isRange || role === 'tab' || target?.inPanel === true) return null;
     const back = k.key === 'ArrowLeft';
     if (k.shiftKey) return back ? 'backSentence' : 'forwardSentence';
     return back ? 'backWord' : 'forwardWord';
@@ -473,7 +487,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   const fontBtns = FONT_IDS.map((id) => {
     const b = el(doc, 'button', { type: 'button', class: 'ut-font', 'aria-pressed': 'false', 'data-id': id }, FONTS[id].name);
     b.style.setProperty('font-family', FONTS[id].stack);
-    b.addEventListener('click', () => update({ font: id }));
+    b.addEventListener('click', () => update({ font: id }, true)); // fonte nova muda as linhas: recentraliza
     return b;
   });
 
@@ -571,6 +585,8 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   function toggleLayer(id: SoundId): void {
     setLayer(id, { on: !settings.layers[id].on, volume: settings.layers[id].volume });
     ensureAudio(); // síncrono: o clique é o gesto que destrava o áudio
+    // O range da camada entra ou sai e o cartão muda de altura: a palavra não pode ficar atrás dele.
+    if (drawerTab !== null) scheduleScroll(false, false);
   }
 
   /** Estado de carga de cada som (onStatus do Ambience): "indisponível", "carregando" e o resumo do botão da ilha. */
@@ -615,10 +631,12 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     look: el(doc, 'button', { type: 'button', class: 'ut-tab', role: 'tab', id: 'ut-look-title', 'aria-selected': 'true', 'aria-controls': 'ut-panel-look', tabindex: '0' }, 'Aparência'),
     sound: el(doc, 'button', { type: 'button', class: 'ut-tab', role: 'tab', id: 'ut-sound-title', 'aria-selected': 'false', 'aria-controls': 'ut-panel-sound', tabindex: '-1' }, 'Som'),
   };
-  const tablist = el(doc, 'div', { class: 'ut-tabs', role: 'tablist', 'aria-label': 'Ajustes' }, tabBtns.look, tabBtns.sound);
+  // Sem aria-label: o nome "Ajustes" já é do aside que contém a lista.
+  const tablist = el(doc, 'div', { class: 'ut-tabs', role: 'tablist' }, tabBtns.look, tabBtns.sound);
 
   // O painel mora dentro da .ut-dock (último filho): herda os tokens --isl-*, o color-scheme escuro e o anel de foco.
-  const drawer = el(doc, 'aside', { class: 'ut-drawer', id: 'ut-drawer', 'aria-label': 'Ajustes', hidden: true }, tablist, lookPanel, soundPanel);
+  // tabindex -1: aberto pelo mouse, o foco fica no próprio painel (Espaço pausa, setas saltam palavra).
+  const drawer = el(doc, 'aside', { class: 'ut-drawer', id: 'ut-drawer', 'aria-label': 'Ajustes', tabindex: '-1', hidden: true }, tablist, lookPanel, soundPanel);
   const body = el(doc, 'div', { class: 'ut-body' }, scroller);
 
   // ---------------------------------------------------------------- ilhas (opção C)
@@ -1063,9 +1081,21 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     const wordEl = wordEls[current];
     if (!wordEl) return;
     const wr = wordEl.getBoundingClientRect();
-    const covered = Math.max(coveredByIslands(cr), h - area);
+    const covered = coveredBottom(coveredByIslands(cr), h, area, area < h ? lineHeightOf(wordEl, wr) : 0);
     if (!block && wordInView(wr.top - cr.top, wr.bottom - cr.top, h, covered)) return;
     center(wr);
+  }
+
+  /** Altura de uma linha no bloco da palavra (o line-height calculado; sem ele, a da palavra × entrelinha). */
+  function lineHeightOf(wordEl: HTMLElement, wr: DOMRect): number {
+    let v = Number.NaN;
+    try {
+      const blockEl = typeof wordEl.closest === 'function' ? wordEl.closest('.ut-b') : null;
+      v = Number.parseFloat(win.getComputedStyle(blockEl ?? wordEl).lineHeight);
+    } catch {
+      // sem layout (testes): a conta de reserva
+    }
+    return Number.isFinite(v) && v > 0 ? v : wr.height * settings.lineHeight;
   }
 
   /** Topo do painel de ajustes aberto, em px a partir do topo da área de rolagem, com 12 px de respiro; null fechado. */
@@ -1108,10 +1138,11 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   /**
    * Abre o painel de ajustes na aba `tab` (fechando o painel de ilha que estiver aberto), troca de aba,
    * ou fecha (null). `opener` é o botão que pediu: ao fechar com o foco dentro, ele volta para lá. Ao
-   * abrir ou trocar, o foco vai para a aba ativa. Não fecha com clique fora nem com o foco saindo: a
-   * pessoa mexe e olha o texto.
+   * abrir ou trocar, o foco vai para a aba ativa se foi pelo teclado, ou para o próprio painel se foi
+   * pelo mouse (como os painéis das ilhas). Não fecha com clique fora nem com o foco saindo: a pessoa
+   * mexe e olha o texto.
    */
-  function setDrawer(tab: DrawerTab | null, opener: HTMLElement | null = null): void {
+  function setDrawer(tab: DrawerTab | null, opener: HTMLElement | null = null, by: OpenedBy = 'keyboard'): void {
     if (tab !== null) setPop(null); // um aberto por vez (o Esc não pode fechar um invisível)
     const active = activeElement();
     const hadFocusInside = !!active && drawer.contains(active);
@@ -1132,18 +1163,27 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     root.classList.toggle('ut-drawer-open', tab !== null);
     refreshCompact();
     if (tab !== null) {
-      const t = tabBtns[tab];
+      const t = by === 'keyboard' ? tabBtns[tab] : drawer;
       if (typeof t.focus === 'function') t.focus();
+      // O cartão cobre a parte de baixo do texto: se a palavra ficou atrás dele, recentraliza acima.
+      scheduleScroll(false, false);
     } else {
       drawerOpener = null;
-      if (hadFocusInside && back && typeof back.focus === 'function') back.focus();
+      if (hadFocusInside && back) {
+        // O botão do som some abaixo de 420 px: aí o foco vai para o "Aa", que está sempre à vista.
+        const visible = (back as HTMLElement & { checkVisibility?: () => boolean }).checkVisibility?.() !== false;
+        const to = visible ? back : lookBtn;
+        if (typeof to.focus === 'function') to.focus();
+      }
     }
   }
 
+  /** Clique de teclado (Enter/Espaço) chega com `detail` 0; o do mouse, com 1 ou mais. */
+  const openedBy = (e: Event): OpenedBy => ((e as MouseEvent).detail === 0 ? 'keyboard' : 'pointer');
   /** Botão do som: fechado ou na Aparência, abre (ou troca) para a aba Som; já na Som, fecha. */
-  const onSoundBtn = (): void => setDrawer(drawerTab === 'sound' ? null : 'sound', soundBtn);
+  const onSoundBtn = (e: Event): void => setDrawer(drawerTab === 'sound' ? null : 'sound', soundBtn, openedBy(e));
   /** "Aa": fechado, abre na Aparência; aberto (qualquer aba), fecha. */
-  const onLookBtn = (): void => setDrawer(drawerTab === null ? 'look' : null, lookBtn);
+  const onLookBtn = (e: Event): void => setDrawer(drawerTab === null ? 'look' : null, lookBtn, openedBy(e));
 
   /** ←/→ circulam pelas abas, Home e End vão às pontas; a aba nova abre e recebe o foco. */
   function onTabKey(e: KeyboardEvent): void {
@@ -1186,7 +1226,10 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   function actionFor(e: KeyboardEvent): KeyAction | null {
     const t = keyTarget(e);
     return keyAction(e, t
-      ? { tag: t.tagName, type: t.getAttribute('type'), role: t.getAttribute('role'), editable: (t as HTMLElement).isContentEditable === true }
+      ? {
+        tag: t.tagName, type: t.getAttribute('type'), role: t.getAttribute('role'), editable: (t as HTMLElement).isContentEditable === true,
+        inPanel: t !== drawer && drawer.contains(t),
+      }
       : null);
   }
 
