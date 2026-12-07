@@ -3,7 +3,7 @@
 import { DECODE_SAMPLE_RATE, FILE_RMS_DBFS, LOUDNESS_TRIM, SoundLoader, soundVolumeGain } from './sounds.ts';
 import type { DecodeAudio, FetchBytes, SoundStatus } from './sounds.ts';
 import { DEFAULT_SOUND_VOLUME } from './settings.ts';
-import type { AmbienceApi, SoundId } from './types.ts';
+import type { AmbienceApi, AudioOutApi, SoundId } from './types.ts';
 
 // ---------------------------------------------------------------- níveis (F6, controle único na F9)
 //
@@ -108,6 +108,11 @@ export interface AmbienceOptions {
   decode?: DecodeAudio;
   /** Mudou o estado de carga de um som (a tela mostra "indisponível" no `error`). */
   onStatus?: (id: SoundId, status: SoundStatus) => void;
+  /**
+   * A saída compartilhada com a voz neural: o fundo usa o contexto dela e liga o teto em `ambientIn` (a
+   * mistura tem o teto final). Sem ela, o Ambience cria e fecha o próprio contexto, como sempre.
+   */
+  out?: AudioOutApi;
 }
 
 export class Ambience implements AmbienceApi {
@@ -128,9 +133,11 @@ export class Ambience implements AmbienceApi {
   /** Fontes que saíram (troca ou desligar) e ainda terminam o fade-out; o destroy as para. */
   private readonly retiring = new Set<Voice>();
   private readonly onStatus: (id: SoundId, status: SoundStatus) => void;
+  private readonly out: AudioOutApi | null;
 
   constructor(opts: AmbienceOptions = {}) {
     this.onStatus = opts.onStatus ?? (() => {});
+    this.out = opts.out ?? null;
     this.loader = new SoundLoader({
       fetchBytes: opts.fetchBytes,
       decode: opts.decode,
@@ -158,7 +165,8 @@ export class Ambience implements AmbienceApi {
     if (this.destroyed) return;
     // O AudioContext nasce AQUI, de forma síncrona: só vale dentro do gesto da pessoa. A 48 kHz, a taxa
     // dos buffers: a fonte toca sem reamostrar, e se a placa rodar a 44,1 kHz quem reamostra é a saída.
-    if (!this.ctx) this.build(new AudioContext({ sampleRate: DECODE_SAMPLE_RATE }));
+    // Com a saída compartilhada, o contexto é dela (o ensure() também nasce síncrono, no gesto).
+    if (!this.ctx) this.build(this.out ? this.out.ensure() : new AudioContext({ sampleRate: DECODE_SAMPLE_RATE }));
     const ctx = this.ctx;
     if (ctx && ctx.state === 'suspended') await ctx.resume();
   }
@@ -208,7 +216,8 @@ export class Ambience implements AmbienceApi {
     const ctx = this.ctx;
     this.ctx = null;
     this.loader.dispose();
-    if (ctx) void ctx.close().catch(() => {});
+    // O contexto da saída compartilhada não é do Ambience: quem fecha é o dono (a voz pode estar tocando).
+    if (ctx && !this.out) void ctx.close().catch(() => {});
   }
 
   // ---------------------------------------------------------------- internos
@@ -234,7 +243,7 @@ export class Ambience implements AmbienceApi {
     shaper.curve = ceilingCurve();
     bus.connect(limiter);
     limiter.connect(shaper);
-    shaper.connect(ctx.destination);
+    shaper.connect(this.out?.ambientIn ?? ctx.destination);
     this.bus = bus;
     this.limiter = limiter;
     this.shaper = shaper;
