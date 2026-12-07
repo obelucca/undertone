@@ -1,0 +1,31 @@
+# Sons de fundo
+
+Gravações de campo reais, todas **CC0 1.0** (domínio público), do Freesound. O CC0 permite
+redistribuir, modificar e embutir sem atribuição; os créditos ficam aqui por cortesia e para
+documentar a origem.
+
+| Arquivo | Gravação | Autor | Página | Licença |
+|---|---|---|---|---|
+| `chuva.opus` | steady night rain | chromakei | https://freesound.org/people/chromakei/sounds/547892/ | CC0 1.0 |
+| `lareira.opus` | Lit Fireplace | lurpsis | https://freesound.org/people/lurpsis/sounds/444127/ | CC0 1.0 |
+| `ondas.opus` | Seawash (calm) | craiggroshek | https://freesound.org/people/craiggroshek/sounds/176617/ | CC0 1.0 |
+| `vento.opus` | Dry grass rustling in the wind, in the desert of Chile | felix.blume | https://freesound.org/people/felix.blume/sounds/146436/ | CC0 1.0 |
+| `riacho.opus` | Creek 06 (loop) | VKProduktion | https://freesound.org/people/VKProduktion/sounds/231536/ | CC0 1.0 |
+| `floresta.opus` | Forest, Winter, Light Wind | Kinoton | https://freesound.org/people/Kinoton/sounds/352436/ | CC0 1.0 |
+
+## Como foram feitos
+
+`make_loops.py` (aprovados de ouvido em 07/12/2026), a partir das previews HQ públicas do
+Freesound (`cdn.freesound.org/previews/.../<id>_<user>-hq.ogg`, Vorbis ~192 kbps):
+
+1. decodifica a 48 kHz estéreo;
+2. escolhe o trecho mais estável (menor variação de nível por segundo, punindo picos), fora dos
+   fades das pontas: 75 s (chuva, lareira, vento), 90 s (ondas), 49 s (floresta), 29 s (riacho);
+3. emenda o fim no começo com crossfade de potência igual de 3 s, para o loop não ter costura;
+4. iguala todos a **−26 dBFS RMS** (o ganho fino por som fica no código);
+5. limitador suave (`alimiter`, teto 0,89) para os pingos e estalos;
+6. Opus 96 kbps VBR estéreo.
+
+Para refazer: baixe as previews como `<nome>.ogg` numa pasta e rode
+`python -P make_loops.py <pasta_orig> <pasta_saida>` (precisa de numpy e do ffmpeg do
+`imageio-ffmpeg`; o caminho do ffmpeg está no topo do script).
