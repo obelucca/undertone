@@ -86,9 +86,35 @@ Página onde não dá para injetar (chrome://, Web Store, PDF) ou sem artigo: me
 - `onboundary` (`name === 'word'`): posição = início do trecho + `charIndex` → última palavra da frase
   com `start <= posição` → `onWord`.
 - **Estimativa quando a voz não manda boundary** (vozes "Google" do Chrome): ao começar a utterance,
-  se a voz ainda não provou que manda boundary, um timer de 60 ms estima a posição por
-  `14,5 caracteres/s × rate`. O primeiro boundary real desliga a estimativa e marca a voz como
-  confiável (mapa por `voiceURI`).
+  se a voz ainda não provou que manda boundary, um timer de 60 ms estima a posição pelo tempo desde o
+  `onstart` × velocidade da voz × `rate`, em **unidades de fala**. O primeiro boundary real desliga a
+  estimativa e marca a voz como confiável (mapa por `voiceURI`, ou `'default:' + lang`); daí em diante
+  ela não estima mais nem aprende velocidade.
+- **Peso de fala por palavra** (`wordWeights(text, spans)`, função pura): cada palavra custa as sílabas
+  estimadas (grupos de vogais do inglês, com `e` mudo, `-ed` e `-es` mudos; mínimo 1; número = 1,25 por
+  dígito; sigla de 2–4 maiúsculas se soletra, W vale 3, salvo se a frase toda está em maiúsculas) mais
+  0,1 por letra ou dígito, e leva **depois** dela a pausa da pontuação até a próxima palavra: 1 unidade
+  para `, ; : — – ( ) [ ]`, hífen solto ou `--`; 2 para `. ! ? …` no meio da frase (o ponto final de
+  abreviação com ponto dentro, "e.g.", "U.S.", não conta; hífen colado, "well-known", também não).
+  A palavra acende quando a soma de tudo antes dela é alcançada (o **início** da palavra, como o
+  boundary). O total da frase não conta a pausa depois da última palavra.
+- **Velocidade padrão**: `DEFAULT_SPEED = 5,2` unidades/s a 1×, tirada de 14,5 caracteres/s aplicados a
+  um texto típico de artigo (o teste confere: a duração por peso fica a menos de 2% da antiga).
+- **Calibração por voz** (só vozes sem boundary, só em memória, por narrador; sem storage nem rede):
+  no `onend` de uma utterance que **terminou sozinha** e teve `onstart`, mede-se peso total ÷ duração ÷
+  `rate` e atualiza-se a velocidade da voz: as três primeiras medidas fazem média simples (a primeira
+  já substitui o padrão), depois média móvel com peso 0,3. **Não aprende** com: utterance cortada
+  (pausa, salto, troca de velocidade ou voz, vigia, erro, cancel de fora — todos sobem a geração e o
+  `onend` deles é ignorado), utterance sem `onstart`, trecho com peso < 12 unidades, fala < 1,5 s, ou
+  medida fora de [atual ÷ 2, atual × 2]. A utterance retomada do meio da frase ensina com o peso só do
+  trecho falado. A velocidade é lida no `onstart` e vale para a utterance inteira. Não há atraso
+  inicial calibrável: sem evidência de que o `onstart` das vozes remotas venha antes do áudio; se vier,
+  a média absorve parte dele como velocidade menor.
+- **Pausa não conta como fala**: pausar cancela (não há `resume` nativo), e a fala retomada mede do
+  `onstart` dela.
+- **Vigia** de fala travada (as vozes Google cortam ~15 s sem `onend`): armado no `speak` e rearmado no
+  `onstart`, dispara em `caracteres ÷ (14,5 × rate) × 1,6 + 3 s` e segue da palavra seguinte à atual.
+  Voz calibrada mais lenta que o padrão alonga o prazo na mesma proporção; mais rápida não encurta.
 - **Pausar = cancelar** e lembrar a palavra; **continuar = falar de novo a partir dela** (o `pause()`
   nativo do Chrome trava com algumas vozes).
 - Saltos (palavra, frase, duplo clique, barra de progresso, troca de velocidade ou voz): cancela e
