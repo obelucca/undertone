@@ -2,18 +2,20 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { deflateRawSync } from 'node:zlib';
 import { KITTEN_VOICE_COLS, KITTEN_VOICE_ROWS } from '../tts/files.ts';
 import {
-  KITTEN_VOICE, MISSING_MODELS_HINT, MODEL_SOURCES, MissingModelsError, PIPER_ALIGNED, ensureModels, extractKittenVoice,
-  graphOutputs, modelUrl, patchPiperAlignment, readNpyFloat32, sha256, type FetchLike, type ModelSource,
+  DERIVATIONS, KITTEN_VOICE, MISSING_MODELS_HINT, MODEL_SOURCES, MissingModelsError, PIPER_ALIGNED, deriveModels, ensureModels,
+  extractKittenVoice, graphOutputs, modelUrl, patchPiperAlignment, prepareModels, readNpyFloat32, sha256,
+  type Derivation, type FetchLike, type ModelSource,
 } from './models.ts';
 
 const VENDOR = new URL('../../vendor/models/', import.meta.url);
 const vendorFile = (name: string): string | null => {
-  const path = new URL(name, VENDOR);
-  return existsSync(path) ? path.pathname.replace(/^\/([A-Za-z]:)/, '$1') : null;
+  const path = fileURLToPath(new URL(name, VENDOR));
+  return existsSync(path) ? path : null;
 };
 
 // ---------------------------------------------------------------- protobuf de teste
@@ -191,11 +193,78 @@ describe('extractKittenVoice', () => {
     assert.throws(() => readNpyFloat32(bytes([1, 2, 3])), /cabeçalho/);
   });
 
+  test('npy só nas versões 1, 2 e 3', () => {
+    assert.deepEqual(readNpyFloat32(npy([2, 3], bella, '<f4', 'False', 3)).shape, [2, 3]);
+    for (const major of [0, 4, 255]) {
+      const raw = npy([2, 3], bella, '<f4', 'False', 2);
+      raw[6] = major;
+      assert.throws(() => readNpyFloat32(raw), new RegExp(`versão ${major} não suportada`));
+    }
+  });
+
+  test('entrada cifrada (flag 0x01) é recusada', () => {
+    const npz = zip([{ name: 'expr-voice-2-f.npy', data: npy([2, 3], bella) }]);
+    npz[6] |= 0x01;
+    assert.throws(() => extractKittenVoice(npz, 'expr-voice-2-f'), /cifrado/);
+  });
+
   test('voices.npz real: Bella com 400×256 e o SHA fixado', { skip: !vendorFile('voices.npz') && 'sem vendor/models (rode npm run models)' }, () => {
     const v = extractKittenVoice(readFileSync(vendorFile('voices.npz')!), KITTEN_VOICE.voice);
     assert.deepEqual(v.shape, [KITTEN_VOICE_ROWS, KITTEN_VOICE_COLS]);
     assert.equal(v.data.length, KITTEN_VOICE_ROWS * KITTEN_VOICE_COLS * 4);
     assert.equal(sha256(v.data), KITTEN_VOICE.sha256);
+  });
+});
+
+// ---------------------------------------------------------------- derivados
+
+describe('deriveModels', () => {
+  let dir = '';
+  const source = new TextEncoder().encode('fonte');
+  const upper = (b: Uint8Array): Uint8Array => new TextEncoder().encode(new TextDecoder().decode(b).toUpperCase());
+  const good: Derivation = { model: { file: 'd.bin', from: 'src.bin', sha256: sha256(upper(source)) }, make: upper };
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'undertone-derive-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  test('a lista real tem o Piper alinhado e a Bella', () => {
+    assert.deepEqual(DERIVATIONS.map((d) => d.model), [PIPER_ALIGNED, KITTEN_VOICE]);
+  });
+
+  test('grava o derivado que falta; íntegro não é refeito', () => {
+    writeFileSync(join(dir, 'src.bin'), source);
+    let runs = 0;
+    const counted: Derivation = { model: good.model, make: (b) => { runs++; return upper(b); } };
+    deriveModels({ dir, derived: [counted] });
+    assert.equal(readFileSync(join(dir, 'd.bin'), 'utf8'), 'FONTE');
+    deriveModels({ dir, derived: [counted] });
+    assert.equal(runs, 1);
+  });
+
+  test('derivado com SHA errado é regerado', () => {
+    writeFileSync(join(dir, 'src.bin'), source);
+    writeFileSync(join(dir, 'd.bin'), 'velho e corrompido');
+    deriveModels({ dir, derived: [good] });
+    assert.equal(readFileSync(join(dir, 'd.bin'), 'utf8'), 'FONTE');
+  });
+
+  test('transformação que dá outro SHA lança e não deixa arquivo nem .part', () => {
+    writeFileSync(join(dir, 'src.bin'), source);
+    const drifted: Derivation = { model: good.model, make: (b) => bytes(upper(b), [0x21]) };
+    assert.throws(() => deriveModels({ dir, derived: [drifted] }), /d\.bin: SHA-256 .* não confere/);
+    assert.deepEqual(readdirSync(dir), ['src.bin']);
+  });
+
+  test('fonte ausente no modo offline: MissingModelsError com "rode npm run models", sem arquivo', async () => {
+    await assert.rejects(prepareModels({ dir, offline: true, sources: [], derived: [good] }), (err: unknown) => {
+      assert.ok(err instanceof MissingModelsError);
+      assert.match(err.message, /src\.bin \(fonte de d\.bin\) falta/);
+      assert.ok(err.message.toLowerCase().includes(MISSING_MODELS_HINT));
+      return true;
+    });
+    assert.deepEqual(readdirSync(dir), []);
   });
 });
 
@@ -237,6 +306,15 @@ describe('ensureModels', () => {
     }
     assert.match(PIPER_ALIGNED.sha256, /^[0-9a-f]{64}$/);
     assert.match(KITTEN_VOICE.sha256, /^[0-9a-f]{64}$/);
+  });
+
+  test('o download vai com prazo (AbortSignal)', async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    const f = fakeFetch();
+    const spy: FetchLike = (url, init) => { signals.push(init?.signal); return f(url, init); };
+    await ensureModels({ dir, sources, fetch: spy });
+    assert.equal(signals.length, 2);
+    assert.ok(signals.every((s) => s instanceof AbortSignal && !s.aborted));
   });
 
   test('baixa o que falta, do commit fixo, e confere o SHA', async () => {

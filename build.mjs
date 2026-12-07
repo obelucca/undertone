@@ -70,10 +70,12 @@ const options = {
 };
 
 // O Worker da voz é outro build: o onnxruntime-web com o .wasm de fora (ort/, não embutido em base64) e os
-// módulos do Node, que o ORT e o phonemizer só tocam quando rodam no Node, de fora do bundle.
+// módulos do Node, que o ORT e o phonemizer só tocam quando rodam no Node, de fora do bundle. Os avisos de
+// licença dos pacotes de terceiros vão no fim do arquivo (legalComments: 'eof'); ver THIRD_PARTY.md.
 const workerOptions = {
   ...options,
   entryPoints: { 'voice-worker': 'src/tts/worker.ts' },
+  legalComments: 'eof',
   conditions: ['onnxruntime-web-use-extern-wasm'],
   external: [...builtinModules, ...builtinModules.map((m) => `node:${m}`)],
 };

@@ -88,7 +88,19 @@ export function sha256(bytes: Uint8Array): string {
 }
 
 /** O pedaço do fetch que o download usa (injetável nos testes). */
-export type FetchLike = (url: string) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>;
+export type FetchLike = (
+  url: string,
+  init?: { signal?: AbortSignal },
+) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>;
+
+/** Prazo de cada download (o maior arquivo tem ~64 MB): rede travada vira erro, não build parado. */
+export const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+
+/** Um derivado e a transformação que o produz a partir do arquivo `from`. */
+export interface Derivation {
+  model: DerivedModel;
+  make: (source: Uint8Array) => Uint8Array;
+}
 
 export interface PrepareOptions {
   /** Pasta dos modelos (vendor/models). */
@@ -99,6 +111,8 @@ export interface PrepareOptions {
   log?: (message: string) => void;
   /** Só para teste: outra lista no lugar de MODEL_SOURCES. */
   sources?: readonly ModelSource[];
+  /** Só para teste: outra lista no lugar de DERIVATIONS. */
+  derived?: readonly Derivation[];
 }
 
 /** Arquivo que faltou no modo offline; a mensagem já diz o que fazer. */
@@ -137,8 +151,8 @@ export async function ensureModels(opts: PrepareOptions): Promise<void> {
     }
     const url = modelUrl(m);
     log(`baixando ${m.file} de ${m.repo}@${m.commit.slice(0, 7)}…`);
-    const fetchImpl: FetchLike = opts.fetch ?? ((u) => fetch(u));
-    const res = await fetchImpl(url);
+    const fetchImpl: FetchLike = opts.fetch ?? ((u, init) => fetch(u, init));
+    const res = await fetchImpl(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
     if (!res.ok) throw new Error(`${m.file}: HTTP ${res.status} em ${url}`);
     writeChecked(path, new Uint8Array(await res.arrayBuffer()), m.sha256, m.file);
     log(`  ${m.file} ok`);
@@ -149,25 +163,33 @@ export async function ensureModels(opts: PrepareOptions): Promise<void> {
  * Grava os derivados (Piper alinhado e bella.f32) se faltarem ou não baterem o SHA-256 fixado. Não usa rede:
  * roda também no build offline.
  */
-export function deriveModels(opts: Pick<PrepareOptions, 'dir' | 'log'>): void {
+export function deriveModels(opts: Pick<PrepareOptions, 'dir' | 'log' | 'derived'>): void {
   const log = opts.log ?? (() => {});
-  const derived: [DerivedModel, (src: Uint8Array) => Uint8Array][] = [
-    [PIPER_ALIGNED, patchPiperAlignment],
-    [KITTEN_VOICE, (npz) => {
+  for (const { model: d, make } of opts.derived ?? DERIVATIONS) {
+    const path = join(opts.dir, d.file);
+    if (hashFile(path) === d.sha256) continue;
+    const source = join(opts.dir, d.from);
+    if (!existsSync(source)) {
+      throw new MissingModelsError(`Modelo da voz neural: ${d.from} (fonte de ${d.file}) falta em ${opts.dir}. ${capitalize(MISSING_MODELS_HINT)}.`);
+    }
+    log(`gerando ${d.file} a partir de ${d.from}…`);
+    writeChecked(path, make(readFileSync(source)), d.sha256, d.file);
+  }
+}
+
+export const DERIVATIONS: readonly Derivation[] = [
+  { model: PIPER_ALIGNED, make: patchPiperAlignment },
+  {
+    model: KITTEN_VOICE,
+    make: (npz) => {
       const { shape, data } = extractKittenVoice(npz, KITTEN_VOICE.voice);
       if (shape.length !== 2 || shape[0] !== KITTEN_VOICE_ROWS || shape[1] !== KITTEN_VOICE_COLS) {
         throw new Error(`${KITTEN_VOICE.voice}: forma ${JSON.stringify(shape)}, esperava [${KITTEN_VOICE_ROWS}, ${KITTEN_VOICE_COLS}]`);
       }
       return data;
-    }],
-  ];
-  for (const [d, make] of derived) {
-    const path = join(opts.dir, d.file);
-    if (hashFile(path) === d.sha256) continue;
-    log(`gerando ${d.file} a partir de ${d.from}…`);
-    writeChecked(path, make(readFileSync(join(opts.dir, d.from))), d.sha256, d.file);
-  }
-}
+    },
+  },
+];
 
 /** ensureModels + deriveModels: o que `npm run models` (online) e `npm run build` (offline) chamam. */
 export async function prepareModels(opts: PrepareOptions): Promise<void> {
@@ -335,6 +357,7 @@ function zipEntries(zip: Uint8Array): Map<string, Uint8Array> {
     const nlen = view.getUint16(off + 26, true);
     const xlen = view.getUint16(off + 28, true);
     const name = utf8.decode(zip.subarray(off + 30, off + 30 + nlen));
+    if (flags & 0x01) throw new Error(`npz: ${name} cifrado, não suportado`);
     if (flags & 0x08) throw new Error(`npz: ${name} usa descritor de dados, não suportado`);
     // Zip64: os tamanhos 0xFFFFFFFF vêm no extra 0x0001, nesta ordem: descomprimido, depois comprimido.
     let x = off + 30 + nlen;
@@ -368,6 +391,7 @@ export function readNpyFloat32(npy: Uint8Array): NpyArray {
   const magic = [0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59]; // \x93NUMPY
   if (npy.length < 10 || magic.some((b, i) => npy[i] !== b)) throw new Error('npy: cabeçalho inválido');
   const major = npy[6];
+  if (major !== 1 && major !== 2 && major !== 3) throw new Error(`npy: versão ${major} não suportada`);
   const view = new DataView(npy.buffer, npy.byteOffset, npy.byteLength);
   const [hlen, hstart] = major === 1 ? [view.getUint16(8, true), 10] : [view.getUint32(8, true), 12];
   const header = new TextDecoder('latin1').decode(npy.subarray(hstart, hstart + hlen));

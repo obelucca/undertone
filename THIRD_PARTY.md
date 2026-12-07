@@ -6,9 +6,37 @@ O que vai dentro do pacote (`dist/`) para a voz neural rodar no próprio computa
 
 ## onnxruntime-web 1.31.1
 
-- Licença: MIT (Microsoft Corporation).
-- No pacote: o bundle do Worker (`voice-worker.js`) e `ort/ort-wasm-simd-threaded.{mjs,wasm}`.
+- Licença: MIT (Microsoft Corporation), texto abaixo.
+- No pacote: o bundle do Worker (`voice-worker.js`, com o aviso do ORT no fim do arquivo) e
+  `ort/ort-wasm-simd-threaded.{mjs,wasm}`, copiados como vêm do npm (o `.mjs` não traz aviso de licença).
+- O pacote npm não traz `LICENSE` nem `ThirdPartyNotices`. Os avisos das bibliotecas que o runtime do ORT
+  embute (compiladas no `.wasm`) estão no ThirdPartyNotices do repositório, na versão usada:
+  https://github.com/microsoft/onnxruntime/blob/v1.31.1/ThirdPartyNotices.txt
 - https://github.com/microsoft/onnxruntime
+
+```
+MIT License
+
+Copyright (c) Microsoft Corporation.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## phonemizer.js 1.2.1
 

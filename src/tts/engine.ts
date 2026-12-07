@@ -35,14 +35,19 @@ export interface TtsEngine {
 /** O que os motores recebem do Worker. */
 export interface EngineContext {
   ort: Ort;
-  /** URL da raiz da extensão, com a barra no fim (chrome-extension://<id>/). */
+  /** Raiz da extensão, já validada pelo despachante (packageRoot): chrome-extension://<id>/. */
   base: string;
   fetch: (url: string) => Promise<Response>;
 }
 
+/** URL de um arquivo do pacote, relativa à raiz (nunca por concatenação de texto). */
+export function packagedUrl(ctx: EngineContext, path: string): string {
+  return new URL(path, ctx.base).href;
+}
+
 /** Busca um arquivo do pacote; HTTP com erro vira exceção com o nome do arquivo. */
 export async function fetchPackaged(ctx: EngineContext, path: string): Promise<Response> {
-  const res = await ctx.fetch(ctx.base + path);
+  const res = await ctx.fetch(packagedUrl(ctx, path));
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return res;
 }

@@ -160,6 +160,11 @@ export interface TtsWordSpan {
   end: number;
 }
 
+/**
+ * Página → Worker. Os `id` do synth crescem dentro de cada Worker (um Worker por voz): `drop { below }`
+ * descarta os synth com id < below, na fila ou rodando, e o limite nunca baixa; um `load` o zera.
+ * `base` é a raiz da extensão com a barra (chrome.runtime.getURL('')); outra coisa é recusada.
+ */
 export type TtsRequest =
   | { type: 'load'; voice: NeuralVoiceId; base: string; threads: number }
   | { type: 'synth'; id: number; text: string; words: TtsWordSpan[]; rate: number }

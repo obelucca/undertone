@@ -1,7 +1,7 @@
 // Kitten TTS nano 0.8, voz Bella (expr-voice-2-f), 24 kHz. A carga já funciona (P0: o QA cria a sessão no
 // Chromium); a geração com os tempos exatos por palavra é o N1.
 import { KITTEN_FILES, KITTEN_SAMPLE_RATE, KITTEN_VOICE_COLS, KITTEN_VOICE_ROWS, MODELS_DIR } from './files.ts';
-import { fetchPackaged, type EngineContext, type TtsAudio, type TtsEngine } from './engine.ts';
+import { fetchPackaged, packagedUrl, type EngineContext, type TtsAudio, type TtsEngine } from './engine.ts';
 import type { InferenceSession } from 'onnxruntime-web/wasm';
 import type { TtsWordSpan } from '../core/types.ts';
 
@@ -26,16 +26,15 @@ export class KittenEngine implements TtsEngine {
   }
 
   async load(): Promise<void> {
-    const { ort } = this.ctx;
-    const [session, styles, config] = await Promise.all([
-      ort.InferenceSession.create(this.ctx.base + MODELS_DIR + KITTEN_FILES.onnx),
+    // Os arquivos pequenos primeiro: se faltar algum, nenhuma sessão do ORT (~60 MB de wasm) fica criada à toa.
+    const [styles, config] = await Promise.all([
       fetchPackaged(this.ctx, MODELS_DIR + KITTEN_FILES.voice).then((r) => r.arrayBuffer()),
       fetchPackaged(this.ctx, MODELS_DIR + KITTEN_FILES.config).then((r) => r.json() as Promise<unknown>),
     ]);
     if (styles.byteLength !== KITTEN_VOICE_ROWS * KITTEN_VOICE_COLS * 4) {
-      await session.release();
       throw new Error(`${KITTEN_FILES.voice}: ${styles.byteLength} bytes, esperava ${KITTEN_VOICE_ROWS * KITTEN_VOICE_COLS * 4}`);
     }
+    const session = await this.ctx.ort.InferenceSession.create(packagedUrl(this.ctx, MODELS_DIR + KITTEN_FILES.onnx));
     this.session = session;
     this.styles = new Float32Array(styles);
     this.speedPrior = speedPriorOf(config);

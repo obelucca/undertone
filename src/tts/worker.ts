@@ -9,14 +9,13 @@ import { ORT_DIR } from './files.ts';
 import { KittenEngine } from './kitten.ts';
 import { PiperEngine } from './piper.ts';
 
-function createEngine(voice: NeuralVoiceId, base: string, threads: number): TtsEngine {
-  // Os arquivos vêm só da extensão: base de outra origem é recusada (o connect-src 'self' também barraria).
-  if (new URL(base).origin !== self.location.origin) throw new Error('base fora da extensão');
+/** `root` já passou pelo packageRoot do despachante: é a raiz da própria extensão, com a barra. */
+function createEngine(voice: NeuralVoiceId, root: string, threads: number): TtsEngine {
   // O ORT lê o env na primeira sessão; depois disso, mudar threads não vale (um Worker por voz).
-  ort.env.wasm.wasmPaths = base + ORT_DIR;
+  ort.env.wasm.wasmPaths = new URL(ORT_DIR, root).href;
   ort.env.wasm.numThreads = threads;
   ort.env.wasm.proxy = false;
-  const ctx: EngineContext = { ort, base, fetch: (url) => fetch(url) };
+  const ctx: EngineContext = { ort, base: root, fetch: (url) => fetch(url) };
   if (voice === 'kitten-bella') return new KittenEngine(ctx);
   if (voice === 'piper-kristin') return new PiperEngine(ctx);
   throw new Error(`voz desconhecida: ${String(voice)}`);
@@ -24,6 +23,8 @@ function createEngine(voice: NeuralVoiceId, base: string, threads: number): TtsE
 
 const dispatcher = new TtsDispatcher({
   createEngine,
+  // Os arquivos vêm só da extensão: base de outra origem é recusada (o connect-src 'self' também barraria).
+  origin: () => `${self.location.protocol}//${self.location.host}`,
   post: (msg: TtsResponse, transfer: Transferable[] = []) => self.postMessage(msg, { transfer }),
   isolated: () => self.crossOriginIsolated === true,
   cores: () => navigator.hardwareConcurrency,

@@ -6,8 +6,10 @@ import type { NeuralVoiceId, TtsRequest, TtsResponse, TtsWordSpan } from '../cor
 import type { TtsEngine } from './engine.ts';
 
 export interface DispatcherDeps {
-  /** Cria o motor da voz (e configura o ORT com estes threads). Pode lançar. */
-  createEngine(voice: NeuralVoiceId, base: string, threads: number): TtsEngine;
+  /** Cria o motor da voz (e configura o ORT com estes threads). `root` já validado por packageRoot. Pode lançar. */
+  createEngine(voice: NeuralVoiceId, root: string, threads: number): TtsEngine;
+  /** Origem do próprio Worker (`protocolo//host`): a `base` do load tem de ser a raiz dela. */
+  origin(): string;
   post(msg: TtsResponse, transfer?: Transferable[]): void;
   /** crossOriginIsolated do Worker. */
   isolated(): boolean;
@@ -30,6 +32,24 @@ export function resolveThreads(requested: number, cores: number, isolated: boole
   return Math.max(1, Math.min(MAX_THREADS, c - 1));
 }
 
+/**
+ * A raiz do pacote a partir da `base` do load, ou null se ela não for exatamente a raiz da origem do Worker
+ * (`chrome-extension://<id>/`, com a barra). Sem a barra, `base + 'ort/'` viraria `chrome-extension://<id>ort/`.
+ * Compara `protocolo//host` em vez de URL.origin: para esquemas não especiais (chrome-extension) o WHATWG
+ * dá origem "null".
+ */
+export function packageRoot(base: unknown, workerOrigin: string): string | null {
+  if (typeof base !== 'string') return null;
+  let root: URL;
+  try {
+    root = new URL('/', base);
+  } catch {
+    return null;
+  }
+  if (root.href !== base || `${root.protocol}//${root.host}` !== workerOrigin) return null;
+  return root.href;
+}
+
 type Job =
   | { type: 'load'; voice: NeuralVoiceId; base: string; threads: number }
   | { type: 'synth'; id: number; text: string; words: TtsWordSpan[]; rate: number };
@@ -48,7 +68,7 @@ export class TtsDispatcher {
 
   handle(msg: TtsRequest): void {
     if (msg.type === 'drop') {
-      if (typeof msg.below !== 'number' || Number.isNaN(msg.below)) return;
+      if (typeof msg.below !== 'number' || !Number.isFinite(msg.below)) return;
       this.below = Math.max(this.below, msg.below);
       this.queue = this.queue.filter((j) => j.type !== 'synth' || j.id >= this.below);
       return;
@@ -76,15 +96,24 @@ export class TtsDispatcher {
     const t0 = this.deps.now();
     const old = this.engine;
     this.engine = null;
+    this.below = Number.NEGATIVE_INFINITY; // motor novo, ids novos: o limite do drop recomeça
     if (old) await old.release().catch(() => {});
+    const root = packageRoot(job.base, this.deps.origin());
+    if (root === null) {
+      this.deps.post({ type: 'error', id: null, stage: 'load', message: 'base fora da extensão' });
+      return;
+    }
     const isolated = this.deps.isolated();
     const threads = resolveThreads(job.threads, this.deps.cores(), isolated);
+    let engine: TtsEngine | null = null;
     try {
-      const engine = this.deps.createEngine(job.voice, job.base, threads);
+      engine = this.deps.createEngine(job.voice, root, threads);
       await engine.load();
       this.engine = engine;
       this.deps.post({ type: 'loaded', voice: job.voice, ms: this.deps.now() - t0, threads, isolated });
     } catch (err) {
+      // a carga pode ter criado a sessão do ORT antes de falhar: solta, senão fica a memória presa
+      await engine?.release().catch(() => {});
       this.deps.post({ type: 'error', id: null, stage: 'load', message: messageOf(err) });
     }
   }

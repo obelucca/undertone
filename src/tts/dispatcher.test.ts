@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { NeuralVoiceId, TtsResponse, TtsWordSpan } from '../core/types.ts';
-import { MAX_THREADS, TtsDispatcher, resolveThreads, type DispatcherDeps } from './dispatcher.ts';
+import { MAX_THREADS, TtsDispatcher, packageRoot, resolveThreads, type DispatcherDeps } from './dispatcher.ts';
 import type { TtsAudio, TtsEngine } from './engine.ts';
 
 /** Promessa que o teste resolve na hora que quiser. */
@@ -43,7 +43,7 @@ class FakeEngine implements TtsEngine {
   }
 }
 
-function setup(over: Partial<DispatcherDeps> = {}) {
+function setup(over: { [K in keyof DispatcherDeps]?: DispatcherDeps[K] } = {}) {
   const posted: { msg: TtsResponse; transfer?: Transferable[] }[] = [];
   const engines: FakeEngine[] = [];
   const created: { voice: NeuralVoiceId; base: string; threads: number }[] = [];
@@ -56,6 +56,7 @@ function setup(over: Partial<DispatcherDeps> = {}) {
       return e;
     },
     post: (msg, transfer) => posted.push({ msg, transfer }),
+    origin: () => 'chrome-extension://abc',
     isolated: () => true,
     cores: () => 8,
     now: () => (clock += 10),
@@ -86,6 +87,22 @@ describe('resolveThreads', () => {
   });
 });
 
+describe('packageRoot', () => {
+  const ORIGIN = 'chrome-extension://abc';
+  test('aceita só a raiz da própria extensão, com a barra', () => {
+    assert.equal(packageRoot('chrome-extension://abc/', ORIGIN), 'chrome-extension://abc/');
+  });
+  test('recusa sem a barra, outro id, outra origem, subpasta e lixo', () => {
+    for (const base of [
+      'chrome-extension://abc', 'chrome-extension://abc.evil/', 'chrome-extension://abcd/', 'https://x/',
+      'chrome-extension://abc/ort/', 'chrome-extension://abc/?x', 'chrome-extension://abc/#x', '/', '', 'lixo', ' chrome-extension://abc/',
+      42, null, undefined, {}, ['chrome-extension://abc/'],
+    ]) {
+      assert.equal(packageRoot(base, ORIGIN), null, JSON.stringify(base));
+    }
+  });
+});
+
 describe('TtsDispatcher', () => {
   test('load cria o motor com base e threads, carrega e responde loaded com o tempo e o isolamento', async () => {
     const { d, created, engines, msgs } = setup();
@@ -113,6 +130,27 @@ describe('TtsDispatcher', () => {
     s.d.handle({ type: 'synth', id: 1, text: 'Hello', words, rate: 1 });
     await flush();
     assert.deepEqual(s.msgs()[1], { type: 'error', id: 1, stage: 'synth', message: 'A voz não está carregada.' });
+  });
+
+  test('load que lança depois de criar o motor: o motor é solto antes do erro', async () => {
+    const failing = new FakeEngine('kitten-bella');
+    failing.loadResult = Promise.reject(new Error('sessão criada, depois falhou'));
+    failing.loadResult.catch(() => {});
+    const { d, msgs } = setup({ createEngine: () => failing });
+    d.handle({ type: 'load', voice: 'kitten-bella', base: BASE, threads: 0 });
+    await flush();
+    assert.equal(failing.released, 1);
+    assert.deepEqual(msgs(), [{ type: 'error', id: null, stage: 'load', message: 'sessão criada, depois falhou' }]);
+  });
+
+  test('base que não é a raiz da extensão: erro de load sem criar motor', async () => {
+    for (const base of ['chrome-extension://abc', 'chrome-extension://abc.evil/', 'https://x/', 'lixo']) {
+      const { d, created, msgs } = setup();
+      d.handle({ type: 'load', voice: 'kitten-bella', base, threads: 0 });
+      await flush();
+      assert.deepEqual(created, [], base);
+      assert.deepEqual(msgs(), [{ type: 'error', id: null, stage: 'load', message: 'base fora da extensão' }]);
+    }
   });
 
   test('synth antes de load: erro com o id', async () => {
@@ -180,11 +218,25 @@ describe('TtsDispatcher', () => {
     d.handle({ type: 'drop', below: 5 });
     d.handle({ type: 'drop', below: 2 });
     d.handle({ type: 'drop', below: Number.NaN });
+    d.handle({ type: 'drop', below: Number.POSITIVE_INFINITY }); // recusado: mataria tudo o que viesse depois
     d.handle({ type: 'synth', id: 4, text: 'velho', words, rate: 1 });
     d.handle({ type: 'synth', id: 5, text: 'novo', words, rate: 1 });
     await flush();
     assert.deepEqual(engines[0].calls.map((c) => c.text), ['novo']);
     engines[0].pending[0].resolve(audio());
+    await flush();
+    assert.equal(msgs().filter((m) => m.type === 'audio').length, 1);
+  });
+
+  test('load zera o limite do drop: o Worker com motor novo aceita ids pequenos de novo', async () => {
+    const { d, engines, msgs } = setup();
+    d.handle({ type: 'load', voice: 'kitten-bella', base: BASE, threads: 0 });
+    d.handle({ type: 'drop', below: 50 });
+    d.handle({ type: 'load', voice: 'kitten-bella', base: BASE, threads: 0 });
+    d.handle({ type: 'synth', id: 1, text: 'de novo', words, rate: 1 });
+    await flush();
+    assert.deepEqual(engines[1].calls.map((c) => c.text), ['de novo']);
+    engines[1].pending[0].resolve(audio());
     await flush();
     assert.equal(msgs().filter((m) => m.type === 'audio').length, 1);
   });
