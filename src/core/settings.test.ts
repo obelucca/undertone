@@ -45,7 +45,7 @@ describe('mergeSettings', () => {
     const s = mergeSettings(undefined);
     assert.deepEqual(s, {
       theme: 'sepia', font: 'literata', size: 22, lineHeight: 1.7, width: 720, focus: true, rate: 0.9,
-      voiceURI: null, ambientVolume: 60,
+      voice: 'kitten-bella', browserVoiceURI: null, ambientVolume: 60,
       layers: {
         chuva: { on: false, volume: 55 }, lareira: { on: false, volume: 55 }, ondas: { on: false, volume: 55 },
         vento: { on: false, volume: 55 }, riacho: { on: false, volume: 55 }, floresta: { on: false, volume: 55 },
@@ -68,7 +68,7 @@ describe('mergeSettings', () => {
   test('valor inválido cai no padrão; número fora da faixa entra na faixa', () => {
     const s = mergeSettings({
       theme: 'roxo', font: 42, size: 'grande', lineHeight: 9, width: 100, focus: 'sim', rate: 0.93,
-      voiceURI: 7, ambientVolume: -5,
+      voice: 'robo', browserVoiceURI: 7, ambientVolume: -5,
     });
     assert.equal(s.theme, 'sepia');
     assert.equal(s.font, 'literata');
@@ -77,10 +77,51 @@ describe('mergeSettings', () => {
     assert.equal(s.width, 520);
     assert.equal(s.focus, true);
     assert.equal(s.rate, 0.9);
-    assert.equal(s.voiceURI, null);
+    assert.equal(s.voice, 'kitten-bella');
+    assert.equal(s.browserVoiceURI, null);
     assert.equal(s.ambientVolume, 0);
     assert.equal(mergeSettings({ size: Number.NaN }).size, 22);
-    assert.equal(mergeSettings({ voiceURI: 'Google US English' }).voiceURI, 'Google US English');
+  });
+
+  describe('voz (migração da voz neural)', () => {
+    test('voice válido salvo fica, com a reserva que tiver', () => {
+      for (const voice of ['kitten-bella', 'piper-kristin', 'browser'] as const) {
+        const s = mergeSettings({ voice, browserVoiceURI: 'Microsoft Aria' });
+        assert.equal(s.voice, voice);
+        assert.equal(s.browserVoiceURI, 'Microsoft Aria');
+      }
+    });
+
+    test('sem voice, voiceURI velho vira Kitten com a voz do navegador lembrada como reserva', () => {
+      const s = mergeSettings({ theme: 'noite', voiceURI: 'Google US English' });
+      assert.equal(s.voice, 'kitten-bella');
+      assert.equal(s.browserVoiceURI, 'Google US English');
+      assert.equal(s.theme, 'noite');
+    });
+
+    test('browserVoiceURI salvo fica, e vale mais que um voiceURI velho que sobrou', () => {
+      assert.equal(mergeSettings({ voice: 'browser', browserVoiceURI: 'Aria' }).browserVoiceURI, 'Aria');
+      const s = mergeSettings({ voice: 'browser', browserVoiceURI: 'Aria', voiceURI: 'Velha' });
+      assert.equal(s.voice, 'browser');
+      assert.equal(s.browserVoiceURI, 'Aria');
+    });
+
+    test('lixo nos campos: voz desconhecida e URI que não é texto caem no padrão', () => {
+      for (const voice of [42, 'Kitten-Bella', '', null, {}, ['browser']]) {
+        assert.equal(mergeSettings({ voice }).voice, 'kitten-bella');
+      }
+      for (const v of [7, '', null, {}, ['x'], true]) {
+        assert.equal(mergeSettings({ browserVoiceURI: v }).browserVoiceURI, null);
+        assert.equal(mergeSettings({ voiceURI: v }).browserVoiceURI, null);
+      }
+      // browserVoiceURI lixo não esconde o voiceURI velho válido
+      assert.equal(mergeSettings({ browserVoiceURI: 3, voiceURI: 'Google UK' }).browserVoiceURI, 'Google UK');
+    });
+
+    test('o resultado não carrega a chave voiceURI (some na próxima gravação)', () => {
+      const s = mergeSettings({ voiceURI: 'Google US English' });
+      assert.equal('voiceURI' in s, false);
+    });
   });
 
   test('camadas: mescla som a som, e campo a campo dentro do som', () => {
@@ -180,6 +221,17 @@ describe('gravação com debounce', () => {
   test('loadSettings enxerga a preferência ainda pendente', async () => {
     saveSettings({ ...DEFAULT_SETTINGS, theme: 'cinza' });
     assert.equal((await loadSettings()).theme, 'cinza');
+  });
+
+  test('preferência velha com voiceURI: a gravação seguinte já sai no formato novo, sem a chave velha', async () => {
+    st.data.settings = { theme: 'noite', voiceURI: 'Google US English' };
+    const s = await loadSettings();
+    saveSettings({ ...s, size: 24 });
+    await flushPending();
+    const saved = st.data.settings as Record<string, unknown>;
+    assert.equal('voiceURI' in saved, false);
+    assert.equal(saved.voice, 'kitten-bella');
+    assert.equal(saved.browserVoiceURI, 'Google US English');
   });
 
   test('loadSettings mescla o que estava salvo', async () => {
