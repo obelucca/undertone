@@ -22,7 +22,8 @@ Design aprovado: canvas https://claude.ai/artifact/D7xnRS22pq9M97fa8usL3q — **
    `Article`, grava em `chrome.storage.local` como `article:<id>` e abre `reader.html#<id>` numa aba nova.
    Guardar no máximo os 30 artigos mais recentes (lista `articles` com os ids).
 2. **Ouvir nesta página**: o background injeta `content.js`, que extrai o artigo e abre o leitor por
-   cima do site, num shadow root (`<undertone-reader>`, `position: fixed; inset: 0`, z-index máximo).
+   cima do site, num shadow root fechado preso a um `div[data-undertone-reader]` (um `div`, para o site não
+   poder registrá-lo como custom element), `position: fixed; inset: 0`, z-index máximo.
    Botão "Abrir no Undertone" no cabeçalho manda o artigo ao background (`open-article`) e fecha o
    overlay. `Esc` fecha. Injetar de novo com o overlay aberto fecha (toggle). Trava o scroll da página
    enquanto aberto e devolve ao fechar.
@@ -133,8 +134,10 @@ canais descorrelacionados).
 entrelinha 1,7, largura 720 px, foco ligado, velocidade 0,9, voz nula, ambiente 60, camadas todas
 desligadas com volume 50 (chuva 55). `loadSettings()` mescla o salvo com os padrões (campo novo não
 quebra preferência velha); `saveSettings(s)` com debounce de 300 ms.
-Posição por URL: `pos:<url>` = índice da palavra (`loadPosition(url)`, `savePosition(url, i)` com
-debounce de 1 s). Ao abrir de novo o mesmo artigo, começa parado na palavra salva.
+Posição por URL num objeto só, `positions` = `{ [urlSemHash]: { i, t } }`, com no máximo 200 entradas
+(sai a de `t` mais antigo); URL com mais de 2048 caracteres não grava nem lê; posição 0 sem entrada
+não grava (`loadPosition(url)`, `savePosition(url, i)`, janela de 1 s que não reinicia). Ao abrir de
+novo o mesmo artigo, começa parado na palavra salva.
 
 ## A tela (`core/app.ts`, `core/styles.ts`, `core/themes.ts`, `core/icons.ts`, `core/dom.ts`)
 

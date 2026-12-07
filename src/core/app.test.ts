@@ -461,7 +461,7 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
   test('começa parado na palavra salva; índice fora do artigo é ignorado', async () => {
     const host = dom.document.createElement('div');
     dom.document.body.appendChild(host);
-    saved.set('pos:https://ex.com/salvo', 6);
+    saved.set('positions', { 'https://ex.com/salvo': { i: 6, t: 1 } });
     const h1 = await mountReader(host, article(['One two three four.', 'Five six seven.'], 'https://ex.com/salvo#ancora'), { mode: 'tab' });
     const on = host.querySelector('.ut-w.on');
     assert.equal(on?.getAttribute('data-w'), '6');
@@ -469,7 +469,7 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     assert.equal(host.querySelector('.ut-play')?.getAttribute('aria-label'), 'Ouvir (Espaço)', 'parado');
     h1.destroy();
 
-    saved.set('pos:https://ex.com/longe', 9999);
+    saved.set('positions', { 'https://ex.com/longe': { i: 9999, t: 1 } });
     const h2 = await mountReader(host, article(['One two three.'], 'https://ex.com/longe'), { mode: 'tab' });
     assert.equal(host.querySelector('.ut-w.on')?.getAttribute('data-w'), '0');
     h2.destroy();
@@ -511,7 +511,7 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     const el = dom.document.createElement('undertone-reader');
     dom.document.body.appendChild(el);
     const shadow = el.attachShadow({ mode: 'open' });
-    saved.set('pos:https://ex.com/ext', 3);
+    saved.set('positions', { 'https://ex.com/ext': { i: 3, t: 1 } });
     let handle: { destroy(): void } | null = null;
     let posAtCall: unknown;
     let result: { ok: true } | { ok: false; error: string } = { ok: false, error: 'Falhou ao abrir.' };
@@ -520,12 +520,12 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
       mode: 'overlay',
       onClose: () => closes++,
       onOpenExternal: async () => {
-        posAtCall = saved.get('pos:https://ex.com/ext');
+        posAtCall = (saved.get('positions') as Record<string, { i: number }> | undefined)?.['https://ex.com/ext']?.i;
         if (result.ok) handle?.destroy(); // como a casca faz no sucesso
         return result;
       },
     });
-    saved.delete('pos:https://ex.com/ext');
+    saved.delete('positions');
     const ext = [...shadow.querySelectorAll('.ut-header button')].find((b) => b.getAttribute('aria-label') === 'Abrir no Undertone') as HTMLElement;
 
     click(ext);
