@@ -5,7 +5,7 @@ import { Ambience } from './ambience.ts';
 import {
   COMPACT_DELAY_MS, JUMP_MESSAGE_MS, NO_VOICE_NOTICE, POINTER_NEAR_PX, SOUND_NOTE, canCompact, createHighlighter, formatRate,
   fractionToWord, isPointerNear, islandProgress, jumpMessage, keyAction, metaMinutes, minutesLeft, mountReader, nearestRate,
-  paragraphStarts, progressButtonLabel, progressLabel, soundShort, soundSummary, statusText, trapIndex, wordFraction,
+  paragraphStarts, progressButtonLabel, progressLabel, soundShort, soundSummary, statusText, trapIndex, unavailableLine, wordFraction,
   wordInView, wordText, type KeyTarget,
 } from './app.ts';
 import { Narrator } from './narrator.ts';
@@ -131,6 +131,34 @@ describe('resumo do som', () => {
     assert.equal(soundSummary(layers), 'Chuva + Riacho');
     layers.floresta.on = true;
     assert.equal(soundSummary(layers), 'Chuva + Riacho + Floresta');
+  });
+
+  test('ligada que não carregou fica de fora do resumo e aparece à parte', () => {
+    const layers = structuredClone(DEFAULT_SETTINGS.layers);
+    layers.vento.on = true;
+    assert.equal(soundShort(layers, { vento: 'error' }), 'Vento indisponível', 'a única ligada');
+    assert.equal(soundSummary(layers, { vento: 'error' }), 'Vento indisponível');
+    assert.equal(soundShort(layers, { vento: 'loading' }), 'Vento', 'carregando conta');
+    layers.chuva.on = true;
+    assert.equal(soundShort(layers, { vento: 'error' }), 'Chuva', 'a indisponível não conta no "+ N"');
+    assert.equal(soundSummary(layers, { vento: 'error' }), 'Chuva; Vento indisponível');
+    layers.riacho.on = true;
+    assert.equal(soundSummary(layers, { vento: 'error', riacho: 'error' }), 'Chuva; Vento e Riacho indisponíveis');
+    layers.chuva.on = false;
+    assert.equal(soundShort(layers, { vento: 'error', riacho: 'error' }), 'Sons indisponíveis');
+    layers.vento.on = false;
+    assert.equal(soundShort(layers, { vento: 'error', riacho: 'ready' }), 'Riacho', 'desligada com erro não aparece');
+  });
+
+  test('linha do painel da ilha: quem não carregou', () => {
+    const layers = structuredClone(DEFAULT_SETTINGS.layers);
+    assert.equal(unavailableLine(layers, {}), '');
+    layers.vento.on = true;
+    assert.equal(unavailableLine(layers, { vento: 'loading' }), '');
+    assert.equal(unavailableLine(layers, { vento: 'error' }), 'Vento não carregou.');
+    layers.chuva.on = true;
+    layers.riacho.on = true;
+    assert.equal(unavailableLine(layers, { chuva: 'error', vento: 'error', riacho: 'error' }), 'Chuva, Vento e Riacho não carregaram.');
   });
 });
 
@@ -910,8 +938,50 @@ describe('ordem dentro do gesto: a voz antes do som', () => {
       assert.equal(popBtn.textContent, 'Riacho, indisponível', 'o estado entra no nome acessível');
       assert.equal(host.querySelector('.ut-notice')?.textContent, 'Não consegui carregar o som Riacho.');
       assert.equal(host.querySelector('.ut-sound-toggle[data-id=chuva] .ut-sound-state')?.textContent, '', 'só o que falhou');
+      // dentro do painel do som da ilha (o aviso geral fica atrás dele quando está aberto)
+      const note = host.querySelector('.ut-pop-sound-note') as HTMLElement;
+      assert.equal(note.hidden, false);
+      assert.equal(note.textContent, 'Riacho não carregou.');
+      // o botão da ilha não finge que toca
+      assert.equal(host.querySelector('.ut-soundbtn-text')?.textContent, 'Riacho indisponível');
+      assert.equal(host.querySelector('.ut-soundbtn')?.getAttribute('aria-label'), 'Som de fundo: Riacho indisponível');
+      assert.equal(host.querySelector('.ut-soundbtn')?.classList.contains('on'), false);
       click(drawerBtn); // desliga
+      assert.equal(note.hidden, true, 'desligada, a linha some');
+      assert.equal(host.querySelector('.ut-soundbtn-text')?.textContent, 'Sem som');
       done();
+    }));
+
+  test('som carregando: aria-busy na gaveta e no painel da ilha até terminar', () =>
+    withSpies(async () => {
+      await flushPending();
+      saved.delete('settings');
+      const g = globalThis as unknown as { chrome?: unknown; fetch: unknown };
+      const oldChrome = g.chrome;
+      const oldFetch = g.fetch;
+      let release: ((r: Response) => void) | null = null;
+      g.chrome = { runtime: { getURL: (p: string) => `chrome-extension://teste/${p}` } };
+      g.fetch = () => new Promise<Response>((r) => { release = r; });
+      try {
+        const { host, done } = await mountTab();
+        const drawerBtn = host.querySelector('.ut-sound-toggle[data-id=lareira]') as HTMLElement;
+        const popBtn = host.querySelector('.ut-pop-sound-toggle[data-id=lareira]') as HTMLElement;
+        click(drawerBtn);
+        await new Promise((r) => setTimeout(r, 30));
+        assert.equal(drawerBtn.getAttribute('aria-busy'), 'true');
+        assert.equal(popBtn.getAttribute('aria-busy'), 'true');
+        assert.equal(host.querySelector('.ut-soundbtn-text')?.textContent, 'Lareira', 'carregando conta como tocando');
+        release!(new Response(null, { status: 404 }));
+        await new Promise((r) => setTimeout(r, 30));
+        assert.equal(drawerBtn.hasAttribute('aria-busy'), false);
+        assert.equal(popBtn.hasAttribute('aria-busy'), false);
+        assert.equal(drawerBtn.querySelector('.ut-sound-state')?.textContent, 'indisponível', '404 vira indisponível');
+        click(drawerBtn);
+        done();
+      } finally {
+        g.chrome = oldChrome;
+        g.fetch = oldFetch;
+      }
     }));
 
   test('duplo clique numa palavra: jumpTo(play) antes de ambience.start', () =>
@@ -1448,11 +1518,28 @@ describe('contraste das ilhas (pretas em qualquer tema)', () => {
       ['texto/botão da ilha', v['--isl-text'], v['--isl-raised']],
       ['secundário/botão da ilha', v['--isl-muted'], v['--isl-raised']],
       ['som ligado', v['--isl-on-text'], v['--isl-on']],
+      ['linha "não carregou" do painel', v['--isl-text'], v['--isl-bg']],
     ];
     for (const [name, fg, bg] of pairs) {
       const c = contrast(channels(fg), channels(bg));
       assert.ok(c >= 4.5, `${name}: ${c.toFixed(2)}:1`);
     }
+  });
+
+  test('som indisponível no painel: só o riscado, a cor fica a do estado (ligado ou não)', () => {
+    const rules = [...READER_CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].includes('.ut-unavailable'));
+    assert.ok(rules.length > 0);
+    for (const m of rules) {
+      assert.match(m[2], /text-decoration:line-through/);
+      assert.ok(!/(^|;)\s*(color|opacity|background)\s*:/.test(m[2]), `${m[1]} não pode mudar a cor: ${m[2]}`);
+    }
+  });
+
+  test('indicador de carregando: aria-busy com ponto, parado com prefers-reduced-motion', () => {
+    assert.match(READER_CSS, /\.ut-sound-toggle\[aria-busy="true"\]::after/);
+    assert.match(READER_CSS, /\.ut-pop-sound-toggle\[aria-busy="true"\]::after/);
+    const reduced = /@media \(prefers-reduced-motion:reduce\)\{([\s\S]*?)\n\}/.exec(READER_CSS)?.[1] ?? '';
+    assert.match(reduced, /aria-busy="true"\]::after\{animation:none\}/);
   });
 
   test('os tokens das ilhas estão no CSS e não dependem do tema', () => {

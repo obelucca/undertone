@@ -2,7 +2,7 @@
 
 Extensão do Chrome (Manifest V3) para quem lê artigos em inglês e perde a atenção quando o texto
 fica difícil: o artigo vira áudio, a palavra falada é marcada na tela e um som ambiente toca por
-baixo da voz, sempre mais baixo que ela.
+baixo da voz, mais baixo que ela (como isso é garantido: seção do som ambiente).
 
 Design aprovado: canvas https://claude.ai/artifact/D7xnRS22pq9M97fa8usL3q — **o texto da opção B
 ("Foco total") com a gaveta da opção A ("Coluna e gaveta")**. Desde a F5, o controlador é a **opção C
@@ -121,19 +121,25 @@ multiplica o ganho da camada; todos em 1,0) e o carregador.
 
 - **Carga**: `fetch(chrome.runtime.getURL('sounds/<id>.opus'))` → `decodeAudioData` num
   `OfflineAudioContext` (48 kHz, 2 canais), criado na primeira decodificação. `SoundLoader` guarda um
-  `AudioBuffer` por som (o buffer não pertence a um contexto: serve ao `AudioContext` real, que reamostra
-  se rodar a 44,1 kHz), junta pedidos simultâneos numa promessa só e nunca rejeita: erro de busca ou de
+  `AudioBuffer` por som (o buffer não pertence a um contexto: serve ao `AudioContext` real, também de
+  48 kHz), junta pedidos simultâneos numa promessa só e nunca rejeita: erro de busca ou de
   decodificação deixa o som `error` (**indisponível**) e a próxima tentativa (ligar de novo) busca outra vez.
   Busca e decodificador são injetáveis (teste).
 - **Pré-aquecimento**: camada salva como ligada é carregada antes do play, num momento ocioso
   (`requestIdleCallback`, ou `setTimeout` 0), sem `AudioContext` — por isso o decodificador é offline. O
   `AudioContext` continua nascendo síncrono no gesto (`start()`), e o primeiro play já acha o buffer pronto.
   Camada ligada depois do play busca na hora (fora do gesto, assíncrono) e a fonte nasce quando decodificar.
-- Memória: o PCM decodificado ocupa ~23 MB por minuto de som (estéreo, float, 48 kHz; os seis juntos, ~150 MB); só entra no cache
-  o som que foi ligado, e fechar o leitor solta tudo.
+- Memória: o PCM decodificado ocupa ~23 MB por minuto de som (estéreo, float, 48 kHz; os seis juntos,
+  ~150 MB, no renderer do site quando é o overlay). Só fica no cache o que está ligado (ou pré-aquecido):
+  camada desligada solta o buffer quando a fonte termina o fade-out (`forget`), e a que foi desligada durante
+  a carga solta ao decodificar. Religar refaz busca e decodificação, local: 0,2–0,7 s medidos no Chromium.
+  Fechar o leitor solta tudo.
 
 **`ambience.ts`: `class Ambience implements AmbienceApi`.** Opções do construtor: `fetchBytes` e `decode`
-(teste) e `onStatus(id, status)`, que a tela usa para mostrar "indisponível". `status(id)` devolve o estado.
+(teste) e `onStatus(id, status)`, que a tela usa para "carregando" e "indisponível" (erro de quem escuta não
+volta para o áudio: vai para o console). `status(id)` devolve o estado. O `AudioContext` nasce com
+`sampleRate: 48000`, a taxa dos buffers: a fonte toca sem reamostrar, e se a placa rodar a 44,1 kHz quem
+reamostra é a saída.
 
 - Cadeia: camada (`AudioBufferSourceNode`, `loop = true`, começa num ponto aleatório) → Gain da camada
   (volume/100 × trim) → bus → limitador (DynamicsCompressor: threshold −6 dB, knee 0, ratio 20, attack
@@ -143,11 +149,16 @@ multiplica o ganho da camada; todos em 1,0) e o carregador.
   `(1 / curva(0 dBFS))^0,6`): +3,4 dB com threshold −6 (o limitador antigo, threshold −18, somava +10,3 dB
   sem estar na conta). `busGain` já desconta isso.
 - **Níveis** (dBFS RMS na saída, uma camada): `−26 + 20·log10(trim × camada/100) + 20·log10(2,6 × geral/100)
-  − 10·log10(camadas) + (voz falando ? −3,1 : 0)`. Com os padrões (geral 60, camada 55): ≈ −30 com a voz
+  − 10·log10(camadas) + (voz falando ? −3,1 : 0)`, em que "camadas" são as que **estão soando** (com
+  fonte): ligada carregando ou indisponível não conta, senão abaixaria 3 dB a que toca. Com os padrões (geral 60, camada 55): ≈ −30 com a voz
   falando e ≈ −27 com ela parada; geral 100 e camada 100 sem ducking: ≈ −18. A voz do sistema fica
   tipicamente entre −20 e −16 dBFS RMS: no padrão o fundo fica 10 a 14 dB abaixo dela; no máximo, com a voz
-  falando, ≈ −21. `AMBIENT_MAX_RMS` exporta o RMS linear do máximo (geral 100, camada 100, sem ducking),
-  referência para quem põe a voz por cima. Picos nunca passam de −1 dBFS.
+  falando, ≈ −21. Picos nunca passam de −1 dBFS.
+- **"A voz por cima do fundo" é garantido pela voz neural** (pacote seguinte): ela normaliza o próprio
+  nível contra `AMBIENT_MAX_RMS` (RMS linear da saída do fundo com geral 100, camada 100 e sem ducking,
+  ≈ 0,130, −17,7 dBFS). **Com a voz do navegador, o nível dela não é medido** (a Web Speech API não passa
+  pelo Web Audio): o que vale é a conta acima — no padrão o fundo fica bem abaixo de uma voz típica; no
+  máximo pode chegar perto dela.
   Medido no Chromium com os arquivos (render offline da mesma cadeia): padrão falando −31,0 a −30,2;
   padrão parado −27,9 a −27,1; 100/100 −20,7 (chuva, a mais cheia de picos, perde no limitador) a −17,5;
   seis camadas a 100 −17,9; pico máximo −1,1 dBFS.
@@ -215,10 +226,12 @@ ficam os ícones com `aria-label`.
   palavra, próxima frase (38 px cada), com `aria-label` e `title` com o atalho.
 - **Direita** (56 px, raio 28): botão da velocidade com o valor ("0,9×"), que abre um painel com as 5
   velocidades `0,7× 0,8× 0,9× 1× 1,2×` (`aria-pressed`; escolher fecha o painel); e o botão do som
-  ("Chuva", "Chuva + 1" ou "Sem som", com o ícone do primeiro som ligado; `aria-label` com o resumo
+  ("Chuva", "Chuva + 1" ou "Sem som", com o ícone do primeiro som que toca; `aria-label` com o resumo
   inteiro), que abre um painel com os 6 sons em grade de 3 colunas (`aria-pressed`; ligado = fundo
   #2E3B5E com anel #8FA8E0) e o controle "Fundo" (volume geral, o mesmo da gaveta). Tocar num som chama
-  `ambience.start()` síncrono no clique.
+  `ambience.start()` síncrono no clique. O botão conta só os sons que tocam ou carregam: ligado que não
+  carregou fica de fora ("Vento indisponível" se é o único; "Sons indisponíveis" se são vários; no
+  `aria-label`, "Chuva; Vento indisponível").
 - **Painéis das ilhas**: só um aberto por vez, para cima, ancorado na sua ilha; `aria-expanded` e
   `aria-controls` nos botões. Fecham com `Esc`, com clique fora, ao abrir outro, ao abrir a gaveta e
   quando o foco sai do painel e do botão dele. Ao abrir, o foco vai para o painel (velocidade: a
@@ -250,9 +263,13 @@ ficam os ícones com `aria-label`.
   ligada ("Chuva · 55%", só aparece ligada) e "Volume do fundo · 60%"; no fim, a nota "Enquanto a voz
   fala, o fundo abaixa um pouco. No padrão ele fica bem abaixo da voz; no máximo, chega perto dela."
 - Som que não carregou: "indisponível" (11 px, `--muted`) embaixo do nome no bloco da gaveta; no painel da
-  ilha o botão fica esmaecido e riscado, com "Riacho: indisponível" no `title` e ", indisponível" no nome
-  acessível; e o aviso (L10) "Não consegui carregar o som Riacho.". O botão continua alternando a preferência,
-  e ligar de novo tenta carregar outra vez.
+  ilha o botão fica riscado (a cor continua a do estado, ligado ou não, pelo contraste), com "Riacho:
+  indisponível" no `title` e ", indisponível" no nome acessível, e uma linha sob a grade do painel
+  ("Riacho não carregou.", "Vento e Riacho não carregaram.", `role="status"`), porque o aviso (L10) "Não
+  consegui carregar o som Riacho." fica atrás do painel aberto. O botão mantém o `aria-pressed` (é a
+  intenção da pessoa) e ligar de novo tenta carregar outra vez.
+- Som carregando (a primeira vez leva 0,2–0,7 s): `aria-busy="true"` nos dois botões dele (gaveta e ilha)
+  e um ponto pequeno que pulsa; com `prefers-reduced-motion`, o ponto fica parado.
 - Abaixo de 900 px a gaveta flutua sobre o texto (e sobre as ilhas), com sombra.
 
 **Teclado** (ignora quando o foco está em input/select/textarea; setas não são capturadas num range):

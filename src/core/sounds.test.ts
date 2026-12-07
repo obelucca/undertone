@@ -102,3 +102,15 @@ test('SoundLoader: dispose descarta a carga em andamento e o cache', async () =>
   assert.equal(await loader.load('ondas'), null, 'depois do dispose não carrega mais');
   assert.deepEqual(statuses, ['ondas:loading'], 'sem aviso depois de fechado');
 });
+
+test('SoundLoader: forget solta o buffer (volta a idle) e o próximo load busca de novo', async () => {
+  const { loader, fetched, statuses } = harness();
+  await loader.load('vento');
+  loader.forget('vento');
+  assert.equal(loader.status('vento'), 'idle');
+  assert.equal(loader.get('vento'), null);
+  loader.forget('vento'); // de novo: nada a avisar
+  assert.deepEqual(statuses, ['vento:loading', 'vento:ready', 'vento:idle']);
+  assert.ok(await loader.load('vento'));
+  assert.deepEqual(fetched, ['vento', 'vento']);
+});

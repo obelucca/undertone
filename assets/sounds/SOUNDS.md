@@ -23,9 +23,19 @@ Freesound (`cdn.freesound.org/previews/.../<id>_<user>-hq.ogg`, Vorbis ~192 kbps
    fades das pontas: 75 s (chuva, lareira, vento), 90 s (ondas), 49 s (floresta), 29 s (riacho);
 3. emenda o fim no começo com crossfade de potência igual de 3 s, para o loop não ter costura;
 4. iguala todos a **−26 dBFS RMS** (o ganho fino por som fica no código);
-5. limitador suave (`alimiter`, teto 0,89) para os pingos e estalos;
-6. Opus 96 kbps VBR estéreo.
+5. limitador suave (`alimiter`, teto 0,89, `latency=1`) para os pingos e estalos, rodando sobre o loop
+   repetido três vezes e ficando a cópia do meio: o estado do limitador chega contínuo na emenda, como
+   chega tocando em loop;
+6. Opus 96 kbps VBR estéreo;
+7. a prévia de escuta (`<nome>-2x.ogg`, que não entra no pacote) sai do próprio `.opus` decodificado,
+   tocado duas vezes, e o script imprime o nível em janelas de 2 ms no começo e no fim do arquivo
+   decodificado e o salto na emenda comparado ao passo típico.
+
+**Correção de 07/12/2026.** O primeiro corte tinha ~3 ms de quase silêncio no começo de cada arquivo:
+sem `latency=1` o `alimiter` atrasava a saída em 144 amostras, e isso virava um "tique" a cada volta do
+loop. Os seis foram refeitos com o passo 5 acima; no `.opus` decodificado, começo e fim ficam em nível
+normal (−30 a −21 dB em 2 ms), o salto na emenda é do tamanho de um passo típico e o comprimento é o do loop.
 
 Para refazer: baixe as previews como `<nome>.ogg` numa pasta e rode
-`python -P make_loops.py <pasta_orig> <pasta_saida>` (precisa de numpy e do ffmpeg do
+`python -I make_loops.py <pasta_orig> <pasta_saida>` (precisa de numpy e do ffmpeg do
 `imageio-ffmpeg`; o caminho do ffmpeg está no topo do script).

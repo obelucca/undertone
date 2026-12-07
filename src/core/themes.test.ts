@@ -56,6 +56,9 @@ describe('temas', () => {
         ['--on-accent/--accent', v['--on-accent'], v['--accent']],
         ['--text/--bg', v['--text'], v['--bg']],
         ['--word-text/--word', v['--word-text'], v['--word']],
+        // "indisponível" (11 px) no bloco do som da gaveta, desligado (--chip) e ligado (--sentence)
+        ['--muted/--chip', v['--muted'], v['--chip']],
+        ['--muted/--sentence', v['--muted'], v['--sentence']],
       ];
       for (const [name, fg, bg] of pairs) {
         const c = contrast(fg, bg);

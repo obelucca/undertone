@@ -1,5 +1,5 @@
 // Som ambiente: camadas em loop -> ganho da camada -> bus -> limitador -> teto de pico -> saída.
-import { FILE_RMS_DBFS, LOUDNESS_TRIM, SOUNDS, SoundLoader } from './sounds.ts';
+import { DECODE_SAMPLE_RATE, FILE_RMS_DBFS, LOUDNESS_TRIM, SOUNDS, SoundLoader } from './sounds.ts';
 import type { DecodeAudio, FetchBytes, SoundStatus } from './sounds.ts';
 import type { AmbienceApi, LayerSetting, SoundId } from './types.ts';
 
@@ -94,6 +94,7 @@ const LAYER_TC = 0.2;
 const LAYER_STOP_MS = Math.round(LAYER_TC * 5 * 1000);
 
 interface Voice {
+  id: SoundId;
   source: AudioBufferSourceNode;
   fade: GainNode;
   timer: ReturnType<typeof setTimeout> | null;
@@ -137,8 +138,15 @@ export class Ambience implements AmbienceApi {
       decode: opts.decode,
       onStatus: (id, status) => {
         if (this.destroyed) return;
-        this.onStatus(id, status);
-        if (status === 'ready') this.fillVoices();
+        // Primeiro o áudio, depois a tela: um erro em quem escuta não pode impedir a fonte de nascer.
+        if (status === 'ready') this.onReady(id);
+        // onReady pode ter soltado o buffer (camada desligada): o 'idle' já foi avisado, este ficou velho.
+        if (this.loader.status(id) !== status) return;
+        try {
+          this.onStatus(id, status);
+        } catch (e) {
+          console.error(e); // erro da tela não volta para o áudio (nem deixa a carga presa)
+        }
       },
     });
     const layers = {} as Record<SoundId, Layer>;
@@ -153,8 +161,9 @@ export class Ambience implements AmbienceApi {
 
   async start(): Promise<void> {
     if (this.destroyed) return;
-    // O AudioContext nasce AQUI, de forma síncrona: só vale dentro do gesto da pessoa.
-    if (!this.ctx) this.build(new AudioContext());
+    // O AudioContext nasce AQUI, de forma síncrona: só vale dentro do gesto da pessoa. A 48 kHz, a taxa
+    // dos buffers: a fonte toca sem reamostrar, e se a placa rodar a 44,1 kHz quem reamostra é a saída.
+    if (!this.ctx) this.build(new AudioContext({ sampleRate: DECODE_SAMPLE_RATE }));
     const ctx = this.ctx;
     if (ctx && ctx.state === 'suspended') await ctx.resume();
   }
@@ -210,9 +219,13 @@ export class Ambience implements AmbienceApi {
 
   // ---------------------------------------------------------------- internos
 
-  private layersOn(): number {
+  /**
+   * Camadas que estão de fato soando (com fonte). Ligada mas carregando ou indisponível não conta: senão
+   * a √camadas abaixaria 3 dB a que toca por causa de uma que não toca.
+   */
+  private layersSounding(): number {
     let n = 0;
-    for (const l of Object.values(this.layers)) if (l.setting.on) n++;
+    for (const l of Object.values(this.layers)) if (l.voice) n++;
     return n;
   }
 
@@ -222,7 +235,7 @@ export class Ambience implements AmbienceApi {
 
   private updateBus(immediate: boolean): void {
     if (!this.ctx || !this.bus) return;
-    const target = busGain(this.master, this.layersOn(), this.ducking);
+    const target = busGain(this.master, this.layersSounding(), this.ducking);
     if (immediate) this.bus.gain.value = target;
     else this.bus.gain.setTargetAtTime(target, this.ctx.currentTime, FAST_TC);
   }
@@ -245,8 +258,8 @@ export class Ambience implements AmbienceApi {
     this.bus = bus;
     this.limiter = limiter;
     this.shaper = shaper;
-    this.updateBus(true);
     for (const s of SOUNDS) if (this.layers[s.id].setting.on) this.startVoice(s.id);
+    this.updateBus(true);
   }
 
   /** Carrega o som num momento ocioso (antes do start, sem contexto: decodifica no OfflineAudioContext). */
@@ -268,13 +281,23 @@ export class Ambience implements AmbienceApi {
     }
   }
 
-  /** Cria a fonte das camadas ligadas que ainda não têm, se o som já está pronto. */
-  private fillVoices(): void {
-    if (!this.ctx || !this.bus) return;
-    for (const s of SOUNDS) {
-      const layer = this.layers[s.id];
-      if (layer.setting.on && !layer.voice && this.loader.get(s.id)) this.startVoice(s.id);
+  /**
+   * O som acabou de decodificar. Desligada (a pessoa desistiu durante a carga): o buffer não fica
+   * ocupando memória. Ligada e com contexto: a fonte nasce agora. Ligada sem contexto é o
+   * pré-aquecimento, e o buffer espera o start().
+   */
+  private onReady(id: SoundId): void {
+    const layer = this.layers[id];
+    if (!layer.setting.on) {
+      if (!this.isRetiring(id)) this.loader.forget(id);
+      return;
     }
+    if (this.ctx && this.bus && !layer.voice) this.startVoice(id);
+  }
+
+  private isRetiring(id: SoundId): boolean {
+    for (const v of this.retiring) if (v.id === id) return true;
+    return false;
   }
 
   private startVoice(id: SoundId): void {
@@ -284,13 +307,14 @@ export class Ambience implements AmbienceApi {
     const layer = this.layers[id];
     const buffer = this.loader.get(id);
     if (!buffer) {
-      // Busca fora do gesto (fetch + decodeAudioData são assíncronos); fillVoices cria a fonte depois.
+      // Busca fora do gesto (fetch + decodeAudioData são assíncronos); onReady cria a fonte depois.
       this.idle.get(id)?.();
       this.idle.delete(id);
       void this.loader.load(id);
       return;
     }
-    if (layer.voice) this.stopVoice(layer); // religada durante o fade-out: a velha termina sozinha
+    // Aqui layer.voice é sempre null: setLayer só chama ao ligar (desligar já tirou a fonte, que termina o
+    // fade-out em `retiring`), onReady só sem fonte, e build parte de um contexto novo.
     if (!layer.level) {
       layer.level = ctx.createGain();
       layer.level.gain.value = this.levelGain(id);
@@ -305,7 +329,8 @@ export class Ambience implements AmbienceApi {
     fade.connect(layer.level);
     source.start(0, Math.random() * buffer.duration);
     fade.gain.setTargetAtTime(1, ctx.currentTime, LAYER_TC);
-    layer.voice = { source, fade, timer: null };
+    layer.voice = { id, source, fade, timer: null };
+    this.updateBus(false);
   }
 
   /** Fade-out e, só depois dele, para a fonte. */
@@ -320,6 +345,9 @@ export class Ambience implements AmbienceApi {
       voice.timer = null;
       this.killVoice(voice);
       this.retiring.delete(voice);
+      // Continua desligada depois do fade: solta o PCM (até ~150 MB com os seis no renderer do site).
+      // Religar refaz a busca e a decodificação, local, em 0,1–0,7 s.
+      if (!this.destroyed && !this.layers[voice.id].setting.on && !this.isRetiring(voice.id)) this.loader.forget(voice.id);
     }, LAYER_STOP_MS);
   }
 

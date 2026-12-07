@@ -123,6 +123,15 @@ export class SoundLoader {
     return p;
   }
 
+  /**
+   * Solta o buffer de um som já carregado (volta a `idle`; o próximo `load` busca e decodifica de novo).
+   * Carga em andamento não é cancelada: quem pediu ainda espera por ela.
+   */
+  forget(id: SoundId): void {
+    if (this.disposed || !this.buffers.delete(id)) return;
+    this.onStatus(id, 'idle');
+  }
+
   /** Esquece tudo e ignora as cargas em andamento (fechar o leitor). */
   dispose(): void {
     this.disposed = true;
