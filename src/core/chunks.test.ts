@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
-  BLOCK_GAP_S, ChunkCache, ChunkPlanner, chunkKey, HEAD_WORDS, MIN_PIECE_WORDS, PIECE_MAX_CHARS, PIECE_MAX_WORDS, RAMP,
+  BLOCK_GAP_S, ChunkCache, ChunkPlanner, chunkKey, GEN_FIXED_PRIOR_S, GenModel, RTF_INITIAL, HEAD_WORDS, MIN_CHUNK_WORDS, MIN_PIECE_WORDS, PIECE_MAX_CHARS, PIECE_MAX_WORDS, RAMP,
   SENTENCE_GAP_S, type CachedChunk, type WordRange,
 } from './chunks.ts';
 import { buildTestModel } from './narrator-test-helpers.ts';
@@ -86,6 +86,23 @@ describe('cabeça e rampa', () => {
     const p = planner.pieces(0)[1];
     assert.deepEqual(planner.next(p.first, 20), p);
   });
+
+  test('fit (o que a geração alcança) limita o trecho, nunca abaixo de 3 palavras', () => {
+    const w = model.sentences[2].firstWord; // 20 palavras sem pontuação
+    assert.ok(size(planner.next(w, 20, 4.7)) <= 4, 'fit 4,7: no máximo 4');
+    assert.equal(size(planner.next(w, 20, 0.5)), MIN_CHUNK_WORDS, 'não alcança nem 1: fica no mínimo');
+    assert.equal(size(planner.next(w, 20, -3)), MIN_CHUNK_WORDS);
+    assert.deepEqual(planner.next(w, 20, Number.POSITIVE_INFINITY), planner.next(w, 20), 'sem limite: a rampa de sempre');
+  });
+
+  test('cabeça com menos de 3 palavras na peça entra na peça seguinte da frase; frase que acaba antes, não', () => {
+    const p = planner.pieces(0)[0];
+    const h = planner.head(p.last);
+    assert.equal(h.first, p.last);
+    assert.equal(size(h), 3);
+    const s1 = model.sentences[1]; // "Short one here."
+    assert.deepEqual(planner.head(s1.lastWord), { first: s1.lastWord, last: s1.lastWord }, 'a frase acaba nela');
+  });
 });
 
 test('silêncio entre trechos: 0 na frase, 150 ms entre frases, 300 ms entre blocos', () => {
@@ -148,5 +165,39 @@ describe('ChunkCache', () => {
 
   test('chave: voz|rate|primeira-última', () => {
     assert.equal(chunkKey('kitten-bella', 0.9, 3, 9), 'kitten-bella|0.9|3-9');
+  });
+});
+
+describe('GenModel', () => {
+  test('começa na reta conservadora: 0,25 s + 1,4 × d', () => {
+    const m = new GenModel();
+    assert.ok(Math.abs(m.fixed - GEN_FIXED_PRIOR_S) < 1e-9 && Math.abs(m.rtf - RTF_INITIAL) < 1e-9);
+    assert.ok(Math.abs(m.estimate(2) - (GEN_FIXED_PRIOR_S + 2 * RTF_INITIAL)) < 1e-9);
+    assert.ok(Math.abs(m.durationFor(m.estimate(1.5)) - 1.5) < 1e-9);
+  });
+
+  test('aprende custo fixo e RTF de trechos de tamanhos variados (o Kitten do QA: 0,25 + 0,6 × d)', () => {
+    const m = new GenModel();
+    for (let i = 0; i < 40; i++) for (const d of [0.7, 1.1, 1.6, 2.0]) m.update(d, 0.25 + 0.6 * d);
+    assert.ok(Math.abs(m.rtf - 0.6) < 0.01, `rtf ${m.rtf}`);
+    assert.ok(Math.abs(m.fixed - 0.25) < 0.01, `fixo ${m.fixed}`);
+  });
+
+  test('motor proporcional (sem custo fixo): a estimativa acompanha', () => {
+    const m = new GenModel();
+    for (let i = 0; i < 40; i++) for (const d of [0.8, 1.5, 2.2]) m.update(d, d);
+    assert.ok(Math.abs(m.estimate(2) - 2) < 0.05, `${m.estimate(2)}`);
+  });
+
+  test('trechos todos do mesmo tamanho: sem variância, o custo fixo fica o inicial', () => {
+    const m = new GenModel();
+    for (let i = 0; i < 40; i++) m.update(1, 0.85);
+    assert.ok(Math.abs(m.fixed - GEN_FIXED_PRIOR_S) < 1e-4 && Math.abs(m.rtf - 0.6) < 1e-4);
+  });
+
+  test('medida estranha não entra', () => {
+    const m = new GenModel();
+    for (const [d, g] of [[0, 1], [1, 0], [Number.NaN, 1], [1, Number.POSITIVE_INFINITY], [-1, 1]]) m.update(d, g);
+    assert.ok(Math.abs(m.rtf - RTF_INITIAL) < 1e-9);
   });
 });

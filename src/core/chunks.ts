@@ -3,10 +3,12 @@
 // - Peças fixas por Sentence: no máximo ~14 palavras ou ~90 caracteres, cortadas de preferência depois de
 //   `, ; : —`. São estáveis (dependem só da frase), então a chave do cache se repete de uma leitura para outra.
 // - Começo ou salto sem áudio pronto: uma cabeça curta (até 6 palavras, ou até uma pontuação entre a 3ª e a
-//   8ª), para o primeiro som sair logo; depois o resto, com rampa: cada trecho tem no máximo 1,3× as palavras
-//   do anterior (a geração do seguinte cabe na duração do atual), até voltar às peças fixas.
+//   8ª; no mínimo 3, a não ser que a frase acabe antes), para o primeiro som sair logo; depois o resto, com
+//   rampa: cada trecho tem no máximo 1,3× as palavras do anterior, até voltar às peças fixas. O narrador ainda
+//   limita o trecho ao que a geração alcança (`fit`, pelo RTF medido), nunca abaixo de 3 palavras.
 // - Silêncio agendado entre trechos: 150 ms entre frases, 300 ms entre blocos, nada dentro da frase.
 // - Cache LRU do PCM por `voz|rate|primeira-última`, com teto de ~32 MB.
+// - GenModel: quanto o Worker leva para gerar um trecho de d segundos (custo fixo + RTF × d, medido).
 import type { NeuralVoiceId, ReadingModel } from './types.ts';
 
 export const PIECE_MAX_WORDS = 14;
@@ -17,6 +19,8 @@ export const HEAD_WORDS = 6;
 /** A cabeça corta na primeira pontuação entre a 3ª e a 8ª palavra (contadas de 1). */
 export const HEAD_PUNCT_FROM = 3;
 export const HEAD_PUNCT_TO = 8;
+/** Trecho da rampa nunca menor que isto (o narrador pede menos quando a geração não alcança; abaixo disto, atrasa o começo). */
+export const MIN_CHUNK_WORDS = 3;
 /** Cada trecho tem no máximo tanto × as palavras do anterior. */
 export const RAMP = 1.3;
 export const SENTENCE_GAP_S = 0.15;
@@ -108,10 +112,16 @@ export class ChunkPlanner {
 
   /**
    * A cabeça a partir de `w` (começo ou salto sem áudio pronto): até a primeira pontuação entre a 3ª e a 8ª
-   * palavra; sem ela, 6 palavras. Dentro da peça; se o resto dela couber em 8 palavras, vai tudo.
+   * palavra; sem ela, 6 palavras. Dentro da peça; se o resto dela couber em 8 palavras, vai tudo. Com menos
+   * de 3 palavras na peça, entra na seguinte da mesma frase até 3 (a frase pode acabar antes: título curto).
    */
   head(w: number): WordRange {
     const piece = this.pieceOf(w);
+    if (piece.last - w + 1 < HEAD_PUNCT_FROM) {
+      // o resto da peça é curto demais: a cabeça entra na peça seguinte da mesma frase até 3 palavras
+      const sentenceLast = this.model.sentences[this.model.words[w].sentence]?.lastWord ?? piece.last;
+      return { first: w, last: Math.max(piece.last, Math.min(sentenceLast, w + HEAD_PUNCT_FROM - 1)) };
+    }
     if (piece.last - w + 1 <= HEAD_PUNCT_TO) return { first: w, last: piece.last };
     for (let k = HEAD_PUNCT_FROM; k <= HEAD_PUNCT_TO; k++) {
       const p = w + k - 1;
@@ -124,10 +134,13 @@ export class ChunkPlanner {
   /**
    * O trecho que começa em `w`, depois de um de `prevWords` palavras (a rampa): no máximo
    * max(6, ⌊1,3 × prevWords⌋) palavras, dentro da peça. Começando numa peça que cabe, é a peça (chave estável).
+   * `fit`: as palavras que a geração alcança antes do áudio à frente acabar; limita o trecho, mas nunca abaixo
+   * de MIN_CHUNK_WORDS.
    */
-  next(w: number, prevWords: number): WordRange {
+  next(w: number, prevWords: number, fit = Number.POSITIVE_INFINITY): WordRange {
     const piece = this.pieceOf(w);
-    const limit = Math.max(HEAD_WORDS, Math.floor(prevWords * RAMP));
+    const ramp = Math.max(HEAD_WORDS, Math.floor(prevWords * RAMP));
+    const limit = Math.min(ramp, Math.max(MIN_CHUNK_WORDS, Number.isFinite(fit) ? Math.floor(fit) : ramp));
     if (piece.last - w + 1 <= limit) return { first: w, last: piece.last };
     // corte na última pontuação boa da segunda metade do limite, se houver
     const end = w + limit - 1;
@@ -254,5 +267,65 @@ export class ChunkCache {
   clear(): void {
     this.map.clear();
     this.bytes = 0;
+  }
+}
+
+/** Custo fixo de cada run no Worker (fonemas, chamada do ORT) no começo: QA do N1, ~0,25 s no Kitten. */
+export const GEN_FIXED_PRIOR_S = 0.25;
+/** RTF (além do custo fixo) no começo: conservador, o do primeiro trecho com o motor frio no QA. */
+export const RTF_INITIAL = 1.4;
+/** Peso de cada trecho medido no GenModel. */
+export const GEN_ALPHA = 0.3;
+/** Abaixo desta variância das durações (s²) a reta não se sustenta: o custo fixo fica o inicial. */
+const GEN_MIN_VAR = 0.04;
+
+/**
+ * Tempo de geração de um trecho pela duração do áudio dele: g ≈ fixo + rtf × d, por regressão linear com
+ * média móvel (cada trecho pesa GEN_ALPHA). Começa com dois pontos imaginários da reta inicial (d = 1 e 3 s).
+ * O custo fixo importa: sem ele, trechos curtos parecem baratos, a rampa os mantém curtos e eles ficam caros.
+ */
+export class GenModel {
+  private md = 2;
+  private mg: number;
+  private mdd = 5;
+  private mdg: number;
+
+  constructor(fixed = GEN_FIXED_PRIOR_S, rtf = RTF_INITIAL) {
+    this.mg = fixed + rtf * 2;
+    this.mdg = (1 * (fixed + rtf) + 3 * (fixed + 3 * rtf)) / 2;
+  }
+
+  /** Um trecho medido: d segundos de áudio gerados em g segundos. Medida estranha não entra. */
+  update(d: number, g: number): void {
+    if (!(d > 0) || !(g > 0) || !Number.isFinite(d) || !Number.isFinite(g)) return;
+    const a = GEN_ALPHA;
+    this.md += a * (d - this.md);
+    this.mg += a * (g - this.mg);
+    this.mdd += a * (d * d - this.mdd);
+    this.mdg += a * (d * g - this.mdg);
+  }
+
+  /** RTF além do custo fixo (a inclinação da reta). */
+  get rtf(): number {
+    const v = this.mdd - this.md * this.md;
+    const slope = v >= GEN_MIN_VAR
+      ? (this.mdg - this.md * this.mg) / v
+      : (this.mg - GEN_FIXED_PRIOR_S) / this.md;
+    return Math.min(5, Math.max(0.3, slope));
+  }
+
+  /** Custo fixo de um run, em s. */
+  get fixed(): number {
+    return Math.min(1.5, Math.max(0, this.mg - this.rtf * this.md));
+  }
+
+  /** Geração estimada de um trecho de d segundos. */
+  estimate(d: number): number {
+    return this.fixed + this.rtf * d;
+  }
+
+  /** A maior duração cuja geração estimada cabe em `budget` segundos (negativa: nem um trecho vazio cabe). */
+  durationFor(budget: number): number {
+    return (budget - this.fixed) / this.rtf;
   }
 }

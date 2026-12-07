@@ -6,7 +6,7 @@ import { LIMITER_MAKEUP } from './ambience.ts';
 import { JUMP_DELAY_MS } from './narrator.ts';
 import { buildTestModel } from './narrator-test-helpers.ts';
 import {
-  COARSE_TICK_MS, MAX_IN_FLIGHT, NeuralNarrator, PAUSE_FADE_S, PREFETCH_S, RESUME_LEAD_S, START_LEAD_S,
+  COARSE_TICK_MS, MAX_IN_FLIGHT, MAX_START_DELAY_S, NeuralNarrator, PAUSE_FADE_S, PREFETCH_S, RESUME_LEAD_S, START_LEAD_S,
   type NeuralNarratorEvents, type TtsPort,
 } from './neural-narrator.ts';
 import type { ReadingModel, TtsRequest, TtsResponse, VoiceStatus } from './types.ts';
@@ -196,10 +196,14 @@ const PARA2 = ['Twelve thirteen fourteen fifteen.'];
 const MODEL = buildTestModel([PARA1, PARA2], 'en', true);
 const LAST = MODEL.words.length - 1;
 
-/** Toca do começo: carga, cabeça, e deixa o Worker responder tudo o que vier. */
+/**
+ * Toca do começo: carga, e o Worker responde tudo o que vier, o trecho seguinte antes da cabeça (assim o
+ * primeiro som não espera por ele e os tempos dos testes ficam os do START_LEAD_S).
+ */
 function startPlaying(h: ReturnType<typeof harness>): void {
   h.n.play();
   h.port.loaded();
+  for (const r of h.port.pending().reverse()) h.port.answer(r);
   h.port.answerAll();
 }
 
@@ -261,11 +265,26 @@ describe('contrato com a fachada', () => {
     assert.deepEqual(h.log.events, ['play true', 'status loading', 'wait true']);
     assert.equal(h.out.ensured, 1, 'contexto pedido dentro do play (gesto)');
     h.port.loaded();
-    h.port.answer();
-    assert.deepEqual(h.log.events.slice(3), ['status ready', 'stats 100 1.63', 'wait false']);
+    const [head, second] = h.port.pending();
+    h.port.answer(second);
+    h.port.answer(head);
+    assert.deepEqual(h.log.events.slice(3), ['status ready', 'stats 100 1.03', 'stats 100 1.63', 'wait false']);
     const src = h.ctx.sources[0];
-    assert.ok(Math.abs(src.startedAt! - (h.ctx.currentTime + START_LEAD_S)) < 1e-9);
+    // o terceiro trecho já foi pedido: o começo pode esperar um pouco por ele (ver o teste seguinte)
+    const delay = src.startedAt! - (h.ctx.currentTime + START_LEAD_S);
+    assert.ok(delay >= -1e-9 && delay <= MAX_START_DELAY_S, `atraso ${delay}`);
     assert.equal(src.offset, 0);
+  });
+
+  test('play frio com só a cabeça pronta: o primeiro som espera o que o trecho seguinte ainda leva, no máximo 2 s', () => {
+    const h = harness(MODEL);
+    h.n.play();
+    h.port.loaded();
+    h.port.answer();
+    const src = h.ctx.sources[0];
+    const delay = src.startedAt! - (h.ctx.currentTime + START_LEAD_S);
+    assert.ok(delay > 0.1 && delay <= MAX_START_DELAY_S, `atraso ${delay.toFixed(3)} s`);
+    assert.ok(h.log.events.includes('wait false'), 'a espera sai quando o som está agendado');
   });
 
   test('play com a cabeça em cache (preload): toca na hora, sem espera', () => {
@@ -601,6 +620,142 @@ describe('geração e falta de áudio', () => {
     const stats = h.log.events.filter((e) => e.startsWith('stats'));
     assert.equal(stats.length, h.port.synths().length);
     assert.match(stats[0], /^stats 100 \d+\.\d\d$/);
+  });
+});
+
+// ---------------------------------------------------------------- RTF alto: a rampa pelo RTF medido
+
+/**
+ * O Worker simulado: um pedido por vez, cada um levando `fixedS` + `rtf(k)` × a duração do áudio (k = 0 no
+ * primeiro, o do motor frio). Um pedido descartado por drop ainda ocupa o Worker até acabar (o run do ORT não para).
+ */
+function simulatedWorker(h: ReturnType<typeof harness>, rtf: (k: number) => number, fixedS = 0) {
+  const started = new Set<number>();
+  let running: { req: Synth; doneAt: number; genMs: number } | null = null;
+  let k = 0;
+  return (): void => {
+    if (running && h.perf >= running.doneAt - 1e-9) {
+      const { req, genMs } = running;
+      running = null;
+      h.port.answered.add(req.id);
+      if (req.id >= h.port.below) {
+        const a = fakeAudio(req) as Extract<TtsResponse, { type: 'audio' }>;
+        h.port.send({ ...a, genMs });
+      }
+    }
+    if (!running) {
+      const next = h.port.pending().find((r) => !started.has(r.id));
+      if (next) {
+        started.add(next.id);
+        const a = fakeAudio(next) as Extract<TtsResponse, { type: 'audio' }>;
+        const genMs = (fixedS + rtf(k++) * a.duration) * 1000;
+        running = { req: next, doneAt: h.perf + genMs, genMs };
+      }
+    }
+  };
+}
+
+/** Avança quadro a quadro com o Worker simulado; para no fim do artigo. */
+function runWith(h: ReturnType<typeof harness>, tick: () => void, ms: number): void {
+  for (let t = 0; t < ms && !h.log.events.includes('end'); t += FRAME_MS) {
+    tick();
+    h.advance(FRAME_MS);
+  }
+  tick();
+}
+
+/** As faltas de áudio (wait true) depois do primeiro som de cada leitura (o wait false que segue um comando). */
+function underrunsAfterStart(events: string[], from = 0): number {
+  let started = false;
+  let count = 0;
+  for (const e of events.slice(from)) {
+    if (e === 'wait false') started = true;
+    else if (e === 'wait true' && started) count++;
+  }
+  return count;
+}
+
+/** O som agendado é contínuo: entre um trecho e o seguinte, no máximo o silêncio entre blocos. */
+function assertNoHoles(h: ReturnType<typeof harness>, after = -Infinity): void {
+  const segs = h.ctx.sources
+    .filter((x) => x.startedAt !== null && x.buffer && x.stoppedAt === null && x.startedAt >= after)
+    .map((x) => ({ start: x.startedAt!, end: x.startedAt! + x.buffer!.duration - x.offset }))
+    .sort((a, b) => a.start - b.start);
+  for (let i = 1; i < segs.length; i++) {
+    const gap = segs[i].start - segs[i - 1].end;
+    // 1 ms de folga: o buffer falso tem amostras inteiras e a duração do trecho não
+    assert.ok(gap <= BLOCK_GAP_S + 1e-3, `buraco de ${(gap * 1000).toFixed(3)} ms antes do trecho ${i}`);
+  }
+}
+
+const TITLED = buildTestModel([
+  ['Quiet hours'],
+  ['The town woke slowly that morning, as it always did in the last weeks of autumn.', 'Smoke rose from the chimneys, and the baker opened his shutters with a sigh.'],
+  ['Down by the river, a small boat drifted past the old mill.', 'Nobody seemed to own it; nobody seemed to care.', 'It carried a red scarf, a tin cup, and a folded letter.'],
+], 'en', true);
+
+describe('RTF alto (o Worker perto do tempo real): sem falta de áudio no meio', () => {
+  const profiles: Array<[string, (k: number) => number, number?]> = [
+    ['1,4 no primeiro trecho, depois 1,0', (k) => (k === 0 ? 1.4 : 1.0)],
+    ['1,0 do começo ao fim', () => 1.0],
+    ['1,4 nos dois primeiros, depois 0,9', (k) => (k < 2 ? 1.4 : 0.9)],
+    ['0,25 s por run + 1,2 no primeiro, depois + 0,75 (o Kitten do QA)', (k) => (k === 0 ? 1.2 : 0.75), 0.25],
+  ];
+  for (const [name, rtf, fixedS] of profiles) {
+    test(`título curto e leitura até o fim, RTF ${name}: nenhuma falta depois do primeiro som`, () => {
+      const h = harness(TITLED);
+      const tick = simulatedWorker(h, rtf, fixedS);
+      h.n.play();
+      h.port.loaded();
+      runWith(h, tick, 90_000);
+      assert.ok(h.log.events.includes('end'), 'chegou ao fim');
+      assert.equal(underrunsAfterStart(h.log.events), 0, h.log.events.filter((e) => e.startsWith('wait')).join(' '));
+      assertNoHoles(h);
+      assert.ok(assertSync(h) > 40, 'a sincronia continua exata');
+      const first = h.ctx.sources[0].startedAt!;
+      assert.ok(first <= 1.4 * 1.5 + 2.1, `o primeiro som em ${first.toFixed(2)} s`);
+    });
+  }
+
+  test('troca de velocidade no meio, RTF 1,0: depois do som novo, nenhuma falta', () => {
+    const h = harness(TITLED);
+    const tick = simulatedWorker(h, (k) => (k === 0 ? 1.4 : 1.0));
+    h.n.play();
+    h.port.loaded();
+    runWith(h, tick, 9000);
+    const from = h.log.events.length;
+    const at = h.ctx.currentTime;
+    h.n.setRate(1.3);
+    runWith(h, tick, 90_000);
+    assert.ok(h.log.events.includes('end'));
+    assert.equal(underrunsAfterStart(h.log.events, from), 0, h.log.events.slice(from).filter((e) => e.startsWith('wait')).join(' '));
+    assertNoHoles(h, at);
+  });
+
+  test('salto para a última palavra de uma frase (cabeça de 1 palavra), RTF 1,0: o começo espera, o meio não fura', () => {
+    const h = harness(TITLED);
+    const tick = simulatedWorker(h, (k) => (k === 0 ? 1.4 : 1.0));
+    h.n.play();
+    h.port.loaded();
+    runWith(h, tick, 6000);
+    const target = TITLED.sentences[3].lastWord; // "mill." — a frase acaba nela
+    const from = h.log.events.length;
+    const at = h.ctx.currentTime;
+    h.n.jumpTo(target);
+    runWith(h, tick, 90_000);
+    assert.ok(h.log.events.includes('end'));
+    assert.equal(underrunsAfterStart(h.log.events, from), 0, h.log.events.slice(from).filter((e) => e.startsWith('wait')).join(' '));
+    assertNoHoles(h, at);
+    const head = h.port.synths().find((r) => r.text === 'mill.');
+    assert.ok(head, 'a cabeça é a palavra que sobra da frase');
+  });
+
+  test('a cabeça no fim de uma peça com a frase seguindo entra na peça seguinte até 3 palavras', () => {
+    const h = harness(TITLED);
+    h.n.jumpTo(TITLED.sentences[1].firstWord + 5); // "morning," fecha a primeira peça da frase longa
+    h.n.play();
+    h.port.loaded();
+    assert.equal(h.port.synths()[0].text, 'morning, as it');
   });
 });
 

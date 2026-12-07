@@ -44,7 +44,17 @@
 //   `currentTime`), com reserva em `currentTime − outputLatency`;
 // - um laço de requestAnimationFrame emite `onWord(k)` no primeiro quadro em que o ouvido passa desse
 //   instante (atraso < 1 quadro, nunca antes). Aba escondida: um setTimeout grosso só acompanha a posição.
-import { ChunkCache, ChunkPlanner, type CachedChunk, type WordRange } from './chunks.ts';
+//
+// Como o som não fura (a geração é sequencial no Worker e pode andar perto do tempo real):
+// - a geração de um trecho é estimada pelo GenModel (custo fixo por run + RTF × duração, medidos a cada
+//   trecho; começa conservador, 0,25 s + 1,4 ×, o do primeiro trecho com o motor frio), e a duração de um
+//   trecho pela duração média por palavra, também medida;
+// - o próximo trecho é do tamanho que a geração alcança antes de o áudio à frente acabar, com folga
+//   (`fit` do ChunkPlanner.next), nunca abaixo de 3 palavras; o plano ainda não pedido se refaz a cada pump;
+// - quando nem assim cabe (título de 2 palavras, cabeça de 1 palavra no fim da frase), o PRIMEIRO som da
+//   leitura atrasa o necessário para os trechos já pedidos chegarem a tempo: melhor esperar no começo do
+//   que furar no meio.
+import { ChunkCache, ChunkPlanner, GenModel, type CachedChunk, type WordRange } from './chunks.ts';
 import { JUMP_DELAY_MS } from './narrator.ts';
 import { VoiceChain, VoiceLevel, clampVolume } from './voice-level.ts';
 import type { AudioOutApi, NarratorCore, NarratorEvents, NeuralVoiceId, ReadingModel, TtsRequest, TtsResponse } from './types.ts';
@@ -114,8 +124,16 @@ export const PREFETCH_S = 12;
 export const MAX_IN_FLIGHT = 2;
 /** Laço grosso (aba escondida, ou quadros parados). */
 export const COARSE_TICK_MS = 250;
-/** Estimativa da duração de uma palavra a 1×, para a conta do adiantamento antes do áudio chegar. */
+/** Estimativa inicial da duração de uma palavra a 1× (depois, a média medida). */
 export const EST_WORD_S = 0.36;
+/** Peso da medida nova na média móvel da duração por palavra. */
+export const WORD_S_ALPHA = 0.3;
+/** O silêncio que o motor deixa nas bordas de cada trecho (Kitten: 50 ms antes, 80 ms depois). */
+export const CHUNK_PAD_S = 0.13;
+/** Folga entre a geração estimada de um trecho e o fim do áudio à frente. */
+export const FIT_MARGIN_S = 0.25;
+/** O primeiro som de uma leitura nunca atrasa mais que isto à espera dos trechos seguintes. */
+export const MAX_START_DELAY_S = 2;
 const TRACE_MAX = 50_000;
 
 interface Segment {
@@ -161,6 +179,8 @@ interface Session {
 interface Req extends WordRange {
   id: number;
   rate: number;
+  /** now() do envio. */
+  sentAt: number;
 }
 
 function messageOf(err: unknown): string {
@@ -234,6 +254,11 @@ export class NeuralNarrator implements NarratorCore {
   private coarseTimer: unknown = null;
   private jumpTimer: unknown = null;
   private lastPump = -Infinity;
+  /** Geração medida (custo fixo + RTF × duração) e duração por palavra a 1× (sem as bordas). */
+  private gen = new GenModel();
+  private wordS = EST_WORD_S;
+  /** now() da última resposta de síntese: o Worker começou o pedido seguinte ali (ou no envio, se depois). */
+  private lastReplyAt = -Infinity;
 
   constructor(model: ReadingModel, events: NeuralNarratorEvents, deps: NeuralNarratorDeps) {
     // Barato e mudo: nada de Worker, modelo, contexto ou evento aqui (contrato acima).
@@ -523,6 +548,12 @@ export class NeuralNarrator implements NarratorCore {
 
   private extend(s: Session): void {
     if (!this.isPlaying) return;
+    // o fim do plano ainda não pedido se refaz com o RTF de agora
+    while (s.items.length > 1) {
+      const t = s.items[s.items.length - 1];
+      if (t.entry || t.reqId !== null || t.seg || t.failed || t.skipped) break;
+      s.items.pop();
+    }
     const n = this.model.words.length;
     for (;;) {
       const last = s.items[s.items.length - 1];
@@ -537,21 +568,86 @@ export class NeuralNarrator implements NarratorCore {
       let req: Req | null = null;
       for (const r of this.requests.values()) if (r.rate === s.rate && r.first === start) req = r;
       if (req) s.items.push(this.item(req, start, null, req.id));
-      else s.items.push(this.item(this.planner.next(start, prevWords), start, null, null));
+      else s.items.push(this.item(this.planner.next(start, prevWords, this.wordsThatFit(s, start)), start, null, null));
     }
   }
 
   /** Segundos de áudio à frente do que se ouve: o agendado que falta, mais o planejado (estimado sem áudio). */
   private aheadSeconds(s: Session): number {
     const heard = this.ctx ? this.heard() : 0;
-    let total = 0;
+    // o agendado conta uma vez só, até o fim do último trecho (somar trecho a trecho contava o mesmo tempo várias vezes)
+    let total = s.cursor !== null ? Math.max(0, s.cursor - heard) : 0;
     for (const it of s.items) {
-      if (it.skipped) continue;
-      if (it.seg) total += Math.max(0, it.seg.end - heard);
-      else if (it.entry) total += it.entry.duration - this.offsetOf(it, it.entry);
-      else total += ((it.last - it.from + 1) * EST_WORD_S) / s.rate;
+      if (it.skipped || it.seg) continue;
+      if (it.entry) total += it.entry.duration - this.offsetOf(it, it.entry);
+      else total += this.durEst(it.last - it.from + 1, s.rate);
     }
     return total;
+  }
+
+  /** Duração estimada de um trecho de `words` palavras. */
+  private durEst(words: number, rate: number): number {
+    return CHUNK_PAD_S + (words * this.wordS) / rate;
+  }
+
+  /** Geração estimada de um trecho de `words` palavras, em s. */
+  private genEst(words: number, rate: number): number {
+    return this.gen.estimate(this.durEst(words, rate));
+  }
+
+  /**
+   * Simula o plano a partir de agora: quando o Worker termina o que falta gerar (`gen`, s) e quando acaba o
+   * áudio do último trecho (`audio`, s), com cada trecho tocando assim que o anterior acaba e ele está pronto.
+   * `from` (índice em s.items) e `audioAt` deixam simular só os seguintes a um trecho que começa em `audioAt`.
+   */
+  private simulate(s: Session, from = 0, audioAt: number | null = null, onlyRequested = false): { gen: number; audio: number | null; lastLast: number | null; worst: number } {
+    const nowS = this.now() / 1000;
+    const cursor = from === 0 && s.cursor !== null && this.ctx ? Math.max(0, s.cursor - this.ctx.currentTime) : null;
+    let audio = audioAt ?? cursor;
+    let gen = 0;
+    let lastLast = from === 0 ? s.lastLast : s.items[from - 1]?.last ?? s.lastLast;
+    let first = true;
+    /** O pior atraso de um trecho pronto depois da hora de tocar (positivo = buraco). */
+    let worst = Number.NEGATIVE_INFINITY;
+    for (let i = from; i < s.items.length; i++) {
+      const it = s.items[i];
+      if (it.seg || it.skipped || it.failed) continue;
+      if (onlyRequested && !it.entry && it.reqId === null) break;
+      let ready = 0;
+      let dur: number;
+      if (it.entry) {
+        dur = it.entry.duration - this.offsetOf(it, it.entry);
+      } else {
+        let g = this.genEst(it.last - it.first + 1, s.rate);
+        const r = it.reqId !== null ? this.requests.get(it.reqId) : undefined;
+        if (first && r) g = Math.max(0, g - (nowS - Math.max(r.sentAt, this.lastReplyAt) / 1000));
+        first = false;
+        gen += g;
+        ready = gen;
+        dur = this.durEst(it.last - it.from + 1, s.rate);
+      }
+      const gap = lastLast === null ? 0 : this.planner.gapBefore(lastLast, it.first);
+      const due = audio === null ? ready : audio + gap;
+      worst = Math.max(worst, ready - due);
+      audio = Math.max(due, ready) + dur;
+      lastLast = it.last;
+    }
+    return { gen, audio, lastLast, worst };
+  }
+
+  /** Quantas palavras o trecho que começa em `start` pode ter para a geração acabar antes do áudio à frente. */
+  private wordsThatFit(s: Session, start: number): number {
+    const sim = this.simulate(s);
+    const gap = sim.lastLast === null ? 0 : this.planner.gapBefore(sim.lastLast, start);
+    const budget = (sim.audio ?? sim.gen) + gap - sim.gen - FIT_MARGIN_S;
+    return ((this.gen.durationFor(budget) - CHUNK_PAD_S) * s.rate) / this.wordS;
+  }
+
+  /** Quanto o primeiro som da leitura (o trecho `index`) atrasa para os trechos já pedidos chegarem a tempo. */
+  private startDelay(s: Session, index: number, duration: number): number {
+    const sim = this.simulate(s, index + 1, duration, true);
+    if (!Number.isFinite(sim.worst)) return 0;
+    return Math.min(MAX_START_DELAY_S, Math.max(0, sim.worst + FIT_MARGIN_S));
   }
 
   private requestItems(s: Session): void {
@@ -562,7 +658,7 @@ export class NeuralNarrator implements NarratorCore {
       if (this.requests.size >= MAX_IN_FLIGHT) return;
       const id = this.nextId++;
       const { text, words } = this.planner.request(it);
-      this.requests.set(id, { id, first: it.first, last: it.last, rate: s.rate });
+      this.requests.set(id, { id, first: it.first, last: it.last, rate: s.rate, sentAt: this.now() });
       it.reqId = id;
       this.trace?.({ type: 'request', id, first: it.first, last: it.last, rate: s.rate, at: this.now() });
       port.post({ type: 'synth', id, text, words, rate: s.rate });
@@ -579,7 +675,8 @@ export class NeuralNarrator implements NarratorCore {
     const ctx = this.ctx;
     if (!this.isPlaying || !ctx || this.jumpTimer !== null || this.session !== s) return;
     let scheduled = false;
-    for (const it of s.items) {
+    for (let index = 0; index < s.items.length; index++) {
+      const it = s.items[index];
       if (it.seg || it.skipped) continue;
       if (it.failed || (it.entry && it.entry.pcm.length === 0)) {
         it.skipped = true;
@@ -591,8 +688,10 @@ export class NeuralNarrator implements NarratorCore {
       const chain = this.ensureChain(ctx);
       const gap = s.lastLast === null ? 0 : this.planner.gapBefore(s.lastLast, it.first);
       const earliest = ctx.currentTime + START_LEAD_S;
-      const when = s.cursor === null ? earliest : Math.max(s.cursor + gap, earliest);
       const offset = this.offsetOf(it, e);
+      const when = s.cursor === null
+        ? earliest + this.startDelay(s, index, e.duration - offset)
+        : Math.max(s.cursor + gap, earliest);
       const buffer = ctx.createBuffer(1, e.pcm.length, e.sampleRate);
       buffer.getChannelData(0).set(e.pcm);
       const source = ctx.createBufferSource();
@@ -693,6 +792,8 @@ export class NeuralNarrator implements NarratorCore {
       return;
     }
     this.requests.delete(msg.id);
+    this.lastReplyAt = this.now();
+    this.learn(msg.genMs, msg.duration, n, req.rate);
     const entry: CachedChunk = {
       voice: this.voice, rate: req.rate, first: req.first, last: req.last, pcm: msg.pcm, sampleRate: msg.sampleRate,
       starts: msg.starts, ends: msg.ends, duration: msg.duration, rms: msg.rms, peak: msg.peak,
@@ -713,10 +814,19 @@ export class NeuralNarrator implements NarratorCore {
     this.pump();
   }
 
+  /** Mede a geração (GenModel) e a duração por palavra a 1× (sem as bordas); medida estranha não entra. */
+  private learn(genMs: number, duration: number, words: number, rate: number): void {
+    if (!(duration > 0) || !Number.isFinite(duration)) return;
+    this.gen.update(duration, genMs / 1000);
+    const w = ((duration - CHUNK_PAD_S) * rate) / words;
+    if (Number.isFinite(w) && w > 0.05 && w < 2) this.wordS += WORD_S_ALPHA * (w - this.wordS);
+  }
+
   /** O trecho falhou: avisa a fachada e segue para o próximo (as palavras dele ficam sem som). */
   private onSynthError(id: number | null, message: string): void {
     if (id === null || !this.requests.has(id)) return;
     this.requests.delete(id);
+    this.lastReplyAt = this.now();
     const s = this.session;
     if (s) for (const it of s.items) if (it.reqId === id) { it.reqId = null; it.failed = true; }
     this.events.onEngineError?.('synth', message);
