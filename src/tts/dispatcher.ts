@@ -1,7 +1,8 @@
 // Despachante do Worker da voz: recebe os TtsRequest da página, roda um de cada vez (load e synth na ordem
-// em que chegaram) e responde com TtsResponse. `drop` é imediato: descarta os synth na fila com id abaixo
-// do limite e marca o que está rodando para que o resultado dele seja jogado fora (um run do ORT não se
-// interrompe). Puro e sem ORT: o worker.ts liga isto ao `self` e aos motores de verdade.
+// em que chegaram, cada um depois de uma volta ao laço de eventos) e responde com TtsResponse. `drop` é
+// imediato: descarta os synth na fila com id abaixo do limite e marca o que está rodando para que o
+// resultado dele seja jogado fora (um run do ORT não se interrompe). Puro e sem ORT: o worker.ts liga isto
+// ao `self` e aos motores de verdade.
 import type { NeuralVoiceId, TtsRequest, TtsResponse, TtsWordSpan } from '../core/types.ts';
 import type { TtsEngine } from './engine.ts';
 
@@ -16,6 +17,13 @@ export interface DispatcherDeps {
   /** navigator.hardwareConcurrency. */
   cores(): number;
   now(): number;
+  /**
+   * Devolve o controle ao laço de eventos antes de começar um job (padrão: setTimeout 0). Um run do ORT segura
+   * a thread do Worker e as mensagens se acumulam; se o job começasse na hora, dentro do handle da primeira
+   * delas, o `drop` logo atrás só seria lido depois de um run inteiro já descartado (medido no QA do N1: um
+   * salto para a frente esperava ~2 s a mais). Com a volta, todas as mensagens pendentes entram antes.
+   */
+  yieldTask?(): Promise<void>;
 }
 
 /** Teto de threads do ORT: acima de 4 o ganho do Kitten some e a memória cresce. */
@@ -59,11 +67,17 @@ export class TtsDispatcher {
   private engine: TtsEngine | null = null;
   private queue: Job[] = [];
   private running = false;
+  /** Um pump já foi marcado para depois da volta ao laço. */
+  private scheduled = false;
   /** synth com id abaixo disto é descartado (na fila ou ao terminar). */
   private below = Number.NEGATIVE_INFINITY;
 
   constructor(deps: DispatcherDeps) {
     this.deps = deps;
+  }
+
+  private yieldTask(): Promise<void> {
+    return this.deps.yieldTask ? this.deps.yieldTask() : new Promise((r) => setTimeout(r, 0));
   }
 
   handle(msg: TtsRequest): void {
@@ -74,9 +88,20 @@ export class TtsDispatcher {
       return;
     }
     if (msg.type === 'load' || msg.type === 'synth') {
+      // motor novo, ids novos: o limite do drop recomeça na ordem das mensagens (o load roda depois)
+      if (msg.type === 'load') this.below = Number.NEGATIVE_INFINITY;
       this.queue.push(msg);
-      void this.pump();
+      this.schedule();
     }
+  }
+
+  private schedule(): void {
+    if (this.running || this.scheduled) return;
+    this.scheduled = true;
+    void this.yieldTask().then(() => {
+      this.scheduled = false;
+      return this.pump();
+    });
   }
 
   private async pump(): Promise<void> {
@@ -86,6 +111,7 @@ export class TtsDispatcher {
       for (let job = this.queue.shift(); job; job = this.queue.shift()) {
         if (job.type === 'load') await this.load(job);
         else await this.synth(job);
+        if (this.queue.length) await this.yieldTask();
       }
     } finally {
       this.running = false;
@@ -96,7 +122,6 @@ export class TtsDispatcher {
     const t0 = this.deps.now();
     const old = this.engine;
     this.engine = null;
-    this.below = Number.NEGATIVE_INFINITY; // motor novo, ids novos: o limite do drop recomeça
     if (old) await old.release().catch(() => {});
     const root = packageRoot(job.base, this.deps.origin());
     if (root === null) {
