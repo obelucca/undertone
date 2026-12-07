@@ -6,7 +6,7 @@ import type { Article, ExtractResult, Message, MessageResult } from './types.ts'
 export const MAX_ARTICLES = 30;
 export const MAX_CONTENT_CHARS = 2_000_000;
 
-const MAX_URL_CHARS = 8_192;
+export const MAX_URL_CHARS = 8_192;
 const MAX_TITLE_CHARS = 5_000;
 const MAX_META_CHARS = 1_000;
 const MAX_LANG_CHARS = 64;
@@ -22,6 +22,7 @@ export const ARTICLE_GONE = 'Este artigo não está mais guardado. Abra de novo 
 export const TOO_BIG = 'Este artigo é grande demais para o Undertone guardar.';
 export const STORE_FAILED = 'Não consegui guardar o artigo. Tente de novo.';
 export const REJECTED = 'Mensagem recusada.';
+export const URL_TOO_LONG = 'O endereço desta página é longo demais para o Undertone.';
 
 /** Entrada da lista `articles`, da mais nova para a mais velha. A URL serve à troca do L6. */
 export interface ListEntry {
@@ -57,6 +58,24 @@ function isStringMax(x: unknown, max: number): x is string {
 
 function isNullableString(x: unknown, max: number): x is string | null {
   return x === null || isStringMax(x, max);
+}
+
+/**
+ * URL que o artigo leva, a partir do `location.href` da aba. O endereço é do site, e um
+ * `history.replaceState` o deixa do tamanho que ele quiser: acima de MAX_URL_CHARS, fica sem
+ * query e sem #hash; se nem assim cabe (caminho gigante) ou não é URL, null (quem chama recusa com
+ * URL_TOO_LONG).
+ */
+export function articleUrl(href: string): string | null {
+  if (href.length <= MAX_URL_CHARS) return href;
+  try {
+    const u = new URL(href);
+    u.search = '';
+    u.hash = '';
+    return u.href.length <= MAX_URL_CHARS ? u.href : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Formato de Article, URL http(s) e tamanhos dentro dos limites. */
@@ -174,12 +193,26 @@ function isQuotaError(err: unknown): boolean {
 }
 
 /**
+ * Fila das gravações: cada uma lê a lista, mexe e grava; duas ao mesmo tempo (dois atalhos, atalho e
+ * popup) leriam a mesma lista e a segunda apagaria a entrada da primeira, deixando `article:<id>`
+ * órfão. É só fila transitória do service worker: se ele cair, não há gravação pendente a perder.
+ */
+let storeQueue: Promise<unknown> = Promise.resolve();
+
+/**
  * Guarda com id novo (crypto.randomUUID) e savedAt de agora. A lista `articles` fica com no
  * máximo MAX_ARTICLES, da mais nova para a mais velha; a entrada antiga do mesmo URL sai (L6) e
  * toda entrada despejada leva junto a chave `article:<id>`. Erro de quota: despeja o mais antigo
- * e tenta de novo (L19); sem mais nada para despejar, a rejeição sobe.
+ * e tenta de novo (L19); sem mais nada para despejar, a rejeição sobe. Gravações em fila: uma por vez.
+ * Depois de gravar, apaga toda chave `article:*` que não está na lista (órfã de versão ou corrida antiga).
  */
-export async function storeArticle(a: Article, area?: Area): Promise<Article> {
+export function storeArticle(a: Article, area?: Area): Promise<Article> {
+  const run = storeQueue.then(() => storeArticleNow(a, area));
+  storeQueue = run.catch(() => undefined);
+  return run;
+}
+
+async function storeArticleNow(a: Article, area?: Area): Promise<Article> {
   const store = area ?? localArea();
   const stored: Article = { ...copyArticle(a), id: crypto.randomUUID(), savedAt: Date.now() };
   const current = readList((await store.get(LIST_KEY))[LIST_KEY]);
@@ -197,11 +230,30 @@ export async function storeArticle(a: Article, area?: Area): Promise<Article> {
     }
     try {
       await store.set({ [articleKey(stored.id)]: stored, [LIST_KEY]: list });
+      await sweepOrphans(store, list);
       return stored;
     } catch (err) {
       if (!isQuotaError(err) || list.length <= 1) throw err;
       evict.push(list.pop()!.id);
     }
+  }
+}
+
+/** Só os nomes das chaves: getKeys (Chrome 130+) não lê valores; get(null) lê tudo (≤ 30 artigos). */
+async function storedKeys(store: Area): Promise<string[]> {
+  const s = store as Area & { getKeys?: () => Promise<string[]> };
+  if (typeof s.getKeys === 'function') return s.getKeys();
+  return Object.keys(await store.get(null));
+}
+
+/** Apaga `article:*` fora da lista. Falha aqui não desfaz a gravação: o artigo já está guardado. */
+async function sweepOrphans(store: Area, list: ListEntry[]): Promise<void> {
+  try {
+    const keep = new Set(list.map((e) => articleKey(e.id)));
+    const orphans = (await storedKeys(store)).filter((k) => k.startsWith('article:') && !keep.has(k));
+    if (orphans.length > 0) await store.remove(orphans);
+  } catch {
+    // a próxima gravação tenta de novo
   }
 }
 

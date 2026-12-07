@@ -3,13 +3,18 @@
 //
 // O estado vive em globais do mundo isolado da extensão (o site não as vê) porque cada injeção é
 // um IIFE novo. `__undertoneListen` recebe uma Promise que SEMPRE resolve num ListenState: o
-// background a lê com uma segunda injeção, e o Chrome espera a Promise devolvida pela `func`.
+// background a lê (e apaga) com uma segunda injeção, e o Chrome espera a Promise devolvida pela `func`.
+//
+// O site não escreve nessas globais, mas um elemento dele com `id`/`name` igual aparece como
+// propriedade nomeada da Window também no mundo isolado (DOM clobbering): por isso se leem só com
+// Object.hasOwn, que não enxerga a cadeia de protótipos onde moram as propriedades nomeadas.
 import { mountReader } from './core/app.ts';
 import type { ReaderHandle } from './core/app.ts';
 import { extractArticle } from './core/extract.ts';
 import { fontFaceCss } from './core/fonts.ts';
-import { MAX_CONTENT_CHARS, TOO_BIG } from './core/library.ts';
+import { MAX_CONTENT_CHARS, TOO_BIG, URL_TOO_LONG, articleUrl } from './core/library.ts';
 import type { ListenState } from './core/library.ts';
+import { lockScroll } from './core/scroll-lock.ts';
 import type { Article, MessageResult } from './core/types.ts';
 
 interface Overlay {
@@ -28,15 +33,23 @@ const SEND_FAILED = 'Não consegui falar com o Undertone. Recarregue a página e
 const g = globalThis as UndertoneGlobals;
 g.__undertoneListen = run();
 
+/** Lê uma global nossa sem cair em propriedade nomeada do DOM do site. */
+function own<K extends keyof UndertoneGlobals>(name: K): UndertoneGlobals[K] | undefined {
+  return Object.hasOwn(globalThis, name) ? g[name] : undefined;
+}
+
 async function run(): Promise<ListenState> {
   try {
     // A checagem é síncrona: duas injeções seguidas não abrem dois leitores.
-    const existing = g.__undertoneOverlay;
+    const existing = own('__undertoneOverlay');
     if (existing) {
       existing.close();
       return { ok: true, state: 'closed' };
     }
-    const result = extractArticle(document, location.href);
+    // URL gigante (history.replaceState do site) vira só origem + caminho; nem assim cabendo, recusa.
+    const url = articleUrl(location.href);
+    if (url === null) return { ok: false, error: URL_TOO_LONG };
+    const result = extractArticle(document, url);
     if (!result.ok) return { ok: false, error: result.error };
     await openOverlay(result.article);
     return { ok: true, state: 'opened' };
@@ -48,7 +61,11 @@ async function run(): Promise<ListenState> {
 async function openOverlay(article: Article): Promise<void> {
   installFonts();
 
-  const host = document.createElement('undertone-reader');
+  // `div`, e não um nome de elemento próprio: se o site registrasse esse nome com
+  // customElements.define, o host nasceria custom element dele, e um attachInternals() no
+  // construtor entregaria o shadow root fechado (ElementInternals.shadowRoot) ao site.
+  const host = document.createElement('div');
+  host.setAttribute('data-undertone-reader', '');
   // Inline com !important: resiste a `*{}` e `body>*{display:none}` do site. O `all` corta a
   // herança de fonte, cor e entrelinha do site para dentro do shadow root.
   const hostStyle: Array<[string, string]> = [
@@ -64,7 +81,9 @@ async function openOverlay(article: Article): Promise<void> {
   for (const [prop, value] of hostStyle) host.style.setProperty(prop, value, 'important');
   const root = host.attachShadow({ mode: 'closed' });
 
-  const unlockScroll = lockScroll();
+  const unlockScroll = lockScroll(
+    [document.documentElement, document.body].filter((el): el is HTMLElement => el instanceof HTMLElement).map((el) => el.style),
+  );
   document.documentElement.appendChild(host);
 
   let handle: ReaderHandle | null = null;
@@ -77,7 +96,7 @@ async function openOverlay(article: Article): Promise<void> {
     if (!appDestroyed) handle?.destroy();
     host.remove();
     unlockScroll();
-    if (g.__undertoneOverlay === overlay) delete g.__undertoneOverlay;
+    if (own('__undertoneOverlay') === overlay) delete g.__undertoneOverlay;
   };
   const overlay: Overlay = { close: () => teardown(false) };
   g.__undertoneOverlay = overlay;
@@ -121,7 +140,7 @@ function toResult(x: unknown): MessageResult {
 
 /** @font-face mora no documento (o shadow root o ignora). Uma vez só por página. */
 function installFonts(): void {
-  if (g.__undertoneFonts) return;
+  if (own('__undertoneFonts') === true) return;
   const css = fontFaceCss(chrome.runtime.getURL('fonts/'));
   try {
     // Folha construída não passa pelo style-src da CSP do site.
@@ -135,21 +154,4 @@ function installFonts(): void {
     (document.head ?? document.documentElement).appendChild(style);
   }
   g.__undertoneFonts = true;
-}
-
-/** Trava o scroll de html e body; devolve a função que restaura o inline de antes. */
-function lockScroll(): () => void {
-  const els = [document.documentElement, document.body].filter((el): el is HTMLElement => el instanceof HTMLElement);
-  const saved = els.map((el) => ({
-    el,
-    value: el.style.getPropertyValue('overflow'),
-    priority: el.style.getPropertyPriority('overflow'),
-  }));
-  for (const el of els) el.style.setProperty('overflow', 'hidden', 'important');
-  return () => {
-    for (const s of saved) {
-      if (s.value) s.el.style.setProperty('overflow', s.value, s.priority);
-      else s.el.style.removeProperty('overflow');
-    }
-  };
 }

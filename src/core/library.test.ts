@@ -5,9 +5,11 @@ import {
   LIST_KEY,
   MAX_ARTICLES,
   MAX_CONTENT_CHARS,
+  MAX_URL_CHARS,
   NO_ARTICLE,
   TOO_BIG,
   articleKey,
+  articleUrl,
   injectionErrorMessage,
   isArticle,
   isReaderPage,
@@ -29,14 +31,26 @@ interface FakeArea {
   quotaFailures: number;
   /** Se definido, gravação de artigo falha por quota enquanto houver mais artigos que isto. */
   maxArticlesStored?: number;
+  /** Quantas vezes o storage foi lido por inteiro (get(null)). */
+  fullReads: number;
   area: chrome.storage.StorageArea;
 }
 
-function fakeArea(initial: Record<string, unknown> = {}): FakeArea {
-  const fake: FakeArea = { data: new Map(Object.entries(structuredClone(initial))), quotaFailures: 0, area: null! };
+/** `getKeys: false` simula Chrome anterior ao 130 (sem getKeys): a varredura cai no get(null). */
+function fakeArea(initial: Record<string, unknown> = {}, opts: { getKeys?: boolean } = {}): FakeArea {
+  const fake: FakeArea = {
+    data: new Map(Object.entries(structuredClone(initial))),
+    quotaFailures: 0,
+    fullReads: 0,
+    area: null!,
+  };
   const countArticles = () => [...fake.data.keys()].filter((k) => k.startsWith('article:')).length;
-  const area = {
-    async get(key: string) {
+  const area: Record<string, unknown> = {
+    async get(key: string | null) {
+      if (key === null) {
+        fake.fullReads++;
+        return Object.fromEntries([...fake.data].map(([k, v]) => [k, structuredClone(v)]));
+      }
       return fake.data.has(key) ? { [key]: structuredClone(fake.data.get(key)) } : {};
     },
     async set(items: Record<string, unknown>) {
@@ -56,6 +70,7 @@ function fakeArea(initial: Record<string, unknown> = {}): FakeArea {
       for (const k of Array.isArray(keys) ? keys : [keys]) fake.data.delete(k);
     },
   };
+  if (opts.getKeys !== false) area.getKeys = async () => [...fake.data.keys()];
   fake.area = area as unknown as chrome.storage.StorageArea;
   return fake;
 }
@@ -168,6 +183,84 @@ describe('storeArticle', () => {
     const fake = fakeArea({ [LIST_KEY]: 'lixo' });
     const a = await storeArticle(article(), fake.area);
     assert.deepEqual(list(fake), [{ id: a.id, url: a.url }]);
+  });
+});
+
+describe('storeArticle: fila e órfãos', () => {
+  it('duas gravações simultâneas: nenhuma se perde, nenhuma chave fica órfã', async () => {
+    const fake = fakeArea();
+    const [a, b] = await Promise.all([
+      storeArticle(article({ url: 'https://a.com/1' }), fake.area),
+      storeArticle(article({ url: 'https://a.com/2' }), fake.area),
+    ]);
+    assert.deepEqual(list(fake).map((e) => e.id), [b.id, a.id]);
+    assert.deepEqual(articleKeys(fake).sort(), [articleKey(a.id), articleKey(b.id)].sort());
+  });
+
+  it('rajada de 5 simultâneas, duas do mesmo URL: lista e chaves batem', async () => {
+    const fake = fakeArea();
+    const urls = ['https://a.com/1', 'https://a.com/2', 'https://a.com/1', 'https://a.com/3', 'https://a.com/4'];
+    const stored = await Promise.all(urls.map((url) => storeArticle(article({ url }), fake.area)));
+    const ids = list(fake).map((e) => e.id);
+    assert.deepEqual(ids, [stored[4]!.id, stored[3]!.id, stored[2]!.id, stored[1]!.id], 'a ordem é a da fila');
+    assert.deepEqual(articleKeys(fake).sort(), ids.map(articleKey).sort());
+  });
+
+  it('uma gravação que falha não trava a fila', async () => {
+    const fake = fakeArea();
+    let failNext = true;
+    const set = fake.area.set.bind(fake.area) as (items: Record<string, unknown>) => Promise<void>;
+    const area = {
+      ...fake.area,
+      set: async (items: Record<string, unknown>) => {
+        if (failNext) {
+          failNext = false;
+          throw new Error('falha qualquer');
+        }
+        return set(items);
+      },
+    } as unknown as chrome.storage.StorageArea;
+    const failing = storeArticle(article({ url: 'https://a.com/1' }), area);
+    const next = storeArticle(article({ url: 'https://a.com/2' }), area);
+    await assert.rejects(failing, /falha qualquer/);
+    const ok = await next;
+    assert.deepEqual(list(fake).map((e) => e.id), [ok.id]);
+    assert.deepEqual(articleKeys(fake), [articleKey(ok.id)]);
+  });
+
+  it('apaga article:* que não está na lista, e só eles', async () => {
+    const fake = fakeArea({ 'article:orfao': article({ id: 'orfao' }), settings: { theme: 'noite' }, positions: {} });
+    const a = await storeArticle(article(), fake.area);
+    assert.equal(fake.data.has('article:orfao'), false);
+    assert.ok(fake.data.has(articleKey(a.id)));
+    assert.ok(fake.data.has('settings'));
+    assert.ok(fake.data.has('positions'));
+    assert.equal(fake.fullReads, 0, 'com getKeys não lê os valores');
+  });
+
+  it('sem getKeys (Chrome < 130): a varredura usa get(null)', async () => {
+    const fake = fakeArea({ 'article:orfao': article({ id: 'orfao' }) }, { getKeys: false });
+    const a = await storeArticle(article(), fake.area);
+    assert.deepEqual(articleKeys(fake), [articleKey(a.id)]);
+    assert.equal(fake.fullReads, 1);
+  });
+});
+
+describe('articleUrl', () => {
+  it('URL normal passa inteira, com query e hash', () => {
+    assert.equal(articleUrl('https://a.com/p?q=1#x'), 'https://a.com/p?q=1#x');
+    const atLimit = 'https://a.com/?' + 'q'.repeat(MAX_URL_CHARS - 'https://a.com/?'.length);
+    assert.equal(articleUrl(atLimit), atLimit);
+  });
+
+  it('longa demais: sem query e sem hash', () => {
+    const huge = `https://a.com/post?${'x'.repeat(2_000_000)}#${'h'.repeat(100)}`;
+    assert.equal(articleUrl(huge), 'https://a.com/post');
+  });
+
+  it('caminho longo demais ou não URL: null', () => {
+    assert.equal(articleUrl(`https://a.com/${'p'.repeat(MAX_URL_CHARS)}?q=1`), null);
+    assert.equal(articleUrl('x'.repeat(MAX_URL_CHARS + 1)), null);
   });
 });
 

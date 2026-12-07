@@ -87,6 +87,9 @@ export function mergeSettings(saved: unknown): Settings {
 export interface StorageLike {
   get(key: string): Promise<Record<string, unknown>>;
   set(items: Record<string, unknown>): Promise<void>;
+  /** Opcionais: só a migração das chaves `pos:*` antigas usa. Sem eles, a migração é pulada. */
+  remove?(keys: string[]): Promise<void>;
+  keys?(): Promise<string[]>;
 }
 
 let storageOverride: StorageLike | null = null;
@@ -100,7 +103,13 @@ function storage(): StorageLike | null {
   if (storageOverride) return storageOverride;
   if (typeof chrome === 'undefined' || !chrome.storage?.local) return null;
   const local = chrome.storage.local;
-  return { get: (k) => local.get(k), set: (items) => local.set(items) };
+  return {
+    get: (k) => local.get(k),
+    set: (items) => local.set(items),
+    remove: (keys) => local.remove(keys),
+    // getKeys (Chrome 130+) não lê os valores; o get(null) de reserva lê tudo, mas roda uma vez só.
+    keys: async () => (typeof local.getKeys === 'function' ? local.getKeys() : Object.keys(await local.get(null))),
+  };
 }
 
 async function read(key: string): Promise<unknown> {
@@ -151,34 +160,73 @@ function writeSettings(): Promise<void> {
 
 // ---------------------------------------------------------------- posição
 
-/** Chave da posição: URL sem o #hash (L16). */
-export function positionKey(url: string): string {
+/**
+ * Todas as posições moram num objeto só, `positions`: `{ [urlSemHash]: { i, t } }`, com no máximo
+ * MAX_POSITIONS entradas (sai a de `t` mais antigo). URL é dado do site: sem teto, um
+ * `history.replaceState` com URL de megabytes enchia a quota e despejava a biblioteca.
+ */
+export const POSITIONS_KEY = 'positions';
+export const MAX_POSITIONS = 200;
+export const MAX_POSITION_URL_CHARS = 2048;
+/** Formato antigo (uma chave por URL), descartado na primeira gravação do formato novo. */
+const LEGACY_PREFIX = 'pos:';
+
+interface PositionEntry {
+  /** Índice da palavra. */
+  i: number;
+  /** Quando foi gravada (ms), para despejar a mais antiga. */
+  t: number;
+}
+
+/** Chave da posição: URL sem o #hash (L16), ou null se passa de MAX_POSITION_URL_CHARS (não grava nem lê). */
+export function positionKey(url: string): string | null {
   const i = url.indexOf('#');
-  return `pos:${i === -1 ? url : url.slice(0, i)}`;
+  const key = i === -1 ? url : url.slice(0, i);
+  return key.length > MAX_POSITION_URL_CHARS ? null : key;
 }
 
 const pendingPositions = new Map<string, number>();
 let positionTimer: ReturnType<typeof setTimeout> | null = null;
+/** Gravações de posição em fila: cada uma lê, mescla e grava o objeto; duas juntas perderiam uma. */
+let positionWrites: Promise<void> = Promise.resolve();
 
 function validIndex(v: unknown): number | null {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null;
 }
 
+/** O que está guardado, só com entradas de formato válido. null se não há objeto (formato novo ainda não gravado). */
+function readPositions(raw: unknown): Map<string, PositionEntry> | null {
+  if (!isRecord(raw)) return null;
+  const out = new Map<string, PositionEntry>();
+  for (const [key, e] of Object.entries(raw)) {
+    if (key.length > MAX_POSITION_URL_CHARS || !isRecord(e)) continue;
+    const i = validIndex(e.i);
+    if (i === null || typeof e.t !== 'number' || !Number.isFinite(e.t)) continue;
+    out.set(key, { i, t: e.t });
+  }
+  return out;
+}
+
 /** Índice salvo, ou null. Quem chama confere se cabe no artigo (L16). */
 export async function loadPosition(url: string): Promise<number | null> {
   const key = positionKey(url);
+  if (key === null) return null;
   if (pendingPositions.has(key)) return pendingPositions.get(key) ?? null;
-  return validIndex(await read(key));
+  await positionWrites; // uma gravação em andamento já saiu do pendente mas ainda não chegou ao storage
+  return readPositions(await read(POSITIONS_KEY))?.get(key)?.i ?? null;
 }
 
 /**
  * Agrupa por 1 s. A janela começa na primeira mudança e não reinicia: tocando sem parar (uma palavra a
  * cada ~0,3 s), um debounce que reiniciasse nunca gravaria; assim grava no máximo uma vez por segundo,
- * sempre o último índice.
+ * sempre o último índice. Posição 0 de URL sem entrada não grava (abrir e fechar sem tocar não deixa
+ * rastro); com entrada, grava (fim do artigo volta ao início).
  */
 export function savePosition(url: string, index: number): void {
   if (validIndex(index) === null) return;
-  pendingPositions.set(positionKey(url), index);
+  const key = positionKey(url);
+  if (key === null) return;
+  pendingPositions.set(key, index);
   if (positionTimer !== null) return;
   positionTimer = setTimeout(() => {
     positionTimer = null;
@@ -187,10 +235,48 @@ export function savePosition(url: string, index: number): void {
 }
 
 function writePositions(): Promise<void> {
-  if (pendingPositions.size === 0) return Promise.resolve();
-  const items = Object.fromEntries(pendingPositions);
-  pendingPositions.clear();
-  return write(items);
+  if (pendingPositions.size > 0) {
+    const batch = new Map(pendingPositions);
+    pendingPositions.clear();
+    positionWrites = positionWrites.then(() => persistPositions(batch));
+  }
+  return positionWrites;
+}
+
+/** Lê, mescla, poda e grava. Nunca rejeita (a fila seguiria travada). */
+async function persistPositions(batch: Map<string, number>): Promise<void> {
+  const st = storage();
+  if (!st) return;
+  let stored: Map<string, PositionEntry> | null;
+  try {
+    stored = readPositions((await st.get(POSITIONS_KEY))[POSITIONS_KEY]);
+  } catch {
+    return;
+  }
+  const firstTime = stored === null;
+  const entries = stored ?? new Map<string, PositionEntry>();
+  const now = Date.now();
+  let changed = firstTime; // a primeira gravação cria o objeto, que marca a migração como feita
+  for (const [key, i] of batch) {
+    if (i === 0 && !entries.has(key)) continue;
+    entries.set(key, { i, t: now });
+    changed = true;
+  }
+  if (changed) {
+    const kept = [...entries].sort((a, b) => b[1].t - a[1].t).slice(0, MAX_POSITIONS);
+    await write({ [POSITIONS_KEY]: Object.fromEntries(kept) });
+  }
+  if (firstTime) await dropLegacyPositions(st);
+}
+
+async function dropLegacyPositions(st: StorageLike): Promise<void> {
+  if (!st.keys || !st.remove) return;
+  try {
+    const legacy = (await st.keys()).filter((k) => k.startsWith(LEGACY_PREFIX));
+    if (legacy.length > 0) await st.remove(legacy);
+  } catch {
+    // Sobra do formato velho não atrapalha: ninguém mais lê `pos:*`. Só ocupa espaço.
+  }
 }
 
 /** Grava já o que está esperando o debounce (preferências e posições). */

@@ -21,5 +21,8 @@
       "description": "Abrir o artigo na tela do Undertone"
     }
   },
-  "web_accessible_resources": [{ "resources": ["fonts/*"], "matches": ["<all_urls>"] }]
+  "web_accessible_resources": [{ "resources": ["fonts/*"], "matches": ["<all_urls>"] }],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; img-src 'self' http: https: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+  }
 }
