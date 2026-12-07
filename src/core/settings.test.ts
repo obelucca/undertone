@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import {
-  DEFAULT_SETTINGS, RATES, flushPending, loadPosition, loadSettings, mergeSettings, nearestRate, positionKey,
-  savePosition, saveSettings, setStorage, type StorageLike,
+  DEFAULT_SETTINGS, MAX_POSITIONS, MAX_POSITION_URL_CHARS, POSITIONS_KEY, RATES, flushPending, loadPosition, loadSettings,
+  mergeSettings, nearestRate, positionKey, savePosition, saveSettings, setStorage, type StorageLike,
 } from './settings.ts';
 
-function fakeStorage(initial: Record<string, unknown> = {}): StorageLike & { data: Record<string, unknown>; writes: Record<string, unknown>[] } {
+type FakeStorage = StorageLike & { data: Record<string, unknown>; writes: Record<string, unknown>[]; removed: string[] };
+
+function fakeStorage(initial: Record<string, unknown> = {}): FakeStorage {
   const data: Record<string, unknown> = structuredClone(initial);
   const writes: Record<string, unknown>[] = [];
+  const removed: string[] = [];
   return {
     data,
     writes,
+    removed,
     async get(key) {
       return key in data ? { [key]: structuredClone(data[key]) } : {};
     },
@@ -18,8 +22,23 @@ function fakeStorage(initial: Record<string, unknown> = {}): StorageLike & { dat
       writes.push(structuredClone(items));
       Object.assign(data, structuredClone(items));
     },
+    async remove(keys) {
+      for (const k of keys) {
+        removed.push(k);
+        delete data[k];
+      }
+    },
+    async keys() {
+      return Object.keys(data);
+    },
   };
 }
+
+/** Deixa rodar a fila de gravação (várias Promises encadeadas); o setImmediate não é simulado. */
+const settle = (): Promise<void> => new Promise((r) => setImmediate(r));
+
+type Stored = Record<string, { i: number; t: number }>;
+const positions = (st: FakeStorage): Stored => st.data[POSITIONS_KEY] as Stored;
 
 describe('mergeSettings', () => {
   test('nada salvo → padrões da spec', () => {
@@ -94,8 +113,16 @@ describe('nearestRate', () => {
 
 describe('positionKey', () => {
   test('URL sem #hash (L16)', () => {
-    assert.equal(positionKey('https://ex.com/a?b=1#sec-2'), 'pos:https://ex.com/a?b=1');
-    assert.equal(positionKey('https://ex.com/a'), 'pos:https://ex.com/a');
+    assert.equal(positionKey('https://ex.com/a?b=1#sec-2'), 'https://ex.com/a?b=1');
+    assert.equal(positionKey('https://ex.com/a'), 'https://ex.com/a');
+  });
+
+  test(`mais de ${MAX_POSITION_URL_CHARS} caracteres sem o hash: null`, () => {
+    const base = 'https://ex.com/';
+    const atLimit = base + 'a'.repeat(MAX_POSITION_URL_CHARS - base.length);
+    assert.equal(positionKey(atLimit), atLimit);
+    assert.equal(positionKey(atLimit + 'a'), null);
+    assert.equal(positionKey(`${atLimit}#${'h'.repeat(10_000)}`), atLimit, 'o hash não conta');
   });
 });
 
@@ -143,28 +170,41 @@ describe('gravação com debounce', () => {
     savePosition('https://ex.com/a', 11);
     mock.timers.tick(400);
     savePosition('https://ex.com/a', 12);
-    await Promise.resolve();
+    await settle();
     assert.equal(st.writes.length, 0);
     mock.timers.tick(200); // 1 s desde a primeira
-    await Promise.resolve();
-    assert.deepEqual(st.writes, [{ 'pos:https://ex.com/a': 12 }]);
+    await settle();
+    assert.equal(st.writes.length, 1);
+    assert.deepEqual(Object.keys(positions(st)), ['https://ex.com/a'], 'o hash não entra na chave');
+    assert.equal(positions(st)['https://ex.com/a']!.i, 12);
     savePosition('https://ex.com/a', 13);
     mock.timers.tick(1000);
-    await Promise.resolve();
+    await settle();
     assert.equal(st.writes.length, 2);
-    assert.equal(st.data['pos:https://ex.com/a'], 13);
+    assert.equal(positions(st)['https://ex.com/a']!.i, 13);
   });
 
   test('flushPending grava na hora o que espera, e cancela o timer', async () => {
     saveSettings({ ...DEFAULT_SETTINGS, font: 'georgia' });
     savePosition('https://ex.com/b', 99);
     await flushPending();
-    assert.equal(st.data['pos:https://ex.com/b'], 99);
+    assert.equal(positions(st)['https://ex.com/b']!.i, 99);
     assert.equal((st.data.settings as { font: string }).font, 'georgia');
     const n = st.writes.length;
     mock.timers.tick(2000);
-    await Promise.resolve();
+    await settle();
     assert.equal(st.writes.length, n, 'nada é gravado duas vezes');
+  });
+
+  test('tudo num objeto só, sem chave por URL', async () => {
+    savePosition('https://ex.com/a', 4);
+    savePosition('https://ex.com/b', 7);
+    await flushPending();
+    assert.deepEqual(Object.keys(st.data), [POSITIONS_KEY]);
+    const p = positions(st);
+    assert.deepEqual(Object.keys(p).sort(), ['https://ex.com/a', 'https://ex.com/b']);
+    assert.equal(p['https://ex.com/a']!.i, 4);
+    assert.equal(typeof p['https://ex.com/a']!.t, 'number');
   });
 
   test('loadPosition: pendente, salvo, ausente e inválido', async () => {
@@ -173,12 +213,119 @@ describe('gravação com debounce', () => {
     await flushPending();
     assert.equal(await loadPosition('https://ex.com/c'), 5);
     assert.equal(await loadPosition('https://ex.com/nada'), null);
-    st.data['pos:https://ex.com/d'] = -3;
-    st.data['pos:https://ex.com/e'] = 'x';
-    st.data['pos:https://ex.com/f'] = 1.5;
-    assert.equal(await loadPosition('https://ex.com/d'), null);
-    assert.equal(await loadPosition('https://ex.com/e'), null);
-    assert.equal(await loadPosition('https://ex.com/f'), null);
+    st.data[POSITIONS_KEY] = {
+      ...positions(st),
+      'https://ex.com/d': { i: -3, t: 1 },
+      'https://ex.com/e': { i: 'x', t: 1 },
+      'https://ex.com/f': { i: 1.5, t: 1 },
+      'https://ex.com/g': 4,
+      'https://ex.com/h': { i: 2 },
+    };
+    for (const u of ['d', 'e', 'f', 'g', 'h']) assert.equal(await loadPosition(`https://ex.com/${u}`), null, u);
+    assert.equal(await loadPosition('https://ex.com/c'), 5, 'entrada boa ao lado de lixo continua valendo');
+    st.data[POSITIONS_KEY] = 'lixo';
+    assert.equal(await loadPosition('https://ex.com/c'), null);
+  });
+
+  test('loadPosition espera a gravação em andamento', async () => {
+    savePosition('https://ex.com/w', 8);
+    const flushing = flushPending(); // o pendente já saiu, o storage ainda não recebeu
+    assert.equal(await loadPosition('https://ex.com/w'), 8);
+    await flushing;
+  });
+
+  test(`no máximo ${MAX_POSITIONS} entradas: despeja as de t mais antigo`, async () => {
+    const old: Stored = {};
+    for (let n = 0; n < MAX_POSITIONS; n++) old[`https://ex.com/${n}`] = { i: 1, t: 1_000 + n };
+    st.data[POSITIONS_KEY] = old;
+    savePosition('https://ex.com/novo-1', 3);
+    savePosition('https://ex.com/novo-2', 3);
+    await flushPending();
+    const p = positions(st);
+    assert.equal(Object.keys(p).length, MAX_POSITIONS);
+    assert.equal(p['https://ex.com/0'], undefined, 'a mais antiga saiu');
+    assert.equal(p['https://ex.com/1'], undefined, 'a segunda mais antiga saiu');
+    assert.ok(p['https://ex.com/2']);
+    assert.equal(p['https://ex.com/novo-1']!.i, 3);
+    assert.equal(p['https://ex.com/novo-2']!.i, 3);
+  });
+
+  test('regravar uma URL renova o t dela (não é despejada por ser velha)', async () => {
+    const old: Stored = {};
+    for (let n = 0; n < MAX_POSITIONS; n++) old[`https://ex.com/${n}`] = { i: 1, t: 1_000 + n };
+    st.data[POSITIONS_KEY] = old;
+    savePosition('https://ex.com/0', 9); // a mais antiga volta a ser lida
+    savePosition('https://ex.com/novo', 2);
+    await flushPending();
+    const p = positions(st);
+    assert.equal(p['https://ex.com/0']!.i, 9);
+    assert.equal(p['https://ex.com/1'], undefined);
+    assert.equal(Object.keys(p).length, MAX_POSITIONS);
+  });
+
+  test('URL longa demais não grava nem lê', async () => {
+    const long = 'https://ex.com/' + 'a'.repeat(MAX_POSITION_URL_CHARS);
+    savePosition(long, 7);
+    assert.equal(await loadPosition(long), null, 'nem do pendente');
+    await flushPending();
+    assert.equal(st.writes.length, 0);
+    st.data[POSITIONS_KEY] = { [long]: { i: 7, t: 1 } }; // gravado por outra versão
+    assert.equal(await loadPosition(long), null);
+    savePosition('https://ex.com/curta', 1);
+    await flushPending();
+    assert.equal(positions(st)[long], undefined, 'e sai na próxima gravação');
+  });
+
+  test('posição 0 sem entrada não grava (abrir e fechar não deixa rastro)', async () => {
+    st.data[POSITIONS_KEY] = {};
+    savePosition('https://ex.com/z', 0);
+    await flushPending();
+    assert.equal(st.writes.length, 0);
+    assert.deepEqual(positions(st), {});
+    assert.equal(await loadPosition('https://ex.com/z'), null);
+  });
+
+  test('posição 0 com entrada grava 0 (fim do artigo volta ao início)', async () => {
+    st.data[POSITIONS_KEY] = { 'https://ex.com/z': { i: 40, t: 1 } };
+    savePosition('https://ex.com/z', 0);
+    await flushPending();
+    assert.equal(positions(st)['https://ex.com/z']!.i, 0);
+    assert.equal(await loadPosition('https://ex.com/z'), 0);
+  });
+
+  test('0 depois de um índice na mesma janela, sem entrada guardada: não grava', async () => {
+    st.data[POSITIONS_KEY] = {};
+    savePosition('https://ex.com/y', 5);
+    savePosition('https://ex.com/y', 0);
+    await flushPending();
+    assert.equal(st.writes.length, 0);
+  });
+
+  test('migração: a primeira gravação cria o objeto e apaga as chaves pos:* antigas', async () => {
+    st.data['pos:https://ex.com/velho'] = 12;
+    st.data['pos:' + 'x'.repeat(100_000)] = 3;
+    st.data.settings = { theme: 'noite' };
+    st.data['article:abc'] = { title: 'fica' };
+    assert.equal(await loadPosition('https://ex.com/velho'), null, 'formato antigo é descartado, não migrado');
+    savePosition('https://ex.com/novo', 2);
+    await flushPending();
+    assert.deepEqual(Object.keys(st.data).sort(), ['article:abc', POSITIONS_KEY, 'settings']);
+    assert.equal(st.removed.length, 2);
+    // Já migrado: a varredura não roda de novo.
+    st.data['pos:https://ex.com/tardio'] = 1;
+    savePosition('https://ex.com/novo', 3);
+    await flushPending();
+    assert.equal(st.removed.length, 2);
+  });
+
+  test('migração também quando só havia posição 0 (cria o objeto vazio, uma vez)', async () => {
+    st.data['pos:https://ex.com/velho'] = 12;
+    savePosition('https://ex.com/a', 0);
+    await flushPending();
+    assert.deepEqual(st.data, { [POSITIONS_KEY]: {} });
+    savePosition('https://ex.com/b', 0);
+    await flushPending();
+    assert.equal(st.writes.length, 1, 'a segunda abertura sem tocar não grava');
   });
 
   test('erro do storage não derruba', async () => {

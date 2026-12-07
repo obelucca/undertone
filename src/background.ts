@@ -96,7 +96,10 @@ async function saveAndOpen(article: Article): Promise<MessageResult> {
 
 /**
  * executeScript({files}) não devolve o valor do IIFE: o arquivo grava numa global do mundo
- * isolado e uma segunda injeção a lê. A global é zerada antes para não sobrar resultado velho.
+ * isolado e uma segunda injeção a lê. A global é zerada antes para não sobrar resultado velho, e a
+ * leitura a apaga: o artigo (até 2 MB) não fica preso no mundo isolado da aba depois de lido.
+ * Lê só propriedade própria: `<img name="__undertoneExtract">` do site aparece como propriedade
+ * nomeada da Window (DOM clobbering) e seria devolvido no lugar de nada.
  * As `func` são serializadas: só usam os próprios argumentos.
  */
 async function injectAndRead(tabId: number, file: string, globalName: string): Promise<unknown> {
@@ -112,7 +115,13 @@ async function injectAndRead(tabId: number, file: string, globalName: string): P
   const [first] = await chrome.scripting.executeScript({
     target,
     // Se a global for Promise (content.js), o Chrome espera ela resolver.
-    func: (name: string) => (globalThis as Record<string, unknown>)[name] ?? null,
+    func: (name: string) => {
+      const scope = globalThis as Record<string, unknown>;
+      if (!Object.hasOwn(scope, name)) return null;
+      const value = scope[name];
+      delete scope[name];
+      return value ?? null;
+    },
     args: [globalName],
   });
   return first?.result ?? null;
