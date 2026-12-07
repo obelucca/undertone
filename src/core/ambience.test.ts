@@ -340,6 +340,18 @@ test('Ambience: som que não carrega fica indisponível; escolher de novo tenta 
   a.destroy();
 });
 
+test('Ambience: som indisponível escolhido antes do start busca uma vez só no primeiro gesto (QA)', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const io = fakeIo(['riacho']);
+  const a = new Ambience(io.opts);
+  a.setSound('riacho'); // sem contexto: pré-aquecimento agendado em ocioso
+  await a.start(); // o gesto: build → startVoice busca na hora
+  await flush();
+  assert.equal(a.status('riacho'), 'error');
+  assert.deepEqual(io.fetched, ['riacho'], 'o agendado foi cancelado: nada de segunda busca');
+  a.destroy();
+});
+
 test('Ambience: trocar antes da carga não cria fonte do velho; ir e voltar cria uma só', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const io = fakeIo();

@@ -176,8 +176,11 @@ export const READER_CSS = `
 .ut-drawer .ut-theme{height:60px;border-radius:16px;border:1px solid var(--isl-line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;line-height:1.2;text-align:center}
 .ut-drawer .ut-theme-aa{display:block;font-family:'Undertone Literata',Georgia,serif;font-size:16px;font-weight:400;line-height:1.1}
 .ut-drawer .ut-theme-name{display:block;text-align:center}
-.ut-drawer .ut-theme:hover{box-shadow:0 0 0 2px var(--isl-line)}
+.ut-drawer .ut-theme:hover{box-shadow:0 0 0 2px var(--isl-muted)}
 .ut-drawer .ut-theme[aria-pressed="true"],.ut-drawer .ut-theme[aria-pressed="true"]:hover{box-shadow:0 0 0 2px var(--isl-accent)}
+.ut-drawer .ut-theme[aria-pressed="true"] .ut-theme-name{font-weight:600}
+/* Foco distinto do escolhido: anel claro e mais afastado (o escolhido é o anel accent colado ao tile). */
+.ut-drawer .ut-theme:focus-visible{outline-color:var(--isl-text);outline-offset:4px}
 .ut-drawer .ut-fonts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%}
 .ut-drawer .ut-font{height:38px;border-radius:19px;background:var(--isl-raised);font-size:14px;text-align:center;justify-content:center;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ut-drawer .ut-ranges{width:100%;display:flex;flex-direction:column;gap:10px}

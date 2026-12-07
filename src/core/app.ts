@@ -519,7 +519,11 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     };
   };
   const px = (v: number): string => `${v} px`;
-  const decimal = (v: number): string => String(Math.round(v * 100) / 100).replace('.', ',');
+  /** Pelo menos uma casa: "2,0", "1,75", "1,7". */
+  const decimal = (v: number): string => {
+    const r = Math.round(v * 100) / 100;
+    return r.toFixed(Number.isInteger(Math.round(r * 100) / 10) ? 1 : 2).replace('.', ',');
+  };
   const percent = (v: number): string => `${v}%`;
   const sizeRange = rangeInput('Tamanho do texto', SIZE_RANGE, settings.size, px, (v) => update({ size: v }, true));
   const lhRange = rangeInput('Entrelinha', LINE_HEIGHT_RANGE, settings.lineHeight, decimal, (v) => update({ lineHeight: v }, true));
@@ -562,6 +566,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   const voiceVolumeRange = rangeInput('Volume da voz', { min: 0, max: 100, step: 1 }, settings.voiceVolume, percent, (v) => {
     narrator.setVolume(v / 100);
     update({ voiceVolume: v });
+    ambience.duck(narrator.playing && v > 0); // voz muda não abaixa o fundo
   }, 'voz');
   voiceVolumeRange.label.classList.add('ut-voice-volume');
 
@@ -584,7 +589,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     const next = settings.sound === id ? null : id;
     ambience.setSound(next);
     update({ sound: next });
-    ensureAudio(); // síncrono: o clique é o gesto que destrava o áudio
+    if (next) ensureAudio(); // síncrono: o clique é o gesto que destrava o áudio (desligar não cria o contexto)
   }
 
   /** Estado de carga de cada som (onStatus do Ambience): "indisponível", "carregando" e o rótulo do botão da ilha. */
@@ -733,7 +738,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     onPlayState(isPlaying) {
       if (destroyed) return;
       updatePlay(isPlaying);
-      ambience.duck(isPlaying);
+      ambience.duck(isPlaying && settings.voiceVolume > 0); // voz em 0% não abaixa o fundo
     },
     onEnd() {
       if (destroyed) return;
@@ -767,7 +772,8 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     if (destroyed) return;
     soundStatus[id] = status;
     renderSounds();
-    if (status === 'error') notice(`Não consegui carregar o som ${soundName(id)}.`);
+    // O aviso é só do som escolhido: o erro de um que a pessoa já trocou fica no "indisponível" do bloco.
+    if (status === 'error' && id === settings.sound) notice(`Não consegui carregar o som ${soundName(id)}.`);
   }
 
   /** Carregando (aria-busy + ponto), indisponível (texto no bloco) e o botão da ilha. */

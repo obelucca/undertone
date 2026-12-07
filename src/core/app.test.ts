@@ -1979,3 +1979,125 @@ describe('volumes na aba Som (F9)', () => {
     await done();
   });
 });
+
+describe('correções do F9 (revisão e QA)', () => {
+  const css = READER_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = (sel: string): string => {
+    const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|\\})\\s*${esc}\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+  };
+  async function mountWith(settings: Record<string, unknown> | null) {
+    await flushPending();
+    saved.delete('settings');
+    if (settings) saved.set('settings', settings);
+    const host = dom.document.createElement('div');
+    dom.document.body.appendChild(host);
+    const h = await mountReader(host, article(['One two three.']));
+    const q = (sel: string) => host.querySelector(sel) as HTMLElement;
+    return { host, q, done: async () => { h.destroy(); host.remove(); await flushPending(); saved.delete('settings'); } };
+  }
+  const input = (node: HTMLElement, v: number) => {
+    const i = node.querySelector('input') as HTMLInputElement;
+    i.value = String(v);
+    i.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  };
+
+  test('tile de tema: foco (anel claro, afastado 4 px) distinto do escolhido (anel accent colado); hover --isl-muted', () => {
+    const focus = rule('.ut-drawer .ut-theme:focus-visible');
+    assert.match(focus, /outline-color:var\(--isl-text\)/);
+    assert.match(focus, /outline-offset:4px/);
+    assert.doesNotMatch(focus, /isl-accent/, 'o accent é do escolhido');
+    assert.match(rule('.ut-drawer .ut-theme[aria-pressed="true"],.ut-drawer .ut-theme[aria-pressed="true"]:hover'), /box-shadow:0 0 0 2px var\(--isl-accent\)/);
+    assert.match(rule('.ut-drawer .ut-theme[aria-pressed="true"] .ut-theme-name'), /font-weight:600/);
+    assert.match(rule('.ut-drawer .ut-theme:hover'), /box-shadow:0 0 0 2px var\(--isl-muted\)/);
+    // o anel de foco (offset 4, 2 px) começa depois do anel do escolhido (0 a 2 px): não viram uma faixa só
+    const ring = Number(/0 0 0 (\d+)px/.exec(rule('.ut-drawer .ut-theme[aria-pressed="true"],.ut-drawer .ut-theme[aria-pressed="true"]:hover'))![1]);
+    assert.ok(4 > ring);
+  });
+
+  test('entrelinha com pelo menos uma casa: "2,0", "1,75", "1,7" (valor e aria-valuetext)', async () => {
+    const { host, done } = await mountWith(null);
+    const lh = [...host.querySelectorAll('#ut-panel-look .ut-range')].find((l) => l.querySelector('.ut-range-label')?.textContent === 'Entrelinha') as HTMLElement;
+    const shown = () => [lh.querySelector('.ut-range-value')?.textContent, lh.querySelector('input')?.getAttribute('aria-valuetext')];
+    assert.deepEqual(shown(), ['1,7', '1,7']);
+    input(lh, 2);
+    assert.deepEqual(shown(), ['2,0', '2,0']);
+    input(lh, 1.75);
+    assert.deepEqual(shown(), ['1,75', '1,75']);
+    input(lh, 1.4000000000000001);
+    assert.deepEqual(shown(), ['1,4', '1,4']);
+    await done();
+  });
+
+  test('desligar o som escolhido não cria o AudioContext', async () => {
+    const log: string[] = [];
+    const undo = spyOn(Ambience.prototype, 'start', () => (log.push('start'), Promise.resolve()));
+    try {
+      const { q, done } = await mountWith({ sound: 'chuva' });
+      click(q('.ut-sound-toggle[data-id=chuva]'));
+      assert.equal(q('.ut-sound-toggle[data-id=chuva]').getAttribute('aria-pressed'), 'false');
+      assert.deepEqual(log, [], 'sem start');
+      click(q('.ut-sound-toggle[data-id=vento]'));
+      assert.deepEqual(log, ['start'], 'ligar outro, sim');
+      await done();
+    } finally {
+      undo();
+    }
+  });
+
+  test('erro de um som que já foi trocado: "indisponível" no bloco, mas sem aviso', async () => {
+    const g = globalThis as unknown as { chrome?: unknown; fetch: unknown };
+    const oldChrome = g.chrome;
+    const oldFetch = g.fetch;
+    const pending = new Map<string, (r: Response) => void>();
+    g.chrome = { runtime: { getURL: (p: string) => `chrome-extension://teste/${p}` } };
+    g.fetch = (url: string) => new Promise<Response>((r) => pending.set(url.replace(/^.*\//, ''), r));
+    try {
+      const { q, done } = await mountWith(null);
+      click(q('.ut-sound-toggle[data-id=riacho]'));
+      await new Promise((r) => setTimeout(r, 30)); // o aquecimento começou a buscar o riacho
+      assert.ok(pending.has('riacho.opus'));
+      click(q('.ut-sound-toggle[data-id=vento]')); // troca antes de a falha chegar
+      await new Promise((r) => setTimeout(r, 30));
+      pending.get('riacho.opus')!(new Response(null, { status: 404 }));
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(q('.ut-sound-toggle[data-id=riacho] .ut-sound-state').textContent, 'indisponível');
+      assert.doesNotMatch(q('.ut-notice').textContent ?? '', /som/, 'sem aviso de um som que não é o escolhido');
+      pending.get('vento.opus')!(new Response(null, { status: 404 }));
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(q('.ut-notice').textContent, 'Não consegui carregar o som Vento.', 'o do escolhido avisa');
+      await done();
+    } finally {
+      g.chrome = oldChrome;
+      g.fetch = oldFetch;
+    }
+  });
+
+  test('voz em 0% não abaixa o fundo; mexer no volume da voz tocando reaplica o ducking', async () => {
+    const ducks: boolean[] = [];
+    const undos = [
+      spyOn(Narrator.prototype, 'toggle', (_o, self) => {
+        const n = self as unknown as { playing: boolean; events: { onPlayState(p: boolean): void } };
+        n.playing = !n.playing;
+        n.events.onPlayState(n.playing);
+      }),
+      spyOn(Ambience.prototype, 'duck', (_o, _s, args) => void ducks.push(args[0] as boolean)),
+      spyOn(Ambience.prototype, 'start', () => Promise.resolve()),
+    ];
+    try {
+      const { q, done } = await mountWith({ voiceVolume: 0 });
+      click(q('.ut-play'));
+      assert.deepEqual(ducks, [false], 'tocando com a voz muda: fundo cheio');
+      input(q('.ut-voice-volume'), 60);
+      assert.deepEqual(ducks, [false, true], 'a voz voltou: abaixa');
+      input(q('.ut-voice-volume'), 0);
+      assert.deepEqual(ducks, [false, true, false]);
+      click(q('.ut-play')); // pausa
+      input(q('.ut-voice-volume'), 80);
+      assert.deepEqual(ducks.slice(-2), [false, false], 'pausado nunca abaixa');
+      await done();
+    } finally {
+      for (const u of undos) u();
+    }
+  });
+});

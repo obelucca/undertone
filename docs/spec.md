@@ -262,8 +262,9 @@ som) e `ambientVolume` (o volume geral). Na leitura:
   riacho, floresta), não a ordem em que foram salvas; `on` precisa ser `true`. Camada que não existe mais
   (os ruídos `marrom` e `rosa`, que saíram na F6) não conta: só ruído ligado vira "sem som".
 - Sem `soundVolume` válido: a posição que soa igual a camada × geral salvos, `round(100 × √(camada/100 ×
-  geral/100))` (`legacySoundVolume`), com a camada da que ficou (ou 55, se nenhuma estava ligada) e o geral
-  salvo (ou 60). Nada salvo dá 57, o padrão; 100 × 100 dá 100; geral 0 dá 0.
+  geral/100))` (`legacySoundVolume`), com a camada **do som que ficou** (o `sound` novo, se válido, ou a
+  primeira ligada; nunca a de outro som; 55 se ele não tem camada salva ou se não há som) e o geral salvo
+  (ou 60). Nada salvo dá 57, o padrão; 100 × 100 dá 100; geral 0 dá 0.
 - `voiceVolume` ausente entra com 100. `layers` e `ambientVolume` não voltam: a próxima gravação já sai no
   formato novo.
 Posição por URL num objeto só, `positions` = `{ [urlSemHash]: { i, t } }`, com no máximo 200 entradas
@@ -370,7 +371,8 @@ variável de tema (testado).
   (com 2 px do cartão entre os dois). Regras para `::-webkit-slider-thumb` e
   `::-webkit-slider-runnable-track` (só Chrome). Cabeçalho numa linha, 12 px: ícone de 14 px #A0A0A8 (só nos
   volumes: microfone na voz, alto-falante no som ambiente; os de texto ficam sem, para a Aparência não ganhar
-  ruído) e o rótulo à esquerda, o valor à direita em #A0A0A8 ("22 px", "1,7", "80%"). O valor é
+  ruído) e o rótulo à esquerda, o valor à direita em #A0A0A8 ("22 px", "1,7", "80%"; a entrelinha sempre com
+  pelo menos uma casa: "2,0", "1,75"). O valor é
   `aria-hidden` e vai no `aria-valuetext`; o nome do range vem do `<label>` que o envolve.
 - **Aparência**, duas colunas (gap 22): à esquerda TEMA em 4 colunas e FONTE em 3 (Literata, Atkinson,
   Georgia; pílula de 38 px); à direita os ranges Tamanho do texto (16–34 px), Entrelinha (1,4–2,1) e Largura
@@ -382,7 +384,8 @@ variável de tema (testado).
   `THEMES`), "Aa" em Literata 16 px e o nome (11 px) embaixo, dentro do tile; 60 px de altura (56 abaixo de
   420 px), raio 16, grade de 4 colunas como antes. Contorno fino 1 px #2A2B30 (`--isl-line`), para o Noite
   (#16171A) não sumir no cartão #0A0A0C; escolhido com **anel de 2 px #8FA8E0 por fora** (`box-shadow`, sem
-  trocar as cores da amostra) e `aria-pressed`; hover, anel de 2 px #2A2B30. "Aa" e nome sobre o fundo do
+  trocar as cores da amostra), nome em peso 600 e `aria-pressed`; hover, anel de 2 px #A0A0A8. O **foco** do
+  tile é outro: contorno #E4E4E7 afastado 4 px (`outline-offset`), para não se fundir com o anel do escolhido. "Aa" e nome sobre o fundo do
   tema ≥ 4,5:1 nos 4 temas (testado). O nome acessível segue "Tema Sépia"; o "Aa" é `aria-hidden`.
 - **Som**, duas colunas: à esquerda SOM DE FUNDO em grade 3×2 (64 px, raio 16, ícone de traço em cima do
   nome); à direita VOZ (select centralizado com as vozes do idioma, fundo #1E1F24, borda #2A2B30; as online
@@ -396,6 +399,9 @@ variável de tema (testado).
   apertado" / "não apertado"), sem precisar de uma opção "Sem som" a mais nem de setas com foco itinerante.
 - O "Som ambiente" fica **visível e habilitado** mesmo sem som: mexer nele só guarda o volume (não liga som
   nem cria o `AudioContext`); com um som escolhido, ele também vale como gesto que destrava o áudio.
+  Desligar o som (tocar de novo no escolhido) também não cria o `AudioContext`.
+- O aviso (L10) "Não consegui carregar o som …" é só do som escolhido; o que falhou depois de a pessoa
+  trocar fica só com o "indisponível" no bloco.
 - Som que não carregou: "indisponível" (11 px) embaixo do nome, só no bloco do painel; com o som escolhido
   (fundo #2E3B5E) ele vai na cor do texto, porque o secundário cairia para ~4,4:1. O bloco mantém o
   `aria-pressed` (é a intenção da pessoa) e escolher de novo (ou trocar e voltar) tenta carregar outra vez. O aviso (L10) "Não
@@ -432,7 +438,8 @@ e o Espaço são da leitura. O listener é de captura na `window`.
 
 **Ambiente e gestos:** o primeiro play, duplo clique, toque num som ou mexida no "Som ambiente" com um som
 escolhido chama `ambience.start()`. Ducking
-liga quando a voz toca e desliga ao pausar. Pausar a voz **não** para o ambiente. Fechar o leitor para tudo.
+liga quando a voz toca e desliga ao pausar; com o volume da voz em 0% não liga (mexer no volume da voz
+tocando reaplica). Pausar a voz **não** para o ambiente. Fechar o leitor para tudo.
 
 ### Temas (variáveis CSS na raiz `.ut-root`)
 

@@ -95,7 +95,9 @@ function mergeSound(s: Record<string, unknown>): { sound: SoundId | null; soundV
   if (typeof s.soundVolume === 'number' && Number.isFinite(s.soundVolume)) {
     soundVolume = Math.round(num(s.soundVolume, DEFAULT_SOUND_VOLUME, 0, 100));
   } else {
-    const l = legacy && isRecord(layers[legacy]) ? layers[legacy] : {};
+    // A camada do som que ficou (o do formato novo, se válido; senão a primeira ligada), nunca a de outro.
+    const entry = sound ? layers[sound] : undefined;
+    const l = isRecord(entry) ? entry : {};
     const layer = num(l.volume, LEGACY_LAYER_VOLUME, 0, 100);
     soundVolume = legacySoundVolume(layer, num(s.ambientVolume, LEGACY_AMBIENT_VOLUME, 0, 100));
   }

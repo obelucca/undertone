@@ -292,7 +292,9 @@ export class Ambience implements AmbienceApi {
     if (!ctx || !bus) return;
     const buffer = this.loader.get(id);
     if (!buffer) {
-      // Busca fora do gesto (fetch + decodeAudioData são assíncronos); onReady cria a fonte depois.
+      // Busca fora do gesto (fetch + decodeAudioData são assíncronos); onReady cria a fonte depois. O
+      // pré-aquecimento agendado sai: se esta busca falhar antes de ele rodar, ele buscaria de novo.
+      this.cancelIdle();
       void this.loader.load(id);
       return;
     }
@@ -316,7 +318,7 @@ export class Ambience implements AmbienceApi {
     const ctx = this.ctx;
     const voice = this.voice;
     this.voice = null;
-    if (!ctx || !voice || voice.timer) return;
+    if (!ctx || !voice) return;
     voice.fade.gain.setTargetAtTime(0, ctx.currentTime, FADE_TC);
     this.retiring.add(voice);
     voice.timer = setTimeout(() => {

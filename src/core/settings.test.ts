@@ -184,6 +184,14 @@ describe('mergeSettings', () => {
       'o formato novo vale primeiro');
   });
 
+  test('migração F9: com sound novo válido e sem soundVolume, o volume vem da camada desse som (nunca de outra)', () => {
+    const camadas = { chuva: { on: true, volume: 100 }, ondas: { on: false, volume: 30 } };
+    assert.equal(mergeSettings({ sound: 'ondas', ambientVolume: 60, layers: camadas }).soundVolume, legacySoundVolume(30, 60));
+    assert.equal(mergeSettings({ sound: 'vento', ambientVolume: 60, layers: camadas }).soundVolume, DEFAULT_SOUND_VOLUME,
+      'sem camada do som escolhido: o padrão (55 × 60), não a da chuva');
+    assert.equal(mergeSettings({ sound: null, layers: camadas }).soundVolume, DEFAULT_SOUND_VOLUME, 'sem som: o padrão');
+  });
+
   test('as duas migrações juntas: preferência da v0.1 com voiceURI e camadas', () => {
     const s = mergeSettings({ voiceURI: 'Google US English', ambientVolume: 60, layers: { vento: { on: true, volume: 55 }, riacho: { on: true } } });
     assert.equal(s.voice, 'kitten-bella');
