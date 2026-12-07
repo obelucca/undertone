@@ -5,7 +5,9 @@ fica difícil: o artigo vira áudio, a palavra falada é marcada na tela e um so
 baixo da voz, sempre mais baixo que ela.
 
 Design aprovado: canvas https://claude.ai/artifact/D7xnRS22pq9M97fa8usL3q — **o texto da opção B
-("Foco total") com a gaveta da opção A ("Coluna e gaveta")**. O controlador é o rodapé da B.
+("Foco total") com a gaveta da opção A ("Coluna e gaveta")**. Desde a F5, o controlador é a **opção C
+("Ilha partida")** do canvas "Undertone — ilha do controlador", e a gaveta segue a prancha "Gaveta
+centralizada" do mesmo canvas.
 
 ## Decisões tomadas
 
@@ -141,7 +143,8 @@ novo o mesmo artigo, começa parado na palavra salva.
 
 ## A tela (`core/app.ts`, `core/styles.ts`, `core/themes.ts`, `core/icons.ts`, `core/dom.ts`)
 
-Referência visual: artboards B (texto e rodapé) e A (gaveta) do canvas. Fonte da interface: `Inter,
+Referência visual: artboard B (texto) do canvas; controlador e gaveta nas pranchas "C · Ilha partida" e
+"Gaveta centralizada" (F5). Fonte da interface: `Inter,
 system-ui, 'Segoe UI', sans-serif` (sem baixar Inter). Ícones: SVG de traço, iguais aos do canvas.
 
 **Cabeçalho (56 px):** logo (barras) + "Undertone"; título do artigo em cinza, cortado com reticências;
@@ -160,34 +163,76 @@ ficam os ícones com `aria-label`.
   em `--word`.
 - Tamanhos por tipo via variável: título ×1,45, h2 ×1,2, h3 ×1,08, legenda e código ×0,7.
 - **Rolagem automática**: na troca de bloco, centraliza o bloco (se ele couber em 60% da altura;
-  senão, a palavra). A cada palavra, se ela sair da faixa 15–85% da altura, centraliza a palavra.
+  senão, a palavra). A cada palavra, se ela sair da faixa 15–85% da altura (o limite de baixo desconta as ilhas), centraliza a palavra.
   Rolagem da pessoa (wheel/touch) suspende a automática por 4 s. Salto explícito sempre rola.
 - **Duplo clique numa palavra** vai para ela e começa a tocar; o duplo clique não pode selecionar o texto
   (mousedown com `detail > 1` → preventDefault). Clique simples não faz nada (reservado para tradução na v0.3).
 
-**Rodapé / controlador (opção B):**
-- Barra de progresso (6 px, clicável → salto para a palavra proporcional) com marcas no início de cada
-  parágrafo; `role="slider"` com `aria-valuenow`.
-- Esquerda: "Parágrafo X de N · Y min restantes" (título conta como "Título"; Y = palavras restantes /
-  (150 × velocidade), arredondado para cima; no fim, "Fim do artigo").
-- Centro: voltar frase, voltar palavra (fundo suave), play/pausa (60 px, `--accent`), avançar palavra
-  (fundo suave), próxima frase. Botões de 46 px, `aria-label` e `title` com o atalho.
-- Direita: velocidade em botões segmentados `0,7× 0,8× 0,9× 1× 1,2×` (`aria-pressed`) e o botão de som com
-  o resumo ("Chuva + Ruído marrom" ou "Sem som de fundo"), que abre a gaveta na aba Som.
+**Controlador: três ilhas (opção C, "ilha partida"):**
+- Três ilhas flutuando no centro de baixo, 24 px acima da borda (16 px abaixo de 700 px), 10 px entre
+  elas, sem faixa de fundo atrás. Grade `1fr auto 1fr`: a ilha do meio fica no centro da área do texto
+  (com a gaveta encostada, acima de 900 px, as ilhas centralizam no espaço que sobra à esquerda dela).
+  Abaixo de 540 px o conjunto todo centraliza e os textos das ilhas laterais somem (ficam o anel e o
+  ícone, com `aria-label`); abaixo de 420 px os botões encolhem para caber em 360 px. O texto ganha folga
+  embaixo (`scroll-padding-bottom` e respiro ≥ 120 px), e a rolagem automática desconta a altura das
+  ilhas no limite de baixo da faixa visível.
+- **Sempre pretas, em qualquer tema**, com tokens próprios (`ISLAND_VARS` em `styles.ts`, variáveis
+  `--isl-*` na `.ut-dock`): fundo #0A0A0C, texto #E4E4E7, secundário #A0A0A8, linha #2A2B30, botão de
+  dentro #1E1F24, acento #8FA8E0 com texto #14181F sobre ele, som ligado #2E3B5E com texto #FFFFFF;
+  sombra `0 10px 30px rgba(0,0,0,.55)` + anel 1 px #2A2B30. Todos os pares de texto ≥ 4,5:1 (testado).
+- **Esquerda** (56 px, raio 28): anel de progresso (SVG 36 px, traço 3) + "¶ X de N" (12 px, 600) e
+  "Y min" (11 px, secundário); no título, "Título"; no fim, "Fim". É um **botão** ("Progresso: …") que
+  abre, para cima, o painel com o status completo ("Parágrafo X de N · Y min restantes") e a **barra de
+  progresso clicável** (6 px, marcas no início de cada parágrafo, `role="slider"` com `aria-valuenow`,
+  Home/End/PageUp/PageDown; mesma escala `wordFraction`/`fractionToWord`).
+- **Centro** (64 px, raio 32): voltar frase, voltar palavra, play/pausa (46 px, acento), avançar
+  palavra, próxima frase (38 px cada), com `aria-label` e `title` com o atalho.
+- **Direita** (56 px, raio 28): botão da velocidade com o valor ("0,9×"), que abre um painel com as 5
+  velocidades `0,7× 0,8× 0,9× 1× 1,2×` (`aria-pressed`; escolher fecha o painel); e o botão do som
+  ("Chuva", "Chuva + 1" ou "Sem som", com o ícone do primeiro som ligado; `aria-label` com o resumo
+  inteiro), que abre um painel com os 6 sons em grade de 3 colunas (`aria-pressed`; ligado = fundo
+  #2E3B5E com anel #8FA8E0) e o controle "Fundo" (volume geral, o mesmo da gaveta). Tocar num som chama
+  `ambience.start()` síncrono no clique.
+- **Painéis das ilhas**: só um aberto por vez, para cima, ancorado na sua ilha; `aria-expanded` e
+  `aria-controls` nos botões. Fecham com `Esc`, com clique fora, ao abrir outro, ao abrir a gaveta e
+  quando o foco sai do painel e do botão dele. Ao abrir, o foco vai para o painel (velocidade: a
+  escolhida; som: o primeiro; progresso: pelo teclado a barra, pelo mouse o próprio painel); ao fechar,
+  volta ao botão se estava dentro do painel. O valor do slider (`aria-valuenow`/`aria-valuetext`) só
+  anda com o painel do progresso aberto (e é posto uma vez ao abrir), para o leitor de tela não o
+  repetir a cada palavra. O nome do botão do progresso começa pelo texto visível ("¶ 2 de 38, 11 min — …").
+- **Compacto**: tocando, sem o ponteiro a menos de 160 px da borda de baixo, sem foco de teclado nas
+  ilhas, sem painel aberto e sem a confirmação do salto por **2,5 s**, as ilhas laterais somem (opacidade
+  + escala 0,92, 200 ms) e a do centro encolhe para só o play com o anel de progresso em volta (64 px).
+  Volta na hora ao chegar o ponteiro perto, ao focar pelo teclado ou ao pausar; pausado nunca compacta.
+  Nada sai da ordem do Tab (os botões só encolhem; focar um deles desfaz o compacto). Se o foco deixado
+  pelo mouse estiver num botão que some, ao compactar ele vai para a raiz (o Espaço continua pausando). Foco deixado pelo
+  clique do mouse não segura as ilhas (vale o `:focus-visible`). `prefers-reduced-motion`: troca sem animação.
+- **Duplo clique numa palavra**: a ilha da esquerda mostra por 2 s "Voltou para “palavra”" (ou "Pulou
+  para “palavra”" se o salto foi para frente), com ícone, em `aria-live="polite"`; depois volta ao progresso.
+- O aviso (L10) fica logo acima das ilhas.
 
-**Gaveta (opção A), 340 px à direita, `--surface`:** abas **Aparência** e **Som**.
-- Aparência: TEMA (4 amostras "Aa" com nome, `aria-pressed`), FONTE (Literata, Atkinson, Georgia),
-  Tamanho do texto (16–34), Entrelinha (1,4–2,1), Largura da coluna (520–960), e o interruptor
-  **Modo foco** ("Apaga os parágrafos fora da leitura", `role="switch"`).
-- Som: nota "A voz fica sempre por cima: o ambiente vai no máximo a 30% do volume dela."; VOZ (select
-  com as vozes do idioma; as online marcadas "(online)"); AMBIENTE: volume geral e a lista dos 6 sons,
-  cada um com botão liga/desliga (`aria-pressed`) e controle de volume (apagado quando desligado).
-- Abaixo de 900 px a gaveta flutua sobre o texto, com sombra.
+**Gaveta (opção A, conteúdo centralizado), 340 px à direita, `--surface`:** abas **Aparência** e **Som**.
+- Títulos e rótulos de seção centralizados (rótulo em caixa alta por CSS, 11 px, `--muted`).
+- Aparência: TEMA em grade de 4 colunas (amostra "Aa" de 36 px em cima do nome, botão de 72 px,
+  `aria-pressed`, escolhido com anel `--accent`), FONTE em grade de 3 (Literata, Atkinson, Georgia, texto
+  centralizado), os ranges com o rótulo centralizado em cima no formato "Tamanho do texto · 22 px"
+  (16–34), "Entrelinha · 1,7" (1,4–2,1) e "Largura da coluna · 720 px" (520–960) — o valor muda ao mexer e
+  é `aria-hidden` (vai no `aria-valuetext`) —, e o cartão **Modo foco** (texto à esquerda, switch à
+  direita; "Apaga os parágrafos fora da leitura", `role="switch"`).
+- Som: VOZ (select centralizado com as vozes do idioma; as online marcadas "(online)"); SOM DE FUNDO em
+  blocos 3×2 com o ícone de traço em cima do nome (`aria-pressed`); embaixo, o volume de cada camada
+  ligada ("Chuva · 55%", só aparece ligada) e "Volume do fundo · 60%"; no fim, a nota "A voz fica sempre
+  por cima: o ambiente vai no máximo a 30% do volume dela."
+- Abaixo de 900 px a gaveta flutua sobre o texto (e sobre as ilhas), com sombra.
 
 **Teclado** (ignora quando o foco está em input/select/textarea; setas não são capturadas num range):
-`Espaço` play/pausa · `←`/`→` palavra · `Shift+←`/`Shift+→` frase · `Esc` fecha a gaveta, depois o overlay.
-No overlay, o listener é de captura na `window` e para a propagação das teclas tratadas (o site não
-recebe). Para pegar o alvo real dentro do shadow root, usar `composedPath()[0]`.
+`Espaço` play/pausa · `←`/`→` palavra · `Shift+←`/`Shift+→` frase · `Esc` fecha o painel da ilha, depois a
+gaveta, depois o overlay.
+No overlay, o listener é de captura na `window` e para a propagação das teclas tratadas. Além disso,
+**nenhuma tecla nascida dentro do leitor sai para o site** (keydown, keyup e keypress param no host, desde a
+F3), e isso é intencional: atalhos do site (o `k` do YouTube, o `s` do GitHub) não podem disparar por baixo
+do leitor. Sem `preventDefault` nesse ponto: o comportamento nativo dos nossos campos continua. Para pegar o
+alvo real dentro do shadow root, usar `composedPath()[0]`.
 
 **Ambiente e gestos:** o primeiro play, duplo clique ou toque num som chama `ambience.start()`. Ducking
 liga quando a voz toca e desliga ao pausar. Pausar a voz **não** para o ambiente. Fechar o leitor para tudo.
@@ -242,7 +287,7 @@ Respostas às lacunas que o plano do arquiteto levantou. Valem como parte da spe
 | L7 | "Parágrafo X de N" | N = blocos falados sem o título (heading, paragraph, item, quote); no título, "Título". As marcas da barra usam o mesmo conjunto |
 | L8 | "N min" na meta | `max(1, ceil(palavras / 150))`, a 1×; só o "restantes" do rodapé usa a velocidade |
 | L9 | Espaço com foco num botão | se o alvo é `button`, `[role=switch]` ou `[role=slider]`, deixar o comportamento nativo; não é play/pausa |
-| L10 | onde aparece o aviso (`onNotice`, erro do "Abrir no Undertone") | linha acima do rodapé, `role="status"`, some em 4 s |
+| L10 | onde aparece o aviso (`onNotice`, erro do "Abrir no Undertone") | linha acima do rodapé (desde a F5, logo acima das ilhas), `role="status"`, some em 4 s |
 | L11 | nenhuma voz no idioma | aviso "Não encontrei voz em inglês neste navegador." e o play segue com a voz padrão do `lang` |
 | L12 | `play()` depois do fim | recomeça da palavra 0 |
 | L13 | `reader.html` com id inexistente/podado | tela "Este artigo não está mais guardado. Abra de novo a partir da página." |

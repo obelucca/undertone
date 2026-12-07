@@ -51,3 +51,23 @@ export function icon(doc: Document, name: IconName, extraClass?: string): HTMLSp
 export function setIcon(span: HTMLElement, name: IconName): void {
   span.innerHTML = ICONS[name];
 }
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/**
+ * Elemento SVG (o anel de progresso das ilhas). Mesmas regras de el(): atributo por setAttribute,
+ * sem `style` nem `on*`, filhos só elementos SVG.
+ */
+export function svgEl(doc: Document, tag: 'svg' | 'circle', attrs?: Attrs | null, ...children: SVGElement[]): SVGElement {
+  const node = doc.createElementNS(SVG_NS, tag) as SVGElement;
+  if (attrs) {
+    for (const [name, value] of Object.entries(attrs)) {
+      const lower = name.toLowerCase();
+      if (lower === 'style' || lower.startsWith('on')) throw new Error(`atributo proibido em svgEl(): ${name}`);
+      if (value === null || value === undefined || value === false) continue;
+      node.setAttribute(name, value === true ? '' : String(value));
+    }
+  }
+  for (const c of children) node.appendChild(c);
+  return node;
+}
