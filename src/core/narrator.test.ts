@@ -2,10 +2,11 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BLOCK_PAUSE_MS, CHARS_PER_SECOND, ESTIMATE_TICK_MS, JUMP_DELAY_MS, Narrator, WATCHDOG_FACTOR,
-  WATCHDOG_SLACK_MS, loadVoices, sortVoices,
+  BLOCK_PAUSE_MS, CHARS_PER_SECOND, DEFAULT_SPEED, ESTIMATE_TICK_MS, JUMP_DELAY_MS, LETTER_COST,
+  MIN_CALIBRATION_MS, MIN_CALIBRATION_WEIGHT, Narrator, PAUSE_LONG, PAUSE_SHORT, WATCHDOG_FACTOR,
+  WATCHDOG_SLACK_MS, loadVoices, sortVoices, syllables, weightTiming, wordAtUnits, wordWeights,
 } from './narrator.ts';
-import { FakeSynth, asDeps, buildTestModel, fakeVoice } from './narrator-test-helpers.ts';
+import { FakeSynth, asDeps, buildTestModel, fakeVoice, wordSpans } from './narrator-test-helpers.ts';
 import type { ReadingModel } from './types.ts';
 
 // Palavras: 0 Hello(0) 1 brave(6) 2 new(12) 3 world(16) | 4 It(23) 5 is(26) 6 late(29)
@@ -100,9 +101,11 @@ test('estimativa: liga sem boundary, desliga no primeiro boundary e não volta p
   synth.last.start();
   tick(ESTIMATE_TICK_MS);
   assert.equal(n.current, 0);
-  tick(480); // 0,54 s × 14,5 = 7,8 caracteres → "brave" (6)
+  // Pesos: Hello 2,5 · brave 1,5 · new 1,3 → "brave" começa em 2,5 unidades (0,48 s a 5,2/s),
+  // "new" em 4,0 (0,77 s), "world" em 5,3 (1,02 s).
+  tick(480); // 0,54 s
   assert.equal(n.current, 1);
-  tick(360); // 0,9 s → 13 caracteres → "new" (12)
+  tick(360); // 0,9 s
   assert.equal(n.current, 2);
 
   synth.last.boundary(16);
@@ -124,7 +127,7 @@ test('estimativa usa a velocidade e não passa da frase', (t) => {
   n.play();
   assert.equal(synth.last.rate, 2);
   synth.last.start();
-  tick(240); // 0,24 s × 29 = 6,96 → "brave"
+  tick(300); // a 2×, "brave" começa em 2,5 / 10,4 = 0,24 s e "new" em 4,0 / 10,4 = 0,38 s
   assert.equal(n.current, 1);
   tick(3000);
   assert.equal(n.current, 3, 'para na última palavra da frase');
@@ -507,6 +510,401 @@ test('sem speechSynthesis no ambiente: avisa e não toca', () => {
   n.play();
   assert.equal(n.playing, false);
   assert.equal(log.length, 1);
+});
+
+// ------------------------------------------------------------ peso de fala por palavra
+
+const weightsOf = (text: string) => wordWeights(text, wordSpans(text));
+
+test('syllables: grupos de vogais, mudos comuns, números e siglas', () => {
+  assert.equal(syllables('cat'), 1);
+  assert.equal(syllables('hello'), 2);
+  assert.equal(syllables('brave'), 1, 'e mudo');
+  assert.equal(syllables('table'), 2, '-le conta');
+  assert.equal(syllables('jumped'), 1);
+  assert.equal(syllables('played'), 1);
+  assert.equal(syllables('wanted'), 2);
+  assert.equal(syllables('makes'), 1);
+  assert.equal(syllables('boxes'), 2);
+  assert.equal(syllables("don't"), 1);
+  assert.equal(syllables('extraordinary'), 5);
+  assert.equal(syllables('2024'), 5, 'quatro dígitos ≈ "twenty twenty-four"');
+  assert.equal(syllables('7'), 1.25);
+  assert.equal(syllables('2,400'), 5, 'os dígitos contam, o separador não');
+  assert.equal(syllables('IBM'), 3, 'sigla curta em maiúsculas se soletra');
+  assert.equal(syllables('WWW'), 9, 'W vale três');
+  assert.equal(syllables('NASDAQ'), 2, 'sigla longa se lê como palavra');
+  assert.equal(syllables('IBM', false), 1);
+  assert.equal(syllables('—'), 1, 'no mínimo 1');
+});
+
+test('wordWeights: palavra longa pesa mais que curta; vírgula e ponto põem pausa depois; número', () => {
+  // A cat an extraordinary idea Then 2024 came
+  const w = weightsOf('A cat, an extraordinary idea. Then 2024 came');
+  assert.equal(w.length, 8);
+  assert.ok(w[3].speech > 3 * w[1].speech, 'extraordinary pesa mais de três vezes cat');
+  assert.equal(w[1].speech, 1 + 3 * LETTER_COST);
+  assert.equal(w[0].pause, 0);
+  assert.equal(w[1].pause, PAUSE_SHORT, 'vírgula');
+  assert.equal(w[2].pause, 0);
+  assert.equal(w[4].pause, PAUSE_LONG, 'ponto no meio do texto');
+  assert.equal(w[6].speech, 5 + 4 * LETTER_COST, 'número pelos dígitos');
+  assert.equal(w[7].pause, 0, 'última palavra sem pontuação');
+});
+
+test('wordWeights: travessão, parênteses e reticências pausam; hífen colado e abreviação não', () => {
+  // A well known fact really yes e.g this
+  const w = weightsOf('A well-known fact — (really) yes... e.g. this; ok: so');
+  assert.equal(w[1].pause, 0, 'well-known é uma palavra só na fala');
+  assert.equal(w[2].pause, 0);
+  assert.equal(w[3].pause, PAUSE_SHORT, 'travessão e parêntese');
+  assert.equal(w[4].pause, PAUSE_SHORT, 'fecha parêntese');
+  assert.equal(w[5].pause, PAUSE_LONG, 'reticências');
+  assert.equal(w[6].pause, 0, '"e.g." não é fim de frase');
+  assert.equal(w[7].pause, PAUSE_SHORT, 'ponto-e-vírgula');
+  assert.equal(w[8].pause, PAUSE_SHORT, 'dois-pontos');
+});
+
+test('wordWeights: pontuação colada na palavra (como o modelo corta) e frase toda em maiúsculas', () => {
+  const w = wordWeights('Hi, there.', [{ start: 0, end: 3 }, { start: 4, end: 10 }]);
+  assert.equal(w[0].speech, 1 + 2 * LETTER_COST);
+  assert.equal(w[0].pause, PAUSE_SHORT);
+  assert.equal(w[1].pause, PAUSE_LONG);
+  assert.equal(weightsOf('THE END')[0].speech, 1 + 3 * LETTER_COST, 'título gritado não soletra');
+  assert.equal(weightsOf('The END is near')[1].speech, 3 + 3 * LETTER_COST, 'sigla no meio de texto normal');
+});
+
+test('weightTiming e wordAtUnits: a palavra começa depois de tudo o que veio antes dela', () => {
+  const w = wordWeights('Hi, there.', [{ start: 0, end: 3 }, { start: 4, end: 10 }]);
+  const t = weightTiming(w);
+  assert.deepEqual(t.onsets, [0, w[0].speech + PAUSE_SHORT]);
+  assert.equal(t.total, t.onsets[1] + w[1].speech, 'o total não conta a pausa depois da última');
+  assert.equal(wordAtUnits(t.onsets, 0), 0);
+  assert.equal(wordAtUnits(t.onsets, t.onsets[1] - 0.01), 0);
+  assert.equal(wordAtUnits(t.onsets, t.onsets[1]), 1, 'acende no início da palavra');
+  assert.equal(wordAtUnits(t.onsets, 1e9), 1);
+  assert.deepEqual(weightTiming([]), { onsets: [], total: 0 });
+});
+
+// Texto típico de artigo (frases de uma só vez): calibra o padrão e serve de frases longas nos testes.
+const TYPICAL = [
+  'The city council voted on Tuesday to expand the bike lane network, a plan that has divided residents for years.',
+  'Supporters say the new lanes will make streets safer for children walking to school.',
+  'Critics, however, argue that the project removes parking spaces that small businesses depend on.',
+  'According to the transport department, about 2,400 cyclists use the main avenue every weekday.',
+  'The first phase should be finished by next spring, if the weather cooperates.',
+  'Officials also promised to publish monthly reports on traffic and accidents along the corridor.',
+  'Nobody expects the debate to end soon; both sides have already started collecting signatures.',
+  'For now, the mayor says she is simply glad that the city is finally talking about how people move.',
+];
+
+test('DEFAULT_SPEED: no texto típico, a estimativa por peso dura o mesmo que 14,5 caracteres/s', () => {
+  let chars = 0;
+  let units = 0;
+  for (const s of TYPICAL) {
+    chars += s.length;
+    units += weightTiming(weightsOf(s)).total;
+  }
+  const ratio = units / DEFAULT_SPEED / (chars / CHARS_PER_SECOND);
+  assert.ok(Math.abs(ratio - 1) < 0.02, `duração por peso / por caracteres = ${ratio.toFixed(3)}`);
+});
+
+test('estimativa: com a velocidade padrão, a palavra certa na hora certa; vírgula atrasa mais que na conta por caracteres', (t) => {
+  // Bloco 0: palavras 0–5 com vírgulas. Bloco 1: palavras 6–11 sem.
+  const { n, synth, tick } = setup(t, buildTestModel([
+    ['Red, green, blue, black, white, pink.'], ['Red green blue black white pink.'],
+  ]));
+  n.play();
+  synth.last.start();
+  // Red 1,3 + vírgula 1 → green começa em 2,3 unidades (0,44 s; por caracteres, 5 / 14,5 = 0,34 s).
+  // green 1,5 + vírgula 1 → blue em 4,8 (0,92 s; por caracteres, 12 / 14,5 = 0,83 s).
+  tick(420);
+  assert.equal(n.current, 0, 'por caracteres já seria green');
+  tick(60);
+  assert.equal(n.current, 1);
+  tick(420); // 0,9 s
+  assert.equal(n.current, 1, 'por caracteres já seria blue');
+  tick(60);
+  assert.equal(n.current, 2);
+
+  n.jumpTo(6);
+  tick(JUMP_DELAY_MS);
+  synth.last.start();
+  // Sem vírgula: green em 1,3 (0,25 s), blue em 2,8 (0,54 s).
+  tick(300);
+  assert.equal(n.current, 7);
+  tick(300);
+  assert.equal(n.current, 8);
+});
+
+// ------------------------------------------------------------ calibração por voz
+
+const NOOP_EVENTS = { onWord: () => {}, onPlayState: () => {}, onEnd: () => {}, onNotice: () => {} };
+
+/**
+ * A voz "de verdade" do teste: fala o trecho de `fromWord` ao fim da frase `factor` vezes mais rápido
+ * que o padrão, com outro formato que o nosso (cada palavra ±25% e as pausas a 80%, se `jitter`).
+ * Devolve o início de cada palavra e a duração, em segundos.
+ */
+function truthOf(model: ReadingModel, fromWord: number, factor: number, rate = 1, jitter = true) {
+  const sIndex = model.words[fromWord].sentence;
+  const sentence = model.sentences[sIndex];
+  const base = model.words[fromWord].start;
+  const text = model.blocks[sentence.block].text.slice(base, sentence.end);
+  const spans = model.words.slice(fromWord, sentence.lastWord + 1).map((w) => ({ start: w.start - base, end: w.end - base }));
+  const w = wordWeights(text, spans);
+  const speed = DEFAULT_SPEED * factor * rate;
+  const onsets: number[] = [];
+  let at = 0;
+  w.forEach((x, i) => {
+    onsets.push(at / speed);
+    at += jitter ? x.speech * (1 + 0.25 * Math.sin(i * 2.3 + sIndex)) + x.pause * 0.8 : x.speech + x.pause;
+  });
+  const lastPause = w[w.length - 1].pause * (jitter ? 0.8 : 1);
+  return { fromWord, onsets, ms: Math.round(((at - lastPause) / speed) * 1000), total: weightTiming(w).total };
+}
+
+/** Fala a utterance atual até o fim como a voz `truth` e devolve o erro médio da marcação, em palavras. */
+function sayAndMeasure(synth: FakeSynth, n: Narrator, tick: (ms: number) => void, truth: ReturnType<typeof truthOf>): number {
+  synth.last.start();
+  let elapsed = 0;
+  let err = 0;
+  let count = 0;
+  while (elapsed + ESTIMATE_TICK_MS <= truth.ms) {
+    tick(ESTIMATE_TICK_MS);
+    elapsed += ESTIMATE_TICK_MS;
+    const want = truth.fromWord + wordAtUnits(truth.onsets, elapsed / 1000);
+    err += Math.abs(n.current - want);
+    count++;
+  }
+  tick(truth.ms - elapsed);
+  synth.last.end();
+  return err / count;
+}
+
+test('calibração: voz 30% mais rápida que o padrão; depois de 1–2 frases inteiras a marcação erra bem menos', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 0 });
+  const tick = (ms: number) => t.mock.timers.tick(ms);
+  const model = buildTestModel([TYPICAL]);
+  const voice = fakeVoice('Google US English', 'en-US', false, 'google-us');
+  const target = model.sentences[4].firstWord; // "The first phase should be finished by next spring, if…"
+
+  /** Erro médio na frase-alvo depois de `learn` frases inteiras da mesma voz. */
+  const errorAfter = (learn: number): { err: number; speed: number } => {
+    const synth = new FakeSynth();
+    const n = new Narrator(model, NOOP_EVENTS, asDeps(synth));
+    n.setVoice(voice);
+    n.play();
+    for (let s = 0; s < learn; s++) sayAndMeasure(synth, n, tick, truthOf(model, model.sentences[s].firstWord, 1.3));
+    n.jumpTo(target);
+    tick(JUMP_DELAY_MS);
+    const speed = n.speedFor('google-us');
+    const err = sayAndMeasure(synth, n, tick, truthOf(model, target, 1.3));
+    n.destroy();
+    return { err, speed };
+  };
+
+  const before = errorAfter(0);
+  const one = errorAfter(1);
+  const two = errorAfter(2);
+  t.diagnostic(
+    `erro médio na frase-alvo: sem calibrar ${before.err.toFixed(2)} palavra(s); ` +
+    `após 1 frase ${one.err.toFixed(2)}; após 2 frases ${two.err.toFixed(2)} ` +
+    `(velocidade ${before.speed} → ${one.speed.toFixed(2)} → ${two.speed.toFixed(2)}; real ≈ ${(DEFAULT_SPEED * 1.3).toFixed(2)})`,
+  );
+  assert.equal(before.speed, DEFAULT_SPEED);
+  assert.ok(before.err >= 1, `sem calibrar a marcação fica para trás (${before.err.toFixed(2)})`);
+  assert.ok(one.err < before.err / 2, `após 1 frase: ${one.err.toFixed(2)} vs ${before.err.toFixed(2)}`);
+  assert.ok(two.err < before.err / 2, `após 2 frases: ${two.err.toFixed(2)} vs ${before.err.toFixed(2)}`);
+  assert.ok(Math.abs(two.speed / (DEFAULT_SPEED * 1.3) - 1) < 0.1, `velocidade aprendida ${two.speed.toFixed(2)}`);
+});
+
+/** Narrador com o texto típico (voz nula: chave 'default:en'). */
+function setupTypical(t: TestContext) {
+  const ctx = setup(t, buildTestModel([TYPICAL]));
+  const speed = () => ctx.n.speedFor('default:en');
+  return { ...ctx, speed };
+}
+
+test('calibração: fala cortada não ensina (pausa, salto, velocidade, erro, cancel de fora, vigia, sem onstart)', (t) => {
+  const { n, synth, tick, model, speed } = setupTypical(t);
+  const s0 = model.sentences[0];
+
+  n.play();
+  synth.last.start();
+  tick(3000);
+  n.pause();
+  assert.equal(speed(), DEFAULT_SPEED, 'pausa');
+
+  n.play();
+  synth.last.start();
+  tick(3000);
+  n.jumpTo(s0.firstWord + 2);
+  assert.equal(speed(), DEFAULT_SPEED, 'salto');
+  tick(JUMP_DELAY_MS);
+
+  synth.last.start();
+  tick(3000);
+  n.setRate(1.5);
+  assert.equal(speed(), DEFAULT_SPEED, 'troca de velocidade no meio');
+  tick(JUMP_DELAY_MS);
+
+  let u = synth.last;
+  u.start();
+  tick(3000);
+  u.fail('synthesis-failed');
+  u.end(); // um onend atrasado da mesma utterance já é de geração velha
+  assert.equal(speed(), DEFAULT_SPEED, 'erro');
+
+  n.play();
+  u = synth.last;
+  u.start();
+  tick(3000);
+  u.fail('interrupted');
+  u.end();
+  assert.equal(speed(), DEFAULT_SPEED, 'cancel de fora');
+
+  n.setRate(1);
+  n.play();
+  synth.last.start();
+  const cut = synth.spoken.length;
+  tick(60_000); // o vigia corta e segue
+  assert.ok(synth.spoken.length > cut, 'o vigia disparou');
+  assert.equal(speed(), DEFAULT_SPEED, 'vigia');
+
+  n.jumpTo(s0.firstWord);
+  tick(JUMP_DELAY_MS);
+  tick(5000);
+  synth.last.end(); // terminou sem onstart: não há de onde medir
+  assert.equal(speed(), DEFAULT_SPEED, 'sem onstart');
+});
+
+test('calibração: retomar do meio ensina com o peso só do trecho falado; pausa não conta como fala', (t) => {
+  const { n, synth, tick, model, speed } = setupTypical(t);
+  n.play();
+  synth.last.start();
+  tick(2000);
+  n.pause();
+  tick(30_000); // parado: o tempo não vale para nada
+  const from = n.current;
+  assert.ok(from > 0 && from < model.sentences[0].lastWord);
+  n.play();
+  const truth = truthOf(model, from, 1.3, 1, false);
+  assert.ok(truth.total >= MIN_CALIBRATION_WEIGHT, 'o trecho que sobrou ainda ensina');
+  sayAndMeasure(synth, n, tick, truth);
+  assert.ok(Math.abs(speed() / (DEFAULT_SPEED * 1.3) - 1) < 0.01, `aprendeu ${speed().toFixed(3)}`);
+});
+
+test('calibração: frase curta, fala curta e medida absurda são descartadas', (t) => {
+  const { n, synth, tick, model } = setup(t, buildTestModel([
+    ['It is late.'],
+    ['Supporters say the new lanes will make streets safer for children.'],
+    ['Supporters say the new lanes are safer.'],
+  ]));
+  const speed = () => n.speedFor('default:en');
+  /** Fala a frase `s` inteira, do começo, em `ms`. */
+  const sayAll = (s: number, ms: number) => {
+    n.jumpTo(model.sentences[s].firstWord, true);
+    tick(JUMP_DELAY_MS);
+    synth.last.start();
+    tick(ms);
+    synth.last.end();
+  };
+
+  sayAll(0, 2500); // inteira e devagar, mas com peso abaixo do mínimo
+  assert.equal(speed(), DEFAULT_SPEED, 'frase curta');
+
+  // Rápida demais (2,5×) e lenta demais (0,45×, com o onend ainda antes do vigia).
+  const long = model.sentences[1];
+  for (const factor of [2.5, 0.45]) {
+    const truth = truthOf(model, long.firstWord, factor, 1, false);
+    assert.ok(truth.total >= MIN_CALIBRATION_WEIGHT && truth.ms >= MIN_CALIBRATION_MS);
+    assert.ok(truth.ms < dog(long.end - long.start));
+    sayAll(1, truth.ms);
+    assert.equal(speed(), DEFAULT_SPEED, `medida a ${factor}× descartada`);
+  }
+
+  // A 2×, a frase média leva menos de 1,5 s: curta demais para medir.
+  n.setRate(2);
+  const fast = truthOf(model, model.sentences[2].firstWord, 1, 2, false);
+  assert.ok(fast.total >= MIN_CALIBRATION_WEIGHT && fast.ms < MIN_CALIBRATION_MS);
+  sayAll(2, fast.ms);
+  assert.equal(speed(), DEFAULT_SPEED, 'fala curta demais');
+
+  // E uma medida boa ainda entra.
+  n.setRate(1);
+  sayAll(1, truthOf(model, long.firstWord, 1.2, 1, false).ms);
+  assert.ok(Math.abs(speed() / (DEFAULT_SPEED * 1.2) - 1) < 0.01, `aprendeu ${speed().toFixed(3)}`);
+});
+
+test('calibração: cada voz aprende a sua; a medida se normaliza pela velocidade de leitura', (t) => {
+  const { n, synth, tick, model } = setupTypical(t);
+  const a = fakeVoice('Google US English', 'en-US', false, 'google-us');
+  const b = fakeVoice('Google UK English Female', 'en-GB', false, 'google-uk');
+  n.setVoice(a);
+  n.play();
+  sayAndMeasure(synth, n, tick, truthOf(model, 0, 1.3, 1, false));
+  const learnedA = n.speedFor('google-us');
+  assert.ok(Math.abs(learnedA / (DEFAULT_SPEED * 1.3) - 1) < 0.01);
+  assert.equal(n.speedFor('google-uk'), DEFAULT_SPEED, 'a outra voz não aprendeu nada');
+  assert.equal(n.speedFor('default:en'), DEFAULT_SPEED);
+
+  n.setVoice(b);
+  n.setRate(2);
+  n.jumpTo(model.sentences[3].firstWord);
+  tick(JUMP_DELAY_MS);
+  sayAndMeasure(synth, n, tick, truthOf(model, model.sentences[3].firstWord, 0.8, 2, false));
+  assert.ok(Math.abs(n.speedFor('google-uk') / (DEFAULT_SPEED * 0.8) - 1) < 0.01, 'a 2×, guarda a velocidade a 1×');
+  assert.equal(n.speedFor('google-us'), learnedA, 'a primeira voz ficou como estava');
+});
+
+test('calibração: voz com boundary não aprende nem volta a estimar', (t) => {
+  const { n, synth, tick, model, speed } = setupTypical(t);
+  n.play();
+  synth.last.start();
+  tick(600);
+  assert.ok(n.current > 0, 'primeira frase de voz desconhecida: estima');
+  synth.last.boundary(0);
+  tick(6000);
+  synth.last.end();
+  assert.equal(speed(), DEFAULT_SPEED);
+  assert.equal(n.current, model.sentences[1].firstWord);
+  synth.last.start();
+  tick(6000);
+  synth.last.end();
+  assert.equal(speed(), DEFAULT_SPEED);
+  assert.equal(n.current, model.sentences[2].firstWord, 'sem estimativa: só o encadeamento move a palavra');
+});
+
+test('vigia: voz calibrada mais lenta alonga o prazo; mais rápida não encurta', (t) => {
+  const { n, synth, tick, model, speed } = setupTypical(t);
+  n.play();
+  sayAndMeasure(synth, n, tick, truthOf(model, 0, 0.7, 1, false)); // frase 0 a 0,7×
+  const slow = speed() / DEFAULT_SPEED;
+  assert.ok(Math.abs(slow - 0.7) < 0.01);
+  const chars = TYPICAL[1].length;
+  const longer = Math.ceil((chars / (CHARS_PER_SECOND * slow)) * 1000 * WATCHDOG_FACTOR + WATCHDOG_SLACK_MS);
+  const spoken = synth.spoken.length;
+  synth.last.start();
+  tick(dog(chars));
+  assert.equal(synth.spoken.length, spoken, 'o prazo antigo não corta a voz lenta');
+  tick(longer - dog(chars) - 1);
+  assert.equal(synth.spoken.length, spoken);
+  tick(1);
+  assert.equal(synth.spoken.length, spoken + 1);
+});
+
+test('vigia: voz calibrada mais rápida mantém o prazo padrão', (t) => {
+  const { n, synth, tick, model, speed } = setupTypical(t);
+  n.play();
+  sayAndMeasure(synth, n, tick, truthOf(model, 0, 1.3, 1, false));
+  assert.ok(speed() > DEFAULT_SPEED);
+  const spoken = synth.spoken.length;
+  synth.last.start();
+  tick(dog(TYPICAL[1].length) - 1);
+  assert.equal(synth.spoken.length, spoken);
+  tick(1);
+  assert.equal(synth.spoken.length, spoken + 1);
 });
 
 test('sortVoices: só o idioma; locais, depois en-US, depois nome', () => {

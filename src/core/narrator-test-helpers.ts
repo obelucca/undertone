@@ -100,3 +100,11 @@ export function asDeps(synth: FakeSynth): { synth: SpeechSynthesis; Utterance: t
     Utterance: FakeUtterance as unknown as typeof SpeechSynthesisUtterance,
   };
 }
+
+/** Palavras de um texto como o modelo corta (Intl.Segmenter, só `isWordLike`), em offsets do texto. */
+export function wordSpans(text: string, lang = 'en'): Array<{ start: number; end: number }> {
+  const seg = new Intl.Segmenter(lang, { granularity: 'word' });
+  return [...seg.segment(text)]
+    .filter((s) => s.isWordLike)
+    .map((s) => ({ start: s.index, end: s.index + s.segment.length }));
+}
