@@ -62,7 +62,18 @@ let n = 0;
 
 afterEach(() => { log.length = 0; created = 0; n = 0; mock.timers.reset(); });
 
+/** Deixa rodar as tarefas agendadas (uma geração por tarefa). */
+function flush(): void {
+  for (let i = 0; i < 10; i++) mock.timers.tick(1);
+}
+const starts = () => log.filter((l) => l.endsWith('.start offset=rand')).length;
+const fakeGen = (calls: string[]) => (id: string): [Float32Array, Float32Array] => {
+  calls.push(id);
+  return [new Float32Array(8), new Float32Array(8)];
+};
+
 test('Ambience: contexto síncrono no start, estado guardado aplicado nele', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
   const a = new Ambience();
   a.setMaster(100);
   a.setLayer('chuva', { on: true, volume: 80 });
@@ -70,6 +81,8 @@ test('Ambience: contexto síncrono no start, estado guardado aplicado nele', asy
   const p = a.start();
   assert.equal(created, 1, 'AudioContext criado antes de qualquer await');
   await p;
+  assert.ok(!log.includes('buffer.new'), 'nada gerado dentro do gesto');
+  flush();
   assert.ok(log.includes('buffer.new'));
   assert.ok(log.some((l) => l.endsWith('.start offset=rand')));
   await a.start();
@@ -85,6 +98,7 @@ test('Ambience: fade antes do stop, religar cria fonte nova, bus acompanha as ca
   a.setMaster(100);
   a.setLayer('chuva', { on: true, volume: 50 });
   a.setLayer('rosa', { on: true, volume: 50 });
+  flush();
   assert.ok(log.some((l) => /target 0\.2121/.test(l)), 'bus = 0,3/√2 com duas camadas');
   log.length = 0;
   a.setLayer('rosa', { on: false, volume: 50 });
@@ -96,8 +110,70 @@ test('Ambience: fade antes do stop, religar cria fonte nova, bus acompanha as ca
   assert.equal(log.filter((l) => l.endsWith('.start offset=rand')).length, 1, 'fonte nova');
   mock.timers.tick(2000);
   assert.equal(log.filter((l) => l.endsWith('.stop')).length, 1, 'só a velha para, depois do fade');
+  flush();
   log.length = 0;
   a.duck(true);
   assert.ok(log.some((l) => /target 0\.1485/.test(l)), 'ducking: 0,3/√2 × 0,7');
+  a.destroy();
+});
+
+test('Ambience: start() e setLayer() não geram som de forma síncrona; a fonte nasce depois do timer', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const calls: string[] = [];
+  const a = new Ambience(fakeGen(calls) as never);
+  a.setLayer('chuva', { on: true, volume: 50 });
+  a.setLayer('rosa', { on: true, volume: 50 });
+  const p = a.start();
+  await p;
+  a.setLayer('vento', { on: true, volume: 50 });
+  assert.deepEqual(calls, [], 'nenhum generateSound dentro de chamada pública');
+  assert.equal(starts(), 0);
+  flush();
+  assert.equal(calls.length, 3);
+  assert.equal(starts(), 3);
+  a.destroy();
+});
+
+test('Ambience: ligar e desligar antes do timer não cria fonte; ligar-desligar-ligar cria uma só', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const a = new Ambience(fakeGen([]) as never);
+  await a.start();
+  a.setLayer('rosa', { on: true, volume: 50 });
+  a.setLayer('rosa', { on: false, volume: 50 });
+  flush();
+  assert.equal(starts(), 0);
+  a.setLayer('vento', { on: true, volume: 50 });
+  a.setLayer('vento', { on: false, volume: 50 });
+  a.setLayer('vento', { on: true, volume: 50 });
+  flush();
+  assert.equal(starts(), 1, 'uma fonte só');
+  a.destroy();
+});
+
+test('Ambience: destroy antes do timer não cria nada', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const calls: string[] = [];
+  const a = new Ambience(fakeGen(calls) as never);
+  await a.start();
+  a.setLayer('rosa', { on: true, volume: 50 });
+  a.destroy();
+  flush();
+  assert.equal(starts(), 0);
+  assert.deepEqual(calls, []);
+});
+
+test('Ambience: pré-aquecimento antes do start() deixa o som pronto; o start() não gera de novo', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const calls: string[] = [];
+  const a = new Ambience(fakeGen(calls) as never);
+  a.setLayer('chuva', { on: true, volume: 50 });
+  assert.deepEqual(calls, [], 'agendado, não síncrono');
+  flush();
+  assert.deepEqual(calls, ['chuva'], 'gerado em ocioso, ainda sem contexto');
+  assert.equal(created, 0);
+  await a.start();
+  assert.equal(starts(), 1, 'fonte criada no próprio start, sem esperar timer');
+  flush();
+  assert.deepEqual(calls, ['chuva'], 'sem novo gerar');
   a.destroy();
 });

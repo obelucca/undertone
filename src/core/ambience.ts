@@ -21,6 +21,16 @@ export function busGain(master: number, layersOn: number, ducking: boolean): num
   return (AMBIENT_CEILING * m) / Math.sqrt(layersOn) * (ducking ? DUCK_FACTOR : 1);
 }
 
+/**
+ * Taxa em que os sons são gerados, sempre. O AudioBuffer nasce com ela e o Web Audio reamostra se o
+ * contexto rodar noutra taxa (44,1 kHz, por ex.): assim o pré-aquecimento antes do start(), quando ainda
+ * não se sabe a taxa do contexto, nunca se perde nem se gera duas vezes.
+ */
+export const GEN_SAMPLE_RATE = 48000;
+
+type Generator = typeof generateSound;
+type Stereo = ReturnType<Generator>;
+
 interface Voice {
   source: AudioBufferSourceNode;
   fade: GainNode;
@@ -40,12 +50,20 @@ export class Ambience implements AmbienceApi {
   private destroyed = false;
   private master = 60;
   private ducking = false;
+  /** Amostras geradas, por `id@taxa`. Gerar custa 100–400 ms de DSP: nunca dentro de um gesto. */
+  private readonly samples = new Map<string, Stereo>();
   private readonly buffers = new Map<string, AudioBuffer>();
+  /** Sons esperando geração; um por tarefa, com yield entre eles. */
+  private readonly queue: SoundId[] = [];
+  private pump: { cancel: () => void } | null = null;
+  private readonly generate: Generator;
   /** Fontes já desligadas que ainda terminam o fade-out; o destroy as para. */
   private readonly retiring = new Set<Voice>();
   private readonly layers: Record<SoundId, Layer>;
 
-  constructor() {
+  /** `generate` só existe para teste (espiar/trocar o gerador); em produção é o `generateSound`. */
+  constructor(generate: Generator = generateSound) {
+    this.generate = generate;
     const layers = {} as Record<SoundId, Layer>;
     for (const s of SOUNDS) layers[s.id] = { setting: { on: false, volume: 50 }, level: null, voice: null };
     this.layers = layers;
@@ -73,6 +91,8 @@ export class Ambience implements AmbienceApi {
       if (layer.level) layer.level.gain.setTargetAtTime(layer.setting.volume / 100, now, FAST_TC);
       if (layer.setting.on && !wasOn) this.startVoice(id);
       else if (!layer.setting.on && wasOn) this.stopVoice(layer);
+    } else if (layer.setting.on && !this.destroyed) {
+      this.request(id, true); // preferência salva: aquece em ocioso, para o primeiro play já achar pronto
     }
     this.updateBus(false);
   }
@@ -99,6 +119,10 @@ export class Ambience implements AmbienceApi {
     const ctx = this.ctx;
     this.ctx = null;
     this.buffers.clear();
+    this.samples.clear();
+    this.queue.length = 0;
+    this.pump?.cancel();
+    this.pump = null;
     if (ctx) void ctx.close().catch(() => {});
   }
 
@@ -135,14 +159,65 @@ export class Ambience implements AmbienceApi {
     for (const s of SOUNDS) if (this.layers[s.id].setting.on) this.startVoice(s.id);
   }
 
-  private bufferFor(id: SoundId, ctx: AudioContext): AudioBuffer {
-    const key = `${id}@${ctx.sampleRate}`;
+  private key(id: SoundId): string {
+    return `${id}@${GEN_SAMPLE_RATE}`;
+  }
+
+  /** Pede a geração do som (sem bloquear). `idle`: pode esperar um momento ocioso do navegador. */
+  private request(id: SoundId, idle: boolean): void {
+    if (this.samples.has(this.key(id))) return;
+    if (!this.queue.includes(id)) this.queue.push(id);
+    if (this.pump && !idle) {
+      this.pump.cancel(); // quem espera ocioso é adiantado: já há alguém ouvindo
+      this.pump = null;
+    }
+    if (!this.pump) this.schedule(idle);
+  }
+
+  private schedule(idle: boolean): void {
+    const run = () => {
+      this.pump = null;
+      this.step();
+    };
+    const ric = (globalThis as { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback;
+    const cic = (globalThis as { cancelIdleCallback?: (h: number) => void }).cancelIdleCallback;
+    if (idle && typeof ric === 'function') {
+      const h = ric(run);
+      this.pump = { cancel: () => cic?.(h) };
+    } else {
+      const h = setTimeout(run, 0);
+      this.pump = { cancel: () => clearTimeout(h) };
+    }
+  }
+
+  /** Uma geração por tarefa; depois liga as camadas que estavam esperando por ela. */
+  private step(): void {
+    if (this.destroyed) return;
+    const id = this.queue.shift();
+    if (id === undefined) return;
+    if (!this.samples.has(this.key(id))) this.samples.set(this.key(id), this.generate(id, GEN_SAMPLE_RATE));
+    this.fillVoices();
+    if (this.queue.length > 0) this.schedule(this.ctx === null);
+  }
+
+  /** Cria a fonte das camadas ligadas que ainda não tem, se o som já está pronto. */
+  private fillVoices(): void {
+    if (!this.ctx || !this.bus) return;
+    for (const s of SOUNDS) {
+      const layer = this.layers[s.id];
+      if (layer.setting.on && !layer.voice && this.samples.has(this.key(s.id))) this.startVoice(s.id);
+    }
+  }
+
+  private bufferFor(id: SoundId, ctx: AudioContext): AudioBuffer | null {
+    const key = this.key(id);
     let buf = this.buffers.get(key);
     if (!buf) {
-      const [l, r] = generateSound(id, ctx.sampleRate);
-      buf = ctx.createBuffer(2, l.length, ctx.sampleRate);
-      buf.copyToChannel(l, 0);
-      buf.copyToChannel(r, 1);
+      const st = this.samples.get(key);
+      if (!st) return null;
+      buf = ctx.createBuffer(2, st[0].length, GEN_SAMPLE_RATE);
+      buf.copyToChannel(st[0], 0);
+      buf.copyToChannel(st[1], 1);
       this.buffers.set(key, buf);
     }
     return buf;
@@ -153,13 +228,17 @@ export class Ambience implements AmbienceApi {
     const bus = this.bus;
     if (!ctx || !bus) return;
     const layer = this.layers[id];
+    const buffer = this.bufferFor(id, ctx);
+    if (!buffer) {
+      this.request(id, false); // gera fora do handler; fillVoices cria a fonte quando ficar pronto
+      return;
+    }
     if (layer.voice) this.stopVoice(layer); // religada durante o fade-out: a velha termina sozinha
     if (!layer.level) {
       layer.level = ctx.createGain();
       layer.level.gain.value = layer.setting.volume / 100;
       layer.level.connect(bus);
     }
-    const buffer = this.bufferFor(id, ctx);
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.loop = true;
