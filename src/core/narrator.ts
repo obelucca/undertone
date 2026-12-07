@@ -6,6 +6,9 @@ export const CHARS_PER_SECOND = 14.5;
 export const BLOCK_PAUSE_MS = 300;
 export const JUMP_DELAY_MS = 140;
 export const ESTIMATE_TICK_MS = 60;
+/** Vigia de fala travada: dispara após duração estimada × fator + folga (as vozes Google cortam ~15 s sem onend). */
+export const WATCHDOG_FACTOR = 1.6;
+export const WATCHDOG_SLACK_MS = 3000;
 
 /** Só para teste: injeta um speechSynthesis falso. As globais se leem na chamada, nunca no import. */
 export interface NarratorDeps {
@@ -47,6 +50,7 @@ export class Narrator implements NarratorApi {
   private jumpTimer: Timer | null = null;
   private blockTimer: Timer | null = null;
   private estimateTimer: Interval | null = null;
+  private watchdogTimer: Timer | null = null;
   /** Vozes que já mandaram boundary de palavra (chave: voiceURI, ou 'default:' + lang). */
   private reliable = new Set<string>();
   /** Chegou ao fim: o próximo play() recomeça da palavra 0. */
@@ -184,10 +188,35 @@ export class Narrator implements NarratorApi {
     this.jumpTimer = null;
     this.blockTimer = null;
     this.stopEstimate();
+    this.stopWatchdog();
     if (this.utterance) {
       this.utterance = null;
       this.synth?.cancel();
     }
+  }
+
+  private stopWatchdog(): void {
+    if (this.watchdogTimer !== null) clearTimeout(this.watchdogTimer);
+    this.watchdogTimer = null;
+  }
+
+  /** Arma (ou rearma) o vigia da utterance `gen`; se disparar sem onend, segue da palavra seguinte. */
+  private armWatchdog(gen: number, sIndex: number, chars: number, rate: number): void {
+    this.stopWatchdog();
+    const ms = (chars / (CHARS_PER_SECOND * rate)) * 1000 * WATCHDOG_FACTOR + WATCHDOG_SLACK_MS;
+    this.watchdogTimer = setTimeout(() => {
+      this.watchdogTimer = null;
+      if (gen !== this.gen || !this.playing) return;
+      const sentence = this.model.sentences[sIndex];
+      const word = this.current;
+      this.stopSpeech();
+      if (word < sentence.lastWord) {
+        this.setWord(word + 1);
+        this.speakFrom(word + 1);
+      } else {
+        this.next(sIndex);
+      }
+    }, ms);
   }
 
   private stopEstimate(): void {
@@ -246,7 +275,9 @@ export class Narrator implements NarratorApi {
     }
 
     u.onstart = () => {
-      if (gen !== this.gen || this.reliable.has(key)) return;
+      if (gen !== this.gen) return;
+      this.armWatchdog(gen, sIndex, text.length, rate);
+      if (this.reliable.has(key)) return;
       const startedAt = Date.now();
       this.stopEstimate();
       this.estimateTimer = setInterval(() => {
@@ -265,20 +296,25 @@ export class Narrator implements NarratorApi {
     u.onend = () => {
       if (gen !== this.gen) return;
       this.stopEstimate();
+      this.stopWatchdog();
       this.utterance = null;
       this.next(sIndex);
     };
     u.onerror = (e: SpeechSynthesisErrorEvent) => {
       if (gen !== this.gen) return;
-      if (e.error === 'interrupted' || e.error === 'canceled') return;
       this.stopSpeech();
       this.playing = false;
       this.events.onPlayState(false);
+      // Nosso cancel sobe `gen` antes, então 'interrupted' da geração atual veio de fora (site ou
+      // navegador): para sem aviso e a palavra atual fica onde estava.
+      if (e.error === 'interrupted' || e.error === 'canceled') return;
       this.events.onNotice(noticeFor(e.error));
     };
 
     this.utterance = u;
     synth.speak(u);
+    // Se o onstart não vier, o vigia armado aqui ainda pega a fala que nunca começou.
+    this.armWatchdog(gen, sIndex, text.length, rate);
   }
 
   /** A frase sIndex acabou: entra na seguinte (com pausa entre blocos) ou termina. */

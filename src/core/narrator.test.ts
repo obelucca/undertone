@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BLOCK_PAUSE_MS, ESTIMATE_TICK_MS, JUMP_DELAY_MS, Narrator, loadVoices, sortVoices,
+  BLOCK_PAUSE_MS, CHARS_PER_SECOND, ESTIMATE_TICK_MS, JUMP_DELAY_MS, Narrator, WATCHDOG_FACTOR,
+  WATCHDOG_SLACK_MS, loadVoices, sortVoices,
 } from './narrator.ts';
 import { FakeSynth, asDeps, buildTestModel, fakeVoice } from './narrator-test-helpers.ts';
 import type { ReadingModel } from './types.ts';
@@ -108,12 +109,12 @@ test('estimativa: liga sem boundary, desliga no primeiro boundary e não volta p
   assert.equal(n.current, 3);
   synth.last.boundary(12); // a voz manda: pode até voltar
   assert.equal(n.current, 2);
-  tick(5000);
+  tick(2000);
   assert.equal(n.current, 2, 'estimativa desligada');
 
   synth.last.end();
   synth.last.start();
-  tick(5000);
+  tick(2000);
   assert.equal(n.current, 4, 'voz confiável: sem estimativa na próxima frase');
 });
 
@@ -125,7 +126,7 @@ test('estimativa usa a velocidade e não passa da frase', (t) => {
   synth.last.start();
   tick(240); // 0,24 s × 29 = 6,96 → "brave"
   assert.equal(n.current, 1);
-  tick(60_000);
+  tick(3000);
   assert.equal(n.current, 3, 'para na última palavra da frase');
 });
 
@@ -254,13 +255,144 @@ test('erro de síntese para e avisa; not-allowed vira aviso amigável', (t) => {
   assert.equal(n.playing, false);
 });
 
-test('interrupted/canceled da utterance atual não param', (t) => {
-  const { n, synth, log } = setup(t);
+test('nosso próprio cancel (pausa, salto) segue ignorado: sem aviso e sem pausa dupla', (t) => {
+  const { n, log, tick } = setup(t);
   n.play();
-  synth.last.fail('interrupted');
-  synth.last.fail('canceled');
+  n.pause(); // o FakeSynth dispara interrupted + end da utterance cancelada
+  n.play();
+  n.jumpTo(4);
+  tick(JUMP_DELAY_MS);
   assert.equal(n.playing, true);
-  assert.deepEqual(log, ['play']);
+  assert.deepEqual(log, ['play', 'pause', 'play', 'w4']);
+});
+
+test('interrupted/canceled da geração atual vem de fora: para sem aviso e o play continua da palavra', (t) => {
+  const { n, synth, log, tick } = setup(t);
+  n.play();
+  synth.last.start();
+  synth.last.boundary(12);
+  synth.last.fail('interrupted');
+  assert.equal(n.playing, false);
+  assert.deepEqual(log, ['play', 'w2', 'pause']);
+  synth.last.end(); // o onend que vem atrás do cancel externo já é de geração velha
+  tick(60_000);
+  assert.deepEqual(log, ['play', 'w2', 'pause']);
+  assert.equal(synth.spoken.length, 1);
+
+  n.play();
+  assert.equal(synth.last.text, 'new world.');
+  synth.last.fail('canceled');
+  assert.equal(n.playing, false);
+  assert.ok(!log.some((l) => l.startsWith('notice:')));
+});
+
+// Vigia: a frase 0 tem 22 caracteres a 1×: 22 / 14,5 s × 1,6 + 3 s.
+const dog = (chars: number, rate = 1) => Math.ceil((chars / (CHARS_PER_SECOND * rate)) * 1000 * WATCHDOG_FACTOR + WATCHDOG_SLACK_MS);
+
+test('vigia: sem onend, cancela e continua da palavra seguinte à atual', (t) => {
+  const { n, synth, log, tick } = setup(t);
+  n.play();
+  synth.last.start();
+  synth.last.boundary(6); // palavra 1
+  tick(dog(22) - 1);
+  assert.equal(synth.spoken.length, 1);
+  tick(1);
+  assert.equal(synth.cancels, 1);
+  assert.equal(synth.spoken.length, 2);
+  assert.equal(synth.last.text, 'new world.');
+  assert.equal(n.current, 2);
+  assert.equal(n.playing, true);
+  assert.deepEqual(log, ['play', 'w1', 'w2']);
+});
+
+test('vigia: a duração conta o trecho falado e a velocidade', (t) => {
+  const { n, synth, tick } = setup(t);
+  n.setRate(0.5);
+  n.jumpTo(2);
+  n.play(); // "new world." = 10 caracteres
+  synth.last.start();
+  tick(dog(10, 0.5) - 1);
+  assert.equal(synth.spoken.length, 1);
+  tick(1);
+  assert.equal(synth.spoken.length, 2);
+});
+
+test('vigia: sem onstart também dispara (armado no speak)', (t) => {
+  const { n, synth, tick } = setup(t);
+  n.play();
+  tick(dog(22));
+  assert.equal(synth.spoken.length, 2);
+  assert.equal(synth.last.text, 'brave new world.');
+});
+
+test('vigia: palavra atual é a última da frase, vai à primeira da próxima', (t) => {
+  const { n, synth, log, tick } = setup(t);
+  n.jumpTo(3);
+  n.play();
+  synth.last.start();
+  tick(dog(6));
+  assert.equal(synth.last.text, 'It is late.');
+  assert.equal(n.current, 4);
+  assert.deepEqual(log, ['w3', 'play', 'w4']);
+});
+
+test('vigia: na última palavra do artigo termina como no fim normal', (t) => {
+  const { n, synth, log, tick } = setup(t);
+  n.jumpTo(9);
+  n.play();
+  synth.last.start();
+  tick(dog(5));
+  assert.equal(n.playing, false);
+  assert.deepEqual(log, ['w9', 'play', 'pause', 'end']);
+  tick(60_000);
+  assert.equal(synth.spoken.length, 1);
+  n.play();
+  assert.equal(n.current, 0);
+});
+
+test('vigia: não dispara quando o onend chega a tempo', (t) => {
+  const { n, synth, tick } = setup(t);
+  n.play();
+  synth.last.start();
+  tick(5000);
+  synth.last.end();
+  assert.equal(synth.spoken.length, 2);
+  assert.equal(synth.last.text, 'It is late.');
+  assert.equal(synth.cancels, 0);
+  tick(dog(22) - 5000 - 1); // o vigia da frase 0 não pode cortar a frase 1
+  assert.equal(synth.cancels, 0);
+});
+
+test('vigia: limpo em pause, salto e destroy', (t) => {
+  const { n, synth, log, tick } = setup(t);
+  n.play();
+  synth.last.start();
+  n.pause();
+  tick(60_000);
+  assert.equal(synth.spoken.length, 1);
+
+  n.play();
+  synth.last.start();
+  n.jumpTo(4);
+  tick(JUMP_DELAY_MS);
+  assert.equal(synth.last.text, 'It is late.');
+  const spoken = synth.spoken.length;
+  synth.last.start();
+  n.destroy();
+  const cancels = synth.cancels;
+  tick(60_000);
+  assert.equal(synth.spoken.length, spoken);
+  assert.equal(synth.cancels, cancels);
+  assert.ok(!log.includes('end'));
+});
+
+test('vigia: erro de síntese também o limpa', (t) => {
+  const { n, synth, tick } = setup(t);
+  n.play();
+  synth.last.start();
+  synth.last.fail('synthesis-failed');
+  tick(60_000);
+  assert.equal(synth.spoken.length, 1);
 });
 
 test('backSentence, forwardSentence e as pontas', (t) => {
