@@ -14,9 +14,15 @@ export const SETTINGS_KEY = 'settings';
 export const SETTINGS_DEBOUNCE_MS = 300;
 export const POSITION_DEBOUNCE_MS = 1000;
 
+/**
+ * Camadas desligadas, todas a 55: os arquivos saem no mesmo nível (−26 dBFS RMS), então nenhum começa
+ * mais alto que outro. 55 é o volume da conta de níveis em ambience.ts (≈ −27 dBFS com a voz parada).
+ */
+export const DEFAULT_LAYER_VOLUME = 55;
+
 function defaultLayers(): Record<SoundId, LayerSetting> {
   const layers = {} as Record<SoundId, LayerSetting>;
-  for (const s of SOUNDS) layers[s.id] = { on: false, volume: s.id === 'chuva' ? 55 : 50 };
+  for (const s of SOUNDS) layers[s.id] = { on: false, volume: DEFAULT_LAYER_VOLUME };
   return layers;
 }
 
@@ -53,7 +59,8 @@ function num(v: unknown, fallback: number, min: number, max: number): number {
 /**
  * Mescla o que foi salvo com os padrões, campo a campo e camada a camada. Campo ausente ou do tipo
  * errado fica no padrão; número fora da faixa é trazido para dentro; velocidade vai para a de RATES
- * mais próxima. Puro: não toca no storage.
+ * mais próxima. Camada que não existe mais (os ruídos `marrom` e `rosa`, que saíram na F6) é descartada
+ * e camada nova entra com o padrão. Puro: não toca no storage.
  */
 export function mergeSettings(saved: unknown): Settings {
   const d = DEFAULT_SETTINGS;

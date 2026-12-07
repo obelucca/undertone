@@ -101,40 +101,66 @@ Página onde não dá para injetar (chrome://, Web Store, PDF) ou sem artigo: me
 
 ## Som ambiente (`core/sounds.ts` + `core/ambience.ts`)
 
-**`sounds.ts`: geradores puros**, testáveis no Node, sem Web Audio:
-`generateSound(id: SoundId, sampleRate: number, seconds = 12): [Float32Array, Float32Array]` (estéreo,
-canais descorrelacionados).
+Desde a F6 os sons de fundo são **gravações de campo reais** (CC0 1.0, do Freesound), aprovadas de
+ouvido, e não mais ruído gerado por código. Os arquivos ficam em `assets/sounds/<id>.opus` (Opus 96 kbps
+estéreo, 48 kHz, loops sem emenda, todos igualados a **−26 dBFS RMS**); o build os copia para
+`dist/sounds/` junto com os créditos, `dist/sounds/SOUNDS.md` (autor, página e licença de cada um, e a
+receita do `make_loops.py`). O pacote fica com ~4,4 MB de som.
 
-| id | nome na tela | como |
+| id | nome na tela | gravação |
 |---|---|---|
-| chuva | Chuva | cama de ruído rosa filtrada (passa-alta ~500 Hz, passa-baixa ~7 kHz) + gotas: rajadas curtas de ruído (2–8 ms, decaimento exponencial, amplitude aleatória com cauda longa), ~260/s, passa-alta ~1,5 kHz |
-| lareira | Lareira | ronco de ruído marrom (passa-baixa ~300 Hz) + estalos em rajadas (1–5 cliques de 0,5–3 ms, ~12 eventos/s, passa-alta ~800 Hz) + chiado baixo |
-| marrom | Ruído marrom | ruído marrom com passa-alta de 20 Hz (tira a deriva DC) |
-| ondas | Ondas | ruído marrom + um pouco de rosa, passa-baixa variável (200→2000 Hz) e envelope periódico de 6 s |
-| vento | Vento | ruído branco por passa-banda (SVF, Q≈2) com centro variando devagar (350–800 Hz) e amplitude lenta |
-| rosa | Ruído rosa | filtro de Paul Kellet |
+| chuva | Chuva | steady night rain, 75 s |
+| lareira | Lareira | Lit Fireplace, 75 s |
+| ondas | Ondas | Seawash (calm), 90 s |
+| vento | Vento | Dry grass rustling in the wind, 75 s |
+| riacho | Riacho | Creek 06 (loop), 29 s |
+| floresta | Floresta | Forest, Winter, Light Wind, 49 s |
 
-- **Loop sem emenda**: gerar `n + f` amostras (f = 1 s) e cruzar as `f` do fim sobre as `f` do começo
-  (equal power). Envelopes e LFOs com período que divide `seconds`.
-- **Volume agradável**: cada som sai normalizado para o mesmo RMS (0,2) com um ajuste perceptivo por som
-  (graves soam mais baixos: marrom e ondas um pouco acima) e soft clip acima de 0,99.
+**`sounds.ts`**: `SOUNDS` (id e nome, nesta ordem), `LOUDNESS_TRIM` (ajuste fino de ouvido por som,
+multiplica o ganho da camada; todos em 1,0) e o carregador.
 
-**`ambience.ts`: `class Ambience implements AmbienceApi`.**
+- **Carga**: `fetch(chrome.runtime.getURL('sounds/<id>.opus'))` → `decodeAudioData` num
+  `OfflineAudioContext` (48 kHz, 2 canais), criado na primeira decodificação. `SoundLoader` guarda um
+  `AudioBuffer` por som (o buffer não pertence a um contexto: serve ao `AudioContext` real, que reamostra
+  se rodar a 44,1 kHz), junta pedidos simultâneos numa promessa só e nunca rejeita: erro de busca ou de
+  decodificação deixa o som `error` (**indisponível**) e a próxima tentativa (ligar de novo) busca outra vez.
+  Busca e decodificador são injetáveis (teste).
+- **Pré-aquecimento**: camada salva como ligada é carregada antes do play, num momento ocioso
+  (`requestIdleCallback`, ou `setTimeout` 0), sem `AudioContext` — por isso o decodificador é offline. O
+  `AudioContext` continua nascendo síncrono no gesto (`start()`), e o primeiro play já acha o buffer pronto.
+  Camada ligada depois do play busca na hora (fora do gesto, assíncrono) e a fonte nasce quando decodificar.
+- Memória: o PCM decodificado ocupa ~23 MB por minuto de som (estéreo, float, 48 kHz; os seis juntos, ~150 MB); só entra no cache
+  o som que foi ligado, e fechar o leitor solta tudo.
 
-- Cadeia: camada (BufferSource em loop, começa num ponto aleatório) → Gain da camada (volume/100) →
-  bus → DynamicsCompressor como limitador (threshold −18 dB, ratio 20, attack 3 ms, release 250 ms) → saída.
-- **Regra de volume (a voz sempre por cima):** ganho do bus =
-  `TETO_AMBIENTE (0,3) × master/100 × 1/√(camadas ligadas) × (ducking ? 0,7 : 1)`.
-  O teto garante por construção que o fundo nunca chega ao volume da voz, qualquer que seja o controle.
+**`ambience.ts`: `class Ambience implements AmbienceApi`.** Opções do construtor: `fetchBytes` e `decode`
+(teste) e `onStatus(id, status)`, que a tela usa para mostrar "indisponível". `status(id)` devolve o estado.
+
+- Cadeia: camada (`AudioBufferSourceNode`, `loop = true`, começa num ponto aleatório) → Gain da camada
+  (volume/100 × trim) → bus → limitador (DynamicsCompressor: threshold −6 dB, knee 0, ratio 20, attack
+  3 ms, release 250 ms) → teto de pico (WaveShaper: identidade até −3 dBFS, satura suave até no máximo
+  −1 dBFS) → saída.
+- **O DynamicsCompressor soma um ganho de compensação sozinho** (spec do Web Audio:
+  `(1 / curva(0 dBFS))^0,6`): +3,4 dB com threshold −6 (o limitador antigo, threshold −18, somava +10,3 dB
+  sem estar na conta). `busGain` já desconta isso.
+- **Níveis** (dBFS RMS na saída, uma camada): `−26 + 20·log10(trim × camada/100) + 20·log10(2,6 × geral/100)
+  − 10·log10(camadas) + (voz falando ? −3,1 : 0)`. Com os padrões (geral 60, camada 55): ≈ −30 com a voz
+  falando e ≈ −27 com ela parada; geral 100 e camada 100 sem ducking: ≈ −18. A voz do sistema fica
+  tipicamente entre −20 e −16 dBFS RMS: no padrão o fundo fica 10 a 14 dB abaixo dela; no máximo, com a voz
+  falando, ≈ −21. `AMBIENT_MAX_RMS` exporta o RMS linear do máximo (geral 100, camada 100, sem ducking),
+  referência para quem põe a voz por cima. Picos nunca passam de −1 dBFS.
+  Medido no Chromium com os arquivos (render offline da mesma cadeia): padrão falando −31,0 a −30,2;
+  padrão parado −27,9 a −27,1; 100/100 −20,7 (chuva, a mais cheia de picos, perde no limitador) a −17,5;
+  seis camadas a 100 −17,9; pico máximo −1,1 dBFS.
 - Mudanças de ganho com `setTargetAtTime` (fade ~0,3 s; ligar/desligar camada ~0,8 s, e a fonte para
-  depois do fade). Buffers gerados sob demanda e guardados em cache.
-- Configurar antes do `start()` só guarda o estado; o `start()` (gesto da pessoa) aplica.
+  depois do fade).
+- Configurar antes do `start()` só guarda o estado (e pré-aquece); o `start()` (gesto da pessoa) aplica.
 
 ## Preferências (`core/settings.ts`)
 
 `chrome.storage.local`, chave `settings`. Padrões: tema `sepia`, fonte `literata`, tamanho 22 px,
 entrelinha 1,7, largura 720 px, foco ligado, velocidade 0,9, voz nula, ambiente 60, camadas todas
-desligadas com volume 50 (chuva 55). `loadSettings()` mescla o salvo com os padrões (campo novo não
+desligadas com volume 55. Camada salva que não existe mais (os ruídos `marrom` e `rosa`, que saíram na
+F6) é descartada; camada nova entra com o padrão. `loadSettings()` mescla o salvo com os padrões (campo novo não
 quebra preferência velha); `saveSettings(s)` com debounce de 300 ms.
 Posição por URL num objeto só, `positions` = `{ [urlSemHash]: { i, t } }`, com no máximo 200 entradas
 (sai a de `t` mais antigo); URL com mais de 2048 caracteres não grava nem lê; posição 0 sem entrada
@@ -221,8 +247,12 @@ ficam os ícones com `aria-label`.
   direita; "Apaga os parágrafos fora da leitura", `role="switch"`).
 - Som: VOZ (select centralizado com as vozes do idioma; as online marcadas "(online)"); SOM DE FUNDO em
   blocos 3×2 com o ícone de traço em cima do nome (`aria-pressed`); embaixo, o volume de cada camada
-  ligada ("Chuva · 55%", só aparece ligada) e "Volume do fundo · 60%"; no fim, a nota "A voz fica sempre
-  por cima: o ambiente vai no máximo a 30% do volume dela."
+  ligada ("Chuva · 55%", só aparece ligada) e "Volume do fundo · 60%"; no fim, a nota "Enquanto a voz
+  fala, o fundo abaixa um pouco. No padrão ele fica bem abaixo da voz; no máximo, chega perto dela."
+- Som que não carregou: "indisponível" (11 px, `--muted`) embaixo do nome no bloco da gaveta; no painel da
+  ilha o botão fica esmaecido e riscado, com "Riacho: indisponível" no `title` e ", indisponível" no nome
+  acessível; e o aviso (L10) "Não consegui carregar o som Riacho.". O botão continua alternando a preferência,
+  e ligar de novo tenta carregar outra vez.
 - Abaixo de 900 px a gaveta flutua sobre o texto (e sobre as ilhas), com sombra.
 
 **Teclado** (ignora quando o foco está em input/select/textarea; setas não são capturadas num range):
@@ -262,15 +292,20 @@ Fontes de leitura: `'Undertone Literata', Georgia, serif` · `'Undertone Atkinso
 
 - O conteúdo do artigo é **não confiável**: só texto (`textContent`) e `src` de imagem http(s). Nada de
   `innerHTML` com dado do artigo. Os SVG de ícone são constantes do código e podem usar `innerHTML`.
-- Permissões mínimas: `activeTab`, `scripting`, `storage`. **Sem host permissions.** Fontes como
-  `web_accessible_resources` (necessário no overlay).
+- Permissões mínimas: `activeTab`, `scripting`, `storage`. **Sem host permissions.** Fontes e sons
+  (`fonts/*`, `sounds/*`) como `web_accessible_resources` (necessário no overlay: o content script busca
+  os `.opus` por `chrome.runtime.getURL`; a CSP do site não se aplica a ele — conferido no Chromium com um
+  site de `default-src 'none'`).
+- CSP das páginas da extensão com `connect-src 'self'` (desde a F6, era `'none'`): `'self'` ali é só o
+  próprio pacote, `chrome-extension://<id>/`, para a `reader.html` buscar os sons. Continua sem rede:
+  `fetch` para qualquer outro endereço é recusado.
 - Mensagens no background: aceitar só de `sender.id === chrome.runtime.id`; validar o formato.
 - Nada sai da máquina: sem rede própria, sem telemetria. A voz é a do sistema/navegador.
 
 ## Fora do MVP
 
 Spotify Web (v0.2), voz paga com ducking pelo volume real (v0.2), biblioteca de artigos (v0.3),
-tradução por clique e vocabulário (v0.3), sons em arquivo como café e lo-fi.
+tradução por clique e vocabulário (v0.3), outros sons em arquivo como café e lo-fi.
 
 ## Decisões da integração (P0, 07/12/2026)
 
@@ -313,3 +348,4 @@ necessidade vai no relatório. Assinaturas exportadas: as dos stubs do P0 (finai
 | P3 som | `core/sounds.ts` (menos `SOUNDS`, que é final), `core/ambience.ts` (+ testes) |
 | P4a tela | `core/settings.ts`, `core/themes.ts`, `core/icons.ts`, `core/dom.ts`, `core/styles.ts`, `core/app.ts` (+ testes) |
 | P4b casca | `background.ts`, `content.ts`, `extract-entry.ts`, `reader-page.ts`, `popup.ts`, `core/library.ts` (+ testes) |
+| F6 sons reais | `core/sounds.ts` (lista nova e carregador), `core/ambience.ts` (carga, níveis, limitador e teto), `SoundId` em `types.ts`, `build.mjs` (copia `assets/sounds/*.opus` e `SOUNDS.md` para `dist/sounds/`), `static/manifest.json` (`sounds/*` acessível e `connect-src 'self'`), ícones de riacho e floresta, nota e estado "indisponível" na tela, migração das preferências (+ testes) |

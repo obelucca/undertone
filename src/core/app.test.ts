@@ -3,7 +3,7 @@ import { after, before, describe, test, type TestContext } from 'node:test';
 import { parseHTML } from 'linkedom';
 import { Ambience } from './ambience.ts';
 import {
-  COMPACT_DELAY_MS, JUMP_MESSAGE_MS, NO_VOICE_NOTICE, POINTER_NEAR_PX, canCompact, createHighlighter, formatRate,
+  COMPACT_DELAY_MS, JUMP_MESSAGE_MS, NO_VOICE_NOTICE, POINTER_NEAR_PX, SOUND_NOTE, canCompact, createHighlighter, formatRate,
   fractionToWord, isPointerNear, islandProgress, jumpMessage, keyAction, metaMinutes, minutesLeft, mountReader, nearestRate,
   paragraphStarts, progressButtonLabel, progressLabel, soundShort, soundSummary, statusText, trapIndex, wordFraction,
   wordInView, wordText, type KeyTarget,
@@ -126,11 +126,11 @@ describe('resumo do som', () => {
   test('na ordem de SOUNDS, ou "Sem som de fundo"', () => {
     const layers = structuredClone(DEFAULT_SETTINGS.layers);
     assert.equal(soundSummary(layers), 'Sem som de fundo');
-    layers.marrom.on = true;
+    layers.riacho.on = true;
     layers.chuva.on = true;
-    assert.equal(soundSummary(layers), 'Chuva + Ruído marrom');
-    layers.rosa.on = true;
-    assert.equal(soundSummary(layers), 'Chuva + Ruído marrom + Ruído rosa');
+    assert.equal(soundSummary(layers), 'Chuva + Riacho');
+    layers.floresta.on = true;
+    assert.equal(soundSummary(layers), 'Chuva + Riacho + Floresta');
   });
 });
 
@@ -150,7 +150,7 @@ describe('ilhas: textos e regras puras', () => {
     assert.equal(soundShort(layers), 'Ondas');
     layers.chuva.on = true;
     assert.equal(soundShort(layers), 'Chuva + 1', 'na ordem de SOUNDS, não na ordem de ligar');
-    layers.rosa.on = true;
+    layers.floresta.on = true;
     assert.equal(soundShort(layers), 'Chuva + 2');
   });
 
@@ -528,17 +528,22 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     // som (gaveta): blocos 3×2 com ícone; liga dois, resumo na ordem de SOUNDS
     const toggles = [...root.querySelectorAll('.ut-sound-toggle')] as HTMLElement[];
     assert.equal(toggles.length, 6);
+    assert.deepEqual(toggles.map((t) => t.textContent), ['Chuva', 'Lareira', 'Ondas', 'Vento', 'Riacho', 'Floresta']);
+    assert.deepEqual([...root.querySelectorAll('.ut-pop-sound-toggle')].map((t) => t.textContent),
+      ['Chuva', 'Lareira', 'Ondas', 'Vento', 'Riacho', 'Floresta'], 'os mesmos seis no painel da ilha');
     for (const t of toggles) assert.ok(t.querySelector('.ut-ico svg'), 'ícone de traço em cima do nome');
+    assert.equal(root.querySelector('.ut-drawer .ut-note')?.textContent, SOUND_NOTE);
+    assert.doesNotMatch(SOUND_NOTE, /30%/, 'a nota antiga do teto de 30% saiu');
     const layerRange = (id: string) => root.querySelector(`.ut-layer-range[data-id=${id}]`) as HTMLElement;
     assert.equal(layerRange('chuva').hidden, true, 'volume da camada só aparece ligada');
     click(toggles[2]);
     click(toggles[0]);
     assert.equal(toggles[0].getAttribute('aria-pressed'), 'true');
     assert.equal(root.querySelector('.ut-soundbtn-text')?.textContent, 'Chuva + 1');
-    assert.equal(root.querySelector('.ut-soundbtn')?.getAttribute('aria-label'), 'Som de fundo: Chuva + Ruído marrom');
+    assert.equal(root.querySelector('.ut-soundbtn')?.getAttribute('aria-label'), 'Som de fundo: Chuva + Ondas');
     assert.equal(layerRange('chuva').hidden, false);
-    assert.equal(layerRange('marrom').hidden, false);
-    assert.equal(layerRange('ondas').hidden, true);
+    assert.equal(layerRange('ondas').hidden, false);
+    assert.equal(layerRange('vento').hidden, true);
     assert.equal(root.querySelector('.ut-pop-sound-toggle[data-id=chuva]')?.getAttribute('aria-pressed'), 'true', 'o painel da ilha acompanha');
 
     // velocidade
@@ -884,6 +889,28 @@ describe('ordem dentro do gesto: a voz antes do som', () => {
       assert.equal(chuva.getAttribute('aria-pressed'), 'true');
       assert.equal(host.querySelector('.ut-sound-toggle[data-id=chuva]')?.getAttribute('aria-pressed'), 'true', 'a gaveta acompanha');
       assert.equal(host.querySelector('.ut-soundbtn-text')?.textContent, 'Chuva');
+      done();
+    }));
+
+  test('som que não carrega: "indisponível" na gaveta, esmaecido no painel da ilha e um aviso', () =>
+    withSpies(async () => {
+      // No Node não há chrome.runtime: a busca do arquivo falha de verdade, como um .opus faltando.
+      await flushPending();
+      saved.delete('settings');
+      const { host, done } = await mountTab();
+      const drawerBtn = host.querySelector('.ut-sound-toggle[data-id=riacho]') as HTMLElement;
+      const popBtn = host.querySelector('.ut-pop-sound-toggle[data-id=riacho]') as HTMLElement;
+      assert.equal(drawerBtn.querySelector('.ut-sound-state')?.textContent, '');
+      click(drawerBtn);
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(drawerBtn.querySelector('.ut-sound-state')?.textContent, 'indisponível');
+      assert.equal(drawerBtn.getAttribute('aria-pressed'), 'true', 'a preferência continua ligada');
+      assert.ok(popBtn.classList.contains('ut-unavailable'));
+      assert.equal(popBtn.getAttribute('title'), 'Riacho: indisponível');
+      assert.equal(popBtn.textContent, 'Riacho, indisponível', 'o estado entra no nome acessível');
+      assert.equal(host.querySelector('.ut-notice')?.textContent, 'Não consegui carregar o som Riacho.');
+      assert.equal(host.querySelector('.ut-sound-toggle[data-id=chuva] .ut-sound-state')?.textContent, '', 'só o que falhou');
+      click(drawerBtn); // desliga
       done();
     }));
 

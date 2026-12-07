@@ -1,8 +1,8 @@
 // Ícones SVG de traço, constantes do código (os `path` vêm do canvas). Só estas strings podem ir por
 // innerHTML (ver `icon()` em dom.ts); nada do artigo passa por aqui. O tamanho vem do CSS.
 // "fechar" e "abrir fora" não existem no canvas: desenhados no mesmo traço (2 px, ponta redonda).
-// Sons (F5): chuva, lareira, ondas e vento vêm da prancha "Gaveta centralizada"; ruído marrom e ruído
-// rosa não estão nela (ela mostra Café e Floresta, que não são sons nossos) e foram desenhados aqui.
+// Sons: chuva, lareira, ondas e vento vêm da prancha "Gaveta centralizada" (F5); riacho (duas margens
+// sinuosas) e floresta (dois pinheiros) entraram na F6 e foram desenhados aqui, no mesmo traço.
 // "voltou" vem da prancha de estados da ilha C; "pulou" é o espelho dele.
 
 const stroke = (d: string): string =>
@@ -27,10 +27,10 @@ export const ICONS = {
   abrirFora: stroke('M14 4h6v6M20 4l-9 9M19 14v5H5V5h5'),
   chuva: stroke('M7 15l-1 3M12 15l-1 3M17 15l-1 3M6 12a4 4 0 0 1 .5-8A5 5 0 0 1 16 5a4 4 0 0 1 1 7.9'),
   lareira: strokeRound('M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-3 2-4 2-7 2 1 3 3 3 5'),
-  marrom: strokeRound('M3 15c2.5-6 5.5-6 8 0s5.5 6 8 0M20 15h1'),
   ondas: stroke('M2 9c2-2 4-2 6 0s4 2 6 0 4-2 6 0M2 15c2-2 4-2 6 0s4 2 6 0 4-2 6 0'),
   vento: stroke('M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h7'),
-  rosa: strokeRound('M3 12h2l2-5 2 10 2-8 2 6 2-4 2 3 1-2h3'),
+  riacho: strokeRound('M7 3c-2 4 6 6 4 10s-6 5-4 8M15 3c-2 4 6 6 4 10s-6 5-4 8'),
+  floresta: strokeRound('M8 3L4 10h2.5L3 16h10L9.5 10H12zM8 16v5M17 8l-3 5h2l-2.5 4h7L18 13h2zM17 17v4'),
   voltou: strokeRound('M9 14l-4-4 4-4M5 10h9a5 5 0 0 1 0 10h-2'),
   pulou: strokeRound('M15 14l4-4-4-4M19 10h-9a5 5 0 0 0 0 10h2'),
 } as const;

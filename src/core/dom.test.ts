@@ -59,7 +59,7 @@ describe('el()', () => {
   });
 
   test('ícones dos seis sons e do salto existem', () => {
-    for (const name of ['chuva', 'lareira', 'marrom', 'ondas', 'vento', 'rosa', 'voltou', 'pulou'] as const) {
+    for (const name of ['chuva', 'lareira', 'ondas', 'vento', 'riacho', 'floresta', 'voltou', 'pulou'] as const) {
       assert.match(ICONS[name], /^<svg [^>]*stroke="currentColor"/, name);
     }
   });

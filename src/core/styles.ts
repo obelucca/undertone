@@ -131,6 +131,8 @@ export const READER_CSS = `
 .ut-sound-toggle .ut-ico{width:20px;height:20px;color:var(--muted)}
 .ut-sound-toggle[aria-pressed="true"]{background:var(--sentence);box-shadow:inset 0 0 0 2px var(--accent);font-weight:600}
 .ut-sound-toggle[aria-pressed="true"] .ut-ico{color:var(--accent)}
+.ut-sound-state{font-size:11px;line-height:1;color:var(--muted);font-weight:400}
+.ut-sound-state:empty{display:none}
 .ut-drawer .ut-note{margin:0;font-size:12px;color:var(--muted);line-height:1.45;text-align:center}
 
 /* ---------------------------------------------------------------- ilhas (opção C) */
@@ -198,6 +200,7 @@ export const READER_CSS = `
 .ut-pop-sounds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .ut-pop-sound-toggle{height:36px;border-radius:18px;background:var(--isl-raised);font-size:12px;text-align:center;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ut-pop-sound-toggle[aria-pressed="true"]{background:var(--isl-on);color:var(--isl-on-text);box-shadow:inset 0 0 0 1px var(--isl-accent)}
+.ut-pop-sound-toggle.ut-unavailable{color:var(--isl-muted);text-decoration:line-through}
 .ut-fundo{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--isl-muted)}
 .ut-root .ut-fundo input[type=range]{flex:1;width:auto;min-width:0;accent-color:var(--isl-accent)}
 .ut-fundo-value{color:var(--isl-text);min-width:3.2em;text-align:right}
