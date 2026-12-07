@@ -223,3 +223,45 @@ Fontes de leitura: `'Undertone Literata', Georgia, serif` · `'Undertone Atkinso
 
 Spotify Web (v0.2), voz paga com ducking pelo volume real (v0.2), biblioteca de artigos (v0.3),
 tradução por clique e vocabulário (v0.3), sons em arquivo como café e lo-fi.
+
+## Decisões da integração (P0, 07/12/2026)
+
+Respostas às lacunas que o plano do arquiteto levantou. Valem como parte da spec.
+
+| # | assunto | decisão |
+|---|---|---|
+| L1 | `<p>` dentro de `li`/`blockquote` | herda o tipo do ancestral mais próximo: dentro de `li` vira `item`, dentro de `blockquote` vira `quote` |
+| L2 | bloco "falado" sem palavra ("—", "***") | fica com `spoken:false` e contagens 0; renderiza como texto simples |
+| L3 | `img` com `src` relativo | `buildModel` resolve com `new URL(src, article.url)` e só aceita http(s) depois de resolvido; o render confere de novo |
+| L4 | `firstSentence`/`firstWord` de bloco não falado | o índice corrente (`sentences.length`, `words.length`) com contagem 0 |
+| L5 | `Sentence.lastWord` | **inclusivo** |
+| L6 | mesmo URL aberto duas vezes | id novo a cada vez; a lista `articles` tira a entrada antiga do mesmo URL e apaga a chave dela |
+| L7 | "Parágrafo X de N" | N = blocos falados sem o título (heading, paragraph, item, quote); no título, "Título". As marcas da barra usam o mesmo conjunto |
+| L8 | "N min" na meta | `max(1, ceil(palavras / 150))`, a 1×; só o "restantes" do rodapé usa a velocidade |
+| L9 | Espaço com foco num botão | se o alvo é `button`, `[role=switch]` ou `[role=slider]`, deixar o comportamento nativo; não é play/pausa |
+| L10 | onde aparece o aviso (`onNotice`, erro do "Abrir no Undertone") | linha acima do rodapé, `role="status"`, some em 4 s |
+| L11 | nenhuma voz no idioma | aviso "Não encontrei voz em inglês neste navegador." e o play segue com a voz padrão do `lang` |
+| L12 | `play()` depois do fim | recomeça da palavra 0 |
+| L13 | `reader.html` com id inexistente/podado | tela "Este artigo não está mais guardado. Abra de novo a partir da página." |
+| L14 | erro vindo de atalho (sem popup) | `chrome.action.setBadgeText({tabId, text:'!'})` + `setTitle` com a mensagem, por 4 s |
+| L15 | popup/atalho na própria `reader.html` | "Este artigo já está aberto no Undertone." |
+| L16 | chave da posição | URL sem `#hash`; índice fora do intervalo é ignorado |
+| L17 | `table` como code | linhas separadas por `\n`, células por ` · `; não falado |
+| L18 | nomes dos temas | Papel, Sépia, Cinza, Noite |
+| L19 | quota do `storage.local` | no erro de quota, despejar o mais antigo e tentar de novo; sem permissão nova |
+| L20 | contraste de `--upcoming` (~3,4:1) | **exceção registrada**: só aparece no bloco atual do modo foco, a ×1,18 do tamanho (26 px no padrão), que é texto grande (3:1). Não entra no teste de 4,5:1; `--muted` e `--on-accent` entram |
+| L21 | chave de "voz confiável" com voz nula | `'default:' + lang` |
+| — | gravar a posição antes de "Abrir no Undertone" | **o app** (P4a) chama o flush da posição antes de `onOpenExternal`; a casca não importa `settings.ts` |
+
+### Pacotes e donos de arquivo
+
+Ninguém edita `types.ts`, `fonts.ts`, `package.json`, `build.mjs`, `static/*` nem arquivo de outro pacote;
+necessidade vai no relatório. Assinaturas exportadas: as dos stubs do P0 (finais) e as do plano.
+
+| pacote | arquivos |
+|---|---|
+| P1 texto | `core/extract.ts`, `core/model.ts`, `core/render.ts` (+ testes) |
+| P2 voz | `core/narrator.ts` (+ testes) |
+| P3 som | `core/sounds.ts` (menos `SOUNDS`, que é final), `core/ambience.ts` (+ testes) |
+| P4a tela | `core/settings.ts`, `core/themes.ts`, `core/icons.ts`, `core/dom.ts`, `core/styles.ts`, `core/app.ts` (+ testes) |
+| P4b casca | `background.ts`, `content.ts`, `extract-entry.ts`, `reader-page.ts`, `popup.ts`, `core/library.ts` (+ testes) |
