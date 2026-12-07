@@ -4,31 +4,47 @@
 <meta charset="utf-8">
 <title>Undertone</title>
 <style>
-body{margin:0;width:300px;font:14px/1.4 Inter,system-ui,'Segoe UI',sans-serif;color:#2B2B2B;background:#FAF8F3}
-main{padding:16px;display:flex;flex-direction:column;gap:10px}
-.brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px;margin-bottom:4px}
-button{font:inherit;color:inherit;cursor:pointer;text-align:left;padding:12px 14px;border-radius:10px;border:1px solid #E6E1D6;background:#fff;display:flex;flex-direction:column;gap:2px}
-button:hover{border-color:#2F4B7C}
-button.primary{background:#2F4B7C;border-color:#2F4B7C;color:#fff}
-button .t{font-weight:600}
-button .d{font-size:12px;opacity:.8}
-button:disabled{opacity:.5;cursor:default}
-.keys{font-size:12px;color:#66625B}
-kbd{font:12px ui-monospace,Consolas,monospace;background:#F1EEE6;border:1px solid #E6E1D6;border-radius:4px;padding:0 4px}
-.error{font-size:13px;color:#8A2D1F;background:#FBE9E5;border-radius:8px;padding:8px 10px}
-:focus-visible{outline:2px solid #2F4B7C;outline-offset:2px}
+/* Ilha preta do leitor: numa janela de popup o cartão é o próprio body (raio e sombra não aparecem). */
+html,body{margin:0;background:#0A0A0C}
+body{width:320px;font:14px/1.4 Inter,system-ui,'Segoe UI',sans-serif;color:#E4E4E7}
+[hidden]{display:none!important}
+main{padding:18px;display:flex;flex-direction:column;gap:14px}
+p{margin:0}
+.brand{display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:600;color:#E4E4E7}
+#chip{background:#1E1F24;border-radius:16px;padding:10px 14px;text-align:center}
+#chip .label{display:block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#A0A0A8}
+#tab-title{margin-top:4px;font-size:13px;line-height:1.35;color:#E4E4E7;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+#error{background:#2A1A1C;box-shadow:inset 0 0 0 1px #5C2B30;border-radius:16px;padding:12px 14px;text-align:center;font-size:13px;line-height:1.4;color:#F4C7C3}
+#open{font:inherit;font-size:15px;font-weight:600;height:52px;border:0;border-radius:26px;background:#8FA8E0;color:#14181F;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px}
+#open:not(:disabled):hover{filter:brightness(1.06)}
+#open:disabled{opacity:1;cursor:default}
+main[data-state=busy] #open{background:#2E3B5E;color:#FFFFFF;gap:10px}
+main[data-state=error] #open{background:#1E1F24;color:#E4E4E7;box-shadow:inset 0 0 0 1px #2A2B30}
+#open .spin{animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){#open .spin{animation:none}}
+#hint{text-align:center;font-size:11px;line-height:1.6;color:#A0A0A8}
+kbd{font:11px ui-monospace,Consolas,monospace;background:#1E1F24;border-radius:6px;padding:2px 6px;color:#E4E4E7}
+:focus-visible{outline:2px solid #8FA8E0;outline-offset:2px}
 </style>
 </head>
 <body>
-<main>
+<main data-state="idle">
   <div class="brand">
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2F4B7C" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2"/></svg>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8FA8E0" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2"/></svg>
     Undertone
   </div>
-  <button id="open" class="primary"><span class="t">Abrir no Undertone</span><span class="d">Lê o artigo numa aba própria</span></button>
-  <button id="here"><span class="t">Ouvir nesta página</span><span class="d">Abre o leitor por cima do site</span></button>
-  <p id="error" class="error" role="alert" hidden></p>
-  <p class="keys"><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> abre no Undertone · <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> ouve aqui</p>
+  <div id="chip" hidden>
+    <span class="label">Nesta aba</span>
+    <span id="tab-title"></span>
+  </div>
+  <p id="error" role="alert" hidden></p>
+  <button id="open" type="button" autofocus>
+    <svg class="play" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
+    <svg class="spin" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8FA8E0" stroke-width="2.4" stroke-linecap="round" aria-hidden="true" hidden><path d="M12 3a9 9 0 1 1-9 9"/></svg>
+    <span class="label">Abrir no Undertone</span>
+  </button>
+  <p id="hint" aria-live="polite" hidden></p>
 </main>
 <script src="popup.js"></script>
 </body>
