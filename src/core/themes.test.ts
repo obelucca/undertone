@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { FONTS, FONT_IDS, THEMES, THEME_IDS, THEME_VARS } from './themes.ts';
+
+function luminance(hex: string): number {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!m) throw new Error(`cor não é #RRGGBB: ${hex}`);
+  const n = Number.parseInt(m[1], 16);
+  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+}
+
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+describe('temas', () => {
+  test('quatro temas, com os nomes da L18', () => {
+    assert.deepEqual([...THEME_IDS], ['papel', 'sepia', 'cinza', 'noite']);
+    assert.deepEqual(THEME_IDS.map((id) => THEMES[id].name), ['Papel', 'Sépia', 'Cinza', 'Noite']);
+  });
+
+  test('todo tema tem as 13 variáveis, e só elas', () => {
+    assert.equal(THEME_VARS.length, 13);
+    for (const id of THEME_IDS) {
+      const keys = Object.keys(THEMES[id].vars).sort();
+      assert.deepEqual(keys, [...THEME_VARS].sort(), id);
+      for (const v of THEME_VARS) {
+        const value = THEMES[id].vars[v];
+        assert.ok(value === 'transparent' || /^#[0-9A-F]{6}$/.test(value), `${id} ${v} = ${value}`);
+      }
+    }
+  });
+
+  test('valores conferem com a tabela da spec (amostra por tema)', () => {
+    assert.equal(THEMES.papel.vars['--bg'], '#FAF8F3');
+    assert.equal(THEMES.sepia.vars['--accent'], '#7A4E2D');
+    assert.equal(THEMES.cinza.vars['--word'], '#9EC1E8');
+    assert.equal(THEMES.noite.vars['--word-line'], '#8FA8E0');
+    assert.equal(THEMES.noite.vars['--on-accent'], '#14181F');
+    assert.equal(THEMES.noite.scheme, 'dark');
+  });
+
+  // L20: --muted contra --bg e --surface, --on-accent contra --accent, todos ≥ 4,5:1.
+  // --upcoming é exceção registrada (só aparece grande, no bloco atual do modo foco).
+  for (const id of THEME_IDS) {
+    test(`contraste 4,5:1 no tema ${id}`, () => {
+      const v = THEMES[id].vars;
+      const pairs: [string, string, string][] = [
+        ['--muted/--bg', v['--muted'], v['--bg']],
+        ['--muted/--surface', v['--muted'], v['--surface']],
+        ['--on-accent/--accent', v['--on-accent'], v['--accent']],
+        ['--text/--bg', v['--text'], v['--bg']],
+        ['--word-text/--word', v['--word-text'], v['--word']],
+      ];
+      for (const [name, fg, bg] of pairs) {
+        const c = contrast(fg, bg);
+        assert.ok(c >= 4.5, `${id} ${name}: ${c.toFixed(2)}:1`);
+      }
+    });
+  }
+
+  test('a conta de contraste confere com um par conhecido', () => {
+    assert.equal(contrast('#000000', '#FFFFFF').toFixed(1), '21.0');
+    assert.equal(contrast('#777777', '#FFFFFF').toFixed(2), '4.48');
+  });
+});
+
+describe('fontes', () => {
+  test('três fontes, com as pilhas da spec', () => {
+    assert.deepEqual([...FONT_IDS], ['literata', 'atkinson', 'georgia']);
+    assert.equal(FONTS.literata.stack, "'Undertone Literata', Georgia, serif");
+    assert.equal(FONTS.atkinson.stack, "'Undertone Atkinson', system-ui, sans-serif");
+    assert.equal(FONTS.georgia.stack, "Georgia, 'Times New Roman', serif");
+    assert.deepEqual(FONT_IDS.map((id) => FONTS[id].name), ['Literata', 'Atkinson', 'Georgia']);
+  });
+});
