@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { parseHTML } from 'linkedom';
+import { Ambience } from './ambience.ts';
 import {
-  NO_VOICE_NOTICE, createHighlighter, formatRate, keyAction, metaMinutes, minutesLeft, mountReader, nearestRate,
-  paragraphStarts, progressLabel, soundSummary, statusText, type KeyTarget,
+  NO_VOICE_NOTICE, createHighlighter, formatRate, fractionToWord, keyAction, metaMinutes, minutesLeft, mountReader,
+  nearestRate, paragraphStarts, progressLabel, soundSummary, statusText, trapIndex, wordFraction, type KeyTarget,
 } from './app.ts';
+import { Narrator } from './narrator.ts';
 import { DEFAULT_SETTINGS, flushPending, setStorage, type StorageLike } from './settings.ts';
+import { READER_CSS } from './styles.ts';
+import { THEMES, THEME_IDS } from './themes.ts';
 import type { Article, Block, BlockKind, ReadingModel, Sentence, Word } from './types.ts';
 
 // ---------------------------------------------------------------- modelo feito à mão (independe do P1)
@@ -54,6 +58,39 @@ describe('rótulo de progresso (L7)', () => {
 
   test('marcas da barra: início de cada parágrafo contado', () => {
     assert.deepEqual([...paragraphStarts(model)], [3, 8, 10, 14]);
+  });
+});
+
+describe('escala da barra: preenchimento, marcas e clique', () => {
+  test('a palavra 0 em 0, a última em 1; uma palavra só fica em 0', () => {
+    assert.equal(wordFraction(0, 20), 0);
+    assert.equal(wordFraction(19, 20), 1);
+    assert.equal(wordFraction(0, 1), 0);
+    assert.equal(wordFraction(0, 0), 0);
+    assert.equal(fractionToWord(0.5, 1), 0);
+    assert.equal(fractionToWord(1, 20), 19);
+    assert.equal(fractionToWord(-1, 20), 0);
+  });
+
+  test('clicar exatamente na marca leva à primeira palavra do parágrafo', () => {
+    const total = model.words.length; // 20
+    for (const start of paragraphStarts(model)) {
+      assert.equal(fractionToWord(wordFraction(start, total), total), start, `marca ${start}`);
+    }
+    // Na escala antiga (start / total) a marca do 4º parágrafo caía na última palavra do 3º.
+    assert.equal(fractionToWord(14 / total, total), 13);
+  });
+});
+
+describe('prisão de foco (índices)', () => {
+  test('Tab circula, Shift+Tab volta, fora da lista entra pela ponta', () => {
+    assert.equal(trapIndex(4, 3, false), 0, 'Tab no último volta ao primeiro');
+    assert.equal(trapIndex(4, 0, true), 3, 'Shift+Tab no primeiro vai ao último');
+    assert.equal(trapIndex(4, 1, false), 2);
+    assert.equal(trapIndex(4, 2, true), 1);
+    assert.equal(trapIndex(4, -1, false), 0);
+    assert.equal(trapIndex(4, -1, true), 3);
+    assert.equal(trapIndex(0, -1, false), -1);
   });
 });
 
@@ -214,6 +251,46 @@ describe('karaokê incremental', () => {
     assert.equal(h.block, 0);
   });
 
+  test('frases terminadas do bloco atual ganham .read (e só elas, e só no bloco atual)', () => {
+    const { document } = parseHTML('<!doctype html><html><body></body></html>');
+    // bloco 0: frases 0 (palavras 0-2) e 1 (3-4); bloco 1: frases 2 (5-6) e 3 (7-8)
+    const words: Word[] = [];
+    const sentences: Sentence[] = [];
+    const blocks: Block[] = [];
+    for (const [b, sizes] of [[0, [3, 2]], [1, [2, 2]]] as [number, number[]][]) {
+      const firstWord = words.length;
+      const firstSentence = sentences.length;
+      for (const n of sizes) {
+        const fw = words.length;
+        for (let k = 0; k < n; k++) words.push({ block: b, sentence: sentences.length, start: 0, end: 1 });
+        sentences.push({ block: b, start: 0, end: 1, firstWord: fw, lastWord: words.length - 1 });
+      }
+      blocks.push({
+        kind: 'paragraph', level: 0, text: 'x', src: null, alt: '', spoken: true,
+        firstSentence, sentenceCount: sizes.length, firstWord, wordCount: words.length - firstWord,
+      });
+    }
+    const m: ReadingModel = { lang: 'en', blocks, sentences, words };
+    const span = () => document.createElement('span');
+    const sentenceEls = m.sentences.map(span);
+    const h = createHighlighter(m, m.blocks.map(() => document.createElement('p')), sentenceEls, m.words.map(span));
+    const read = () => sentenceEls.map((e) => (e.classList.contains('read') ? 1 : 0)).join('');
+    h.show(2);
+    assert.equal(read(), '0000', 'a frase atual não está terminada');
+    h.show(3);
+    assert.equal(read(), '1000', 'passou da frase 0');
+    h.show(4);
+    assert.equal(read(), '1000');
+    h.show(1); // salto para trás no bloco
+    assert.equal(read(), '0000');
+    h.show(4);
+    assert.equal(read(), '1000');
+    h.show(7); // bloco seguinte: as do bloco velho saem
+    assert.equal(read(), '0010');
+    h.show(0); // volta ao bloco 0
+    assert.equal(read(), '0000');
+  });
+
   test('só toca nas palavras entre a marca anterior e a nova', () => {
     const { h, wordEls } = setup();
     h.show(2);
@@ -246,12 +323,32 @@ function article(paragraphs: string[], url = 'https://ex.com/artigo'): Article {
   };
 }
 
-function keydown(key: string, init: { shiftKey?: boolean } = {}) {
-  const e = new dom.window.Event('keydown', { bubbles: true, cancelable: true }) as Event & { key: string; shiftKey: boolean };
-  Object.defineProperty(e, 'key', { value: key });
+interface KeyInit {
+  shiftKey?: boolean;
+  /** Tecla de verdade (padrão) ou forjada por script (false). */
+  isTrusted?: boolean;
+  /** Onde nasce o evento; padrão: a window. */
+  target?: EventTarget;
+}
+
+/** Evento de teclado no linkedom; registra se alguém chamou stopPropagation. */
+function key(type: 'keydown' | 'keyup' | 'keypress', k: string, init: KeyInit = {}) {
+  const e = new dom.window.Event(type, { bubbles: true, cancelable: true }) as Event & { key: string; stopped: boolean };
+  Object.defineProperty(e, 'key', { value: k });
   Object.defineProperty(e, 'shiftKey', { value: !!init.shiftKey });
-  dom.window.dispatchEvent(e);
+  Object.defineProperty(e, 'isTrusted', { value: init.isTrusted ?? true });
+  e.stopped = false;
+  const stop = e.stopPropagation.bind(e);
+  e.stopPropagation = () => {
+    e.stopped = true;
+    stop();
+  };
+  (init.target ?? dom.window).dispatchEvent(e);
   return e;
+}
+
+function keydown(k: string, init: KeyInit = {}) {
+  return key('keydown', k, init);
 }
 
 function click(node: Element) {
@@ -443,5 +540,275 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     assert.equal(shadow.querySelector('.ut-root'), null, 'a casca destruiu');
     assert.equal(closes, 0, 'o app não chama onClose de novo nesse caminho');
     el.remove();
+  });
+});
+
+// ---------------------------------------------------------------- overlay: teclado, foco e gesto
+
+/** Troca métodos de protótipo por espiões e devolve quem desfaz. */
+function spyOn<T extends object>(proto: T, name: keyof T & string, fn: (orig: (...a: unknown[]) => unknown, self: unknown, args: unknown[]) => unknown) {
+  const orig = (proto as Record<string, (...a: unknown[]) => unknown>)[name];
+  (proto as Record<string, unknown>)[name] = function (this: unknown, ...args: unknown[]) {
+    return fn(orig, this, args);
+  };
+  return () => {
+    (proto as Record<string, unknown>)[name] = orig;
+  };
+}
+
+describe('overlay: as teclas não escapam para o site', () => {
+  async function mountOverlay(onShadow = true) {
+    const hostEl = dom.document.createElement('undertone-reader');
+    dom.document.body.appendChild(hostEl);
+    const target = onShadow ? hostEl.attachShadow({ mode: 'closed' }) : hostEl;
+    const handle = await mountReader(target, article(['One two three four.', 'Five six seven.']), { mode: 'overlay' });
+    const root = target.querySelector('.ut-root') as HTMLElement;
+    return { hostEl, target, root, handle, done: () => (handle.destroy(), hostEl.remove()) };
+  }
+
+  test('keydown + keyup + keypress do Espaço: uma ação só; keyup/keypress das teclas tratadas param', async () => {
+    let toggles = 0;
+    const undo = spyOn(Narrator.prototype, 'toggle', () => void toggles++);
+    try {
+      const { done } = await mountOverlay();
+      const down = keydown(' ');
+      assert.equal(toggles, 1);
+      assert.equal(down.defaultPrevented, true);
+      for (const [type, k] of [['keyup', ' '], ['keypress', ' '], ['keyup', 'ArrowRight'], ['keyup', 'ArrowLeft'], ['keyup', 'Escape']] as const) {
+        const e = key(type, k);
+        assert.equal(e.defaultPrevented, true, `${type} ${k} prevenido`);
+        assert.equal(e.stopped, true, `${type} ${k} parado`);
+      }
+      assert.equal(toggles, 1, 'keyup/keypress não disparam a ação de novo');
+      const other = key('keyup', 'a');
+      assert.equal(other.defaultPrevented, false, 'tecla não tratada: sem preventDefault na window');
+      done();
+      assert.equal(key('keyup', ' ').defaultPrevented, false, 'listeners de keyup saem no destroy');
+    } finally {
+      undo();
+    }
+  });
+
+  test('tecla não tratada com alvo dentro do leitor não chega à bolha do document (e chega na aba)', async () => {
+    const seen: string[] = [];
+    const onDoc = (e: Event) => seen.push(`${e.type}:${(e as KeyboardEvent).key}`);
+    for (const t of ['keydown', 'keyup', 'keypress']) dom.document.addEventListener(t, onDoc);
+    try {
+      // Host comum (sem shadow): no linkedom a bolha não atravessa o shadow root, e assim o teste mede algo.
+      const { root, done } = await mountOverlay(false);
+      const btn = root.querySelector('.ut-header button') as HTMLElement;
+      let inner = 0;
+      btn.addEventListener('keydown', () => inner++);
+      for (const k of ['/', 's', 'k']) {
+        key('keydown', k, { target: btn });
+        key('keypress', k, { target: btn });
+        key('keyup', k, { target: btn });
+      }
+      assert.equal(inner, 3, 'o nosso elemento recebeu a tecla');
+      assert.deepEqual(seen, [], 'o document do site não recebeu nada');
+      done();
+
+      // Controle: na aba a mesma tecla sobe até o document.
+      const tabHost = dom.document.createElement('div');
+      dom.document.body.appendChild(tabHost);
+      const h = await mountReader(tabHost, article(['One two.']), { mode: 'tab' });
+      key('keydown', 's', { target: tabHost.querySelector('.ut-header button') as HTMLElement });
+      assert.deepEqual(seen, ['keydown:s']);
+      h.destroy();
+      tabHost.remove();
+    } finally {
+      for (const t of ['keydown', 'keyup', 'keypress']) dom.document.removeEventListener(t, onDoc);
+    }
+  });
+
+  test('evento forjado (isTrusted falso) é ignorado no overlay e aceito na aba', async () => {
+    let toggles = 0;
+    const undo = spyOn(Narrator.prototype, 'toggle', () => void toggles++);
+    try {
+      const { root, done } = await mountOverlay();
+      const forged = keydown(' ', { isTrusted: false });
+      assert.equal(toggles, 0);
+      assert.equal(forged.defaultPrevented, false);
+      assert.equal(keydown('Escape', { isTrusted: false }).defaultPrevented, false);
+      assert.ok(root.isConnected !== false && root.parentNode, 'Esc forjado não fecha');
+      assert.equal(key('keyup', ' ', { isTrusted: false }).defaultPrevented, false);
+      done();
+
+      // Na aba (reader.html, página nossa, sem script de terceiro) o evento sintético vale.
+      const tabHost = dom.document.createElement('div');
+      dom.document.body.appendChild(tabHost);
+      const h = await mountReader(tabHost, article(['One two.']), { mode: 'tab' });
+      keydown(' ', { isTrusted: false });
+      assert.equal(toggles, 1);
+      h.destroy();
+      tabHost.remove();
+    } finally {
+      undo();
+    }
+  });
+
+  test('prisão de foco: Tab no último volta ao primeiro, Shift+Tab no primeiro vai ao último; foco no site volta', async () => {
+    let focused: Element | null = null;
+    const undoFocus = spyOn(dom.HTMLElement.prototype as unknown as { focus(): void }, 'focus', (_o, self) => {
+      focused = self as Element;
+    });
+    const hostEl = dom.document.createElement('undertone-reader');
+    dom.document.body.appendChild(hostEl);
+    const shadow = hostEl.attachShadow({ mode: 'closed' });
+    // linkedom não acompanha o foco: o shadow root devolve o que o espião registrou.
+    Object.defineProperty(shadow, 'activeElement', { configurable: true, get: () => focused });
+    const siteInput = dom.document.createElement('input');
+    dom.document.body.appendChild(siteInput);
+    try {
+      const handle = await mountReader(shadow, article(['One two three.']), { mode: 'overlay', onOpenExternal: async () => ({ ok: true }) });
+      const root = shadow.querySelector('.ut-root') as HTMLElement;
+      assert.equal(focused, root, 'abre com o foco no leitor');
+      const first = root.querySelector('.ut-header button');
+      const last = root.querySelector('.ut-soundbtn');
+
+      const e = keydown('Tab');
+      assert.equal(focused, first, 'do root, Tab entra no primeiro');
+      assert.equal(e.defaultPrevented, true);
+      assert.equal(e.stopped, true);
+      keydown('Tab', { shiftKey: true });
+      assert.equal(focused, last, 'Shift+Tab no primeiro vai ao último');
+      keydown('Tab');
+      assert.equal(focused, first, 'Tab no último volta ao primeiro');
+      assert.equal(key('keyup', 'Tab').stopped, true, 'keyup do Tab também para');
+
+      // A gaveta fechada (hidden) não entra; aberta, entra entre o cabeçalho e o rodapé.
+      const drawer = root.querySelector('.ut-drawer') as HTMLElement;
+      focused = root.querySelector('.ut-progress');
+      keydown('Tab', { shiftKey: true });
+      assert.ok(!drawer.contains(focused), 'gaveta fechada fica fora da volta');
+      click(first as HTMLElement); // abre Aparência
+      focused = root.querySelector('.ut-progress');
+      keydown('Tab', { shiftKey: true });
+      assert.equal(focused, root.querySelector('[role=switch]'), 'aberta, Shift+Tab do progresso cai no último dela');
+
+      // Foco escapa para o site (script do site, ou um caminho que o Tab não cobre): volta ao último nosso.
+      const ours = root.querySelector('.ut-play') as HTMLElement;
+      ours.dispatchEvent(new dom.window.Event('focusin', { bubbles: true }));
+      focused = siteInput;
+      siteInput.dispatchEvent(new dom.window.Event('focusin', { bubbles: true }));
+      assert.equal(focused, ours, 'o foco volta ao último elemento nosso');
+
+      handle.destroy();
+      focused = siteInput;
+      siteInput.dispatchEvent(new dom.window.Event('focusin', { bubbles: true }));
+      assert.equal(focused, siteInput, 'fechado, o leitor não segura mais o foco');
+    } finally {
+      undoFocus();
+      hostEl.remove();
+      siteInput.remove();
+    }
+  });
+});
+
+describe('ordem dentro do gesto: a voz antes do som', () => {
+  async function withSpies(run: (log: string[]) => Promise<void>) {
+    const log: string[] = [];
+    const undos = [
+      spyOn(Narrator.prototype, 'toggle', () => void log.push('narrator.toggle')),
+      spyOn(Narrator.prototype, 'jumpTo', (orig, self, args) => {
+        if (args[1]) log.push('narrator.jumpTo(play)');
+        return orig.apply(self, args);
+      }),
+      spyOn(Ambience.prototype, 'start', () => (log.push('ambience.start'), Promise.resolve())),
+      spyOn(Ambience.prototype, 'setLayer', (orig, self, args) => {
+        log.push(`ambience.setLayer(${String(args[0])})`);
+        return orig.apply(self, args);
+      }),
+    ];
+    try {
+      await run(log);
+    } finally {
+      for (const u of undos) u();
+    }
+  }
+  async function mountTab() {
+    const host = dom.document.createElement('div');
+    dom.document.body.appendChild(host);
+    const h = await mountReader(host, article(['One two three.']), { mode: 'tab' });
+    return { host, done: () => (h.destroy(), host.remove()) };
+  }
+
+  test('play: narrator.toggle antes de ambience.start', () =>
+    withSpies(async (log) => {
+      const { host, done } = await mountTab();
+      log.length = 0;
+      click(host.querySelector('.ut-play') as HTMLElement);
+      assert.deepEqual(log, ['narrator.toggle', 'ambience.start']);
+      done();
+    }));
+
+  test('toque num som: ambience.setLayer antes de ambience.start', () =>
+    withSpies(async (log) => {
+      const { host, done } = await mountTab();
+      log.length = 0;
+      click(host.querySelector('.ut-sound[data-id=chuva] .ut-sound-toggle') as HTMLElement);
+      assert.deepEqual(log, ['ambience.setLayer(chuva)', 'ambience.start']);
+      done();
+    }));
+
+  test('duplo clique numa palavra: jumpTo(play) antes de ambience.start', () =>
+    withSpies(async (log) => {
+      const { host, done } = await mountTab();
+      log.length = 0;
+      (host.querySelector('.ut-w[data-w="2"]') as HTMLElement).dispatchEvent(new dom.window.Event('dblclick', { bubbles: true, cancelable: true }));
+      assert.deepEqual(log, ['narrator.jumpTo(play)', 'ambience.start']);
+      done();
+    }));
+});
+
+// ---------------------------------------------------------------- contraste da meta (CLAUDE.md: 4,5:1)
+
+function channels(hex: string): number[] {
+  const n = Number.parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function luminance(rgb: number[]): number {
+  const [r, g, b] = rgb.map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function contrast(a: number[], b: number[]): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+/** Cor de texto com opacidade `alpha` sobre o fundo, como o navegador compõe. */
+function over(fg: string, bg: string, alpha: number): number[] {
+  const f = channels(fg);
+  const b = channels(bg);
+  return f.map((c, i) => Math.round(alpha * c + (1 - alpha) * b[i]));
+}
+/** Menor opacidade que alguma regra do READER_CSS dá à .ut-meta (1 se nenhuma). */
+function metaOpacity(css: string): number {
+  let alpha = 1;
+  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!m[1].includes('.ut-meta')) continue;
+    const op = /(?:^|;)\s*opacity\s*:\s*([\d.]+)/.exec(m[2]);
+    if (op) alpha = Math.min(alpha, Number(op[1]));
+  }
+  return alpha;
+}
+
+describe('contraste da meta no modo foco', () => {
+  test('a meta (14 px, --muted sobre --bg) fica ≥ 4,5:1 nos 4 temas com a opacidade do CSS', () => {
+    const alpha = metaOpacity(READER_CSS);
+    for (const id of THEME_IDS) {
+      const v = THEMES[id].vars;
+      const c = contrast(over(v['--muted'], v['--bg'], alpha), channels(v['--bg']));
+      assert.ok(c >= 4.5, `${id}: ${c.toFixed(2)}:1 com opacidade ${alpha}`);
+    }
+  });
+
+  test('a medida morde: com a opacidade antiga (0,38) o Sépia cai para ~2:1', () => {
+    assert.equal(metaOpacity('.a .ut-meta{color:red;opacity:.38;transition:opacity .2s}'), 0.38);
+    const v = THEMES.sepia.vars;
+    const c = contrast(over(v['--muted'], v['--bg'], 0.38), channels(v['--bg']));
+    assert.ok(c < 2.5, c.toFixed(2));
   });
 });

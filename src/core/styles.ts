@@ -65,8 +65,10 @@ export const READER_CSS = `
 /* Modo foco (opção B): bloco atual ×1,18 e nítido, os outros ×0,82 e apagados; karaokê no atual. */
 .ut-root.ut-focus .ut-text .ut-b{font-size:calc(var(--size) * var(--k) * .82)}
 .ut-root.ut-focus .ut-text .ut-b.on{font-size:calc(var(--size) * var(--k) * 1.18);color:var(--upcoming)}
-.ut-root.ut-focus .ut-text .ut-b:not(.on),.ut-root.ut-focus .ut-text .ut-meta{opacity:.38}
-.ut-root.ut-focus .ut-text .ut-b.on .ut-w.read{color:var(--text)}
+/* Só os blocos se apagam: a meta (14 px, --muted) é texto pequeno e precisa dos 4,5:1 sem opacidade. */
+.ut-root.ut-focus .ut-text .ut-b:not(.on){opacity:.38}
+/* Karaokê: palavra lida e frase terminada (com a pontuação solta dela, fora de .ut-w) em --text. */
+.ut-root.ut-focus .ut-text .ut-b.on .ut-w.read,.ut-root.ut-focus .ut-text .ut-b.on .ut-s.read{color:var(--text)}
 
 /* ---------------------------------------------------------------- gaveta */
 .ut-drawer{flex:none;width:340px;height:100%;overflow:auto;padding:24px;background:var(--surface);border-left:1px solid var(--line)}

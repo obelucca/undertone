@@ -122,6 +122,31 @@ export function formatRate(rate: number): string {
   return `${String(rate).replace('.', ',')}×`;
 }
 
+/**
+ * Posição (0..1) da palavra i na barra. É a escala única do preenchimento, das marcas de parágrafo e
+ * do clique: a palavra 0 fica em 0 e a última em 1. Com uma palavra só (ou nenhuma), tudo fica em 0.
+ */
+export function wordFraction(i: number, total: number): number {
+  if (total <= 1) return 0;
+  return Math.min(1, Math.max(0, i / (total - 1)));
+}
+
+/** Palavra do ponto f (0..1) da barra: o inverso de wordFraction, arredondado para a mais próxima. */
+export function fractionToWord(f: number, total: number): number {
+  if (total <= 1) return 0;
+  return Math.round(Math.min(1, Math.max(0, f)) * (total - 1));
+}
+
+/**
+ * Prisão de foco do overlay: índice do próximo focável depois de Tab (ou Shift+Tab, `back`) a partir do
+ * índice `index` (-1 se o foco não está em nenhum da lista). Circula nas pontas; -1 se não há focável.
+ */
+export function trapIndex(count: number, index: number, back: boolean): number {
+  if (count <= 0) return -1;
+  if (back) return index <= 0 || index >= count ? count - 1 : index - 1;
+  return index < 0 || index >= count - 1 ? 0 : index + 1;
+}
+
 export type KeyAction = 'toggle' | 'backWord' | 'forwardWord' | 'backSentence' | 'forwardSentence' | 'escape';
 
 export interface KeyInput {
@@ -173,14 +198,18 @@ export function keyAction(k: KeyInput, target: KeyTarget | null): KeyAction | nu
 export interface Highlighter {
   /** Bloco marcado agora (-1 antes do primeiro show). */
   readonly block: number;
-  /** Marca bloco, frase e palavra i (classes .on) e o karaokê (.read). Devolve true se o bloco mudou. */
+  /**
+   * Marca bloco, frase e palavra i (classes .on) e o karaokê (.read nas palavras já lidas e nas frases
+   * já terminadas do bloco atual). Devolve true se o bloco mudou.
+   */
   show(i: number): boolean;
 }
 
 /**
- * Destaque e karaokê sobre os elementos do render. Incremental: cada chamada só mexe nas palavras
- * entre a marca anterior e a nova. Ao trocar de bloco, limpa as lidas do bloco velho e o novo começa
- * todo "a vir"; num salto para trás, desmarca só o trecho daquele bloco. Nunca varre o artigo inteiro.
+ * Destaque e karaokê sobre os elementos do render. Incremental: cada chamada só mexe nas palavras (e
+ * frases) entre a marca anterior e a nova. Ao trocar de bloco, limpa as lidas do bloco velho e o novo
+ * começa todo "a vir"; num salto para trás, desmarca só o trecho daquele bloco. Nunca varre o artigo.
+ * A frase terminada também ganha .read: é o que pinta a pontuação solta dela (um " — " fora de .ut-w).
  */
 export function createHighlighter(
   model: ReadingModel,
@@ -193,18 +222,26 @@ export function createHighlighter(
   let curWordEl: HTMLElement | null = null;
   let karaokeBlock = -1;
   let readUpTo = 0;
+  let sentencesReadUpTo = 0; // frases [firstSentence do bloco, sentencesReadUpTo) estão com .read
 
-  function karaoke(i: number, block: number): void {
+  function karaoke(i: number, block: number, sentence: number): void {
     if (block !== karaokeBlock) {
       if (karaokeBlock >= 0) {
-        for (let k = model.blocks[karaokeBlock].firstWord; k < readUpTo; k++) wordEls[k]?.classList.remove('read');
+        const old = model.blocks[karaokeBlock];
+        for (let k = old.firstWord; k < readUpTo; k++) wordEls[k]?.classList.remove('read');
+        for (let s = old.firstSentence; s < sentencesReadUpTo; s++) sentenceEls[s]?.classList.remove('read');
       }
       karaokeBlock = block;
       readUpTo = model.blocks[block].firstWord;
+      sentencesReadUpTo = model.blocks[block].firstSentence;
     }
     if (i > readUpTo) for (let k = readUpTo; k < i; k++) wordEls[k]?.classList.add('read');
     else for (let k = i; k < readUpTo; k++) wordEls[k]?.classList.remove('read');
     readUpTo = i;
+    // Terminadas: as frases do bloco antes da frase da palavra atual.
+    if (sentence > sentencesReadUpTo) for (let s = sentencesReadUpTo; s < sentence; s++) sentenceEls[s]?.classList.add('read');
+    else for (let s = sentence; s < sentencesReadUpTo; s++) sentenceEls[s]?.classList.remove('read');
+    sentencesReadUpTo = sentence;
   }
 
   return {
@@ -231,7 +268,7 @@ export function createHighlighter(
         wordEl?.classList.add('on');
         curWordEl = wordEl;
       }
-      karaoke(i, w.block);
+      karaoke(i, w.block, w.sentence);
       return blockChanged;
     },
   };
@@ -415,9 +452,9 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   const voiceHint = el(doc, 'p', { class: 'ut-voice-hint', hidden: true });
 
   const masterRange = rangeInput('Volume geral', { min: 0, max: 100, step: 1 }, settings.ambientVolume, (v) => `${v}%`, (v) => {
-    ensureAudio();
     ambience.setMaster(v);
     update({ ambientVolume: v });
+    ensureAudio(); // depois do estado novo: o start() já sobe com ele
   });
   masterRange.classList.add('ut-master');
 
@@ -429,15 +466,16 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     });
     const row = el(doc, 'div', { class: 'ut-sound', 'data-id': id }, toggle, vol);
     toggle.addEventListener('click', () => {
-      ensureAudio(); // síncrono: o clique é o gesto que destrava o áudio
+      // Primeiro o estado novo da camada, depois o start(): ele já sobe com a camada ligada.
       setLayer(id, { on: !settings.layers[id].on, volume: settings.layers[id].volume });
+      ensureAudio(); // síncrono: o clique é o gesto que destrava o áudio
     });
     vol.addEventListener('input', () => {
       const v = Number(vol.value);
       if (!Number.isFinite(v)) return;
       vol.setAttribute('aria-valuetext', `${v}%`);
-      ensureAudio();
       setLayer(id, { on: settings.layers[id].on, volume: v });
+      ensureAudio();
     });
     return { id, row, toggle };
   });
@@ -468,7 +506,8 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   if (total > 0) {
     for (const start of paragraphs.starts) {
       const mark = el(doc, 'span', { class: 'ut-mark', 'aria-hidden': 'true' });
-      mark.style.setProperty('left', `${((start / total) * 100).toFixed(3)}%`);
+      // Mesma escala do preenchimento e do clique (wordFraction / fractionToWord).
+      mark.style.setProperty('left', `${(wordFraction(start, total) * 100).toFixed(3)}%`);
       progress.appendChild(mark);
     }
   }
@@ -598,7 +637,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
   function updateProgress(): void {
     const text = statusText(model, current, settings.rate, ended);
     statusEl.textContent = text;
-    const frac = ended ? 1 : total > 1 ? current / (total - 1) : 0;
+    const frac = ended ? 1 : wordFraction(current, total);
     fill.style.setProperty('width', `${(frac * 100).toFixed(3)}%`);
     progress.setAttribute('aria-valuenow', String(ended ? Math.max(0, total - 1) : current));
     progress.setAttribute('aria-valuetext', text);
@@ -677,10 +716,14 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
 
   // ---------------------------------------------------------------- ações
 
+  /**
+   * A voz vem antes do som: narrator.toggle() primeiro (a fala começa sem esperar o AudioContext) e só
+   * então ensureAudio(), ainda síncrono dentro do gesto.
+   */
   function togglePlay(): void {
-    ensureAudio();
     if (!narrator.playing) explicitJump();
     narrator.toggle();
+    ensureAudio();
   }
 
   function jump(fn: () => void): void {
@@ -753,12 +796,31 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     return t && t.nodeType === 1 ? (t as Element) : null;
   }
 
-  function onKeyDown(e: KeyboardEvent): void {
-    if (destroyed) return;
+  /** Ação da tecla, olhando o alvo real (L9: Espaço em botão, setas num range, campos de texto). */
+  function actionFor(e: KeyboardEvent): KeyAction | null {
     const t = keyTarget(e);
-    const action = keyAction(e, t
+    return keyAction(e, t
       ? { tag: t.tagName, type: t.getAttribute('type'), role: t.getAttribute('role'), editable: (t as HTMLElement).isContentEditable === true }
       : null);
+  }
+
+  /**
+   * No overlay, só a pessoa manda: o site consegue forjar um KeyboardEvent na window (isTrusted falso),
+   * e esse é ignorado. Na aba (reader.html, página nossa) não há script de terceiro: vale qualquer um.
+   */
+  const forged = (e: Event): boolean => overlay && e.isTrusted !== true;
+  const isPlainTab = (e: KeyboardEvent): boolean => e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey;
+
+  function onKeyDown(e: KeyboardEvent): void {
+    if (destroyed || forged(e)) return;
+    if (overlay && isPlainTab(e)) {
+      // Diálogo modal: Tab e Shift+Tab circulam dentro do leitor; o site nem vê a tecla.
+      trapTab(e.shiftKey);
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    const action = actionFor(e);
     if (!action) return;
     if (action === 'escape') {
       if (drawerTab) setDrawer(null);
@@ -773,6 +835,69 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     e.preventDefault();
     e.stopPropagation();
   }
+
+  /**
+   * keyup/keypress no overlay: as teclas que o keydown trata (e o Tab da prisão de foco) param aqui,
+   * sem ação nenhuma; a ação é só do keydown.
+   */
+  function onKeyEcho(e: KeyboardEvent): void {
+    if (destroyed || forged(e)) return;
+    if (!isPlainTab(e) && !actionFor(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  /**
+   * No overlay, nenhuma tecla que nasce dentro do leitor sai dele: os nossos elementos já a receberam
+   * (bolha, depois do alvo), e o document/window do site em bolha não a recebem. Sem preventDefault:
+   * o comportamento nativo do nosso campo (digitar, mexer no range, ativar o botão) continua.
+   * Listener de captura que o site registrou antes na window/document não dá para impedir.
+   */
+  const stopAtReader = (e: Event): void => e.stopPropagation();
+
+  const TABBABLE = 'button, input, select, textarea, a[href], [tabindex]';
+
+  /** Focáveis por Tab dentro do leitor, na ordem do documento: habilitados, sem tabindex negativo, visíveis. */
+  function tabbables(): HTMLElement[] {
+    return [...root.querySelectorAll<HTMLElement>(TABBABLE)].filter(isTabbable);
+  }
+
+  function isTabbable(n: HTMLElement): boolean {
+    if ((n as HTMLButtonElement).disabled === true) return false;
+    const ti = n.getAttribute('tabindex');
+    if (ti !== null && Number(ti) < 0) return false;
+    if (n.closest('[hidden]')) return false;
+    // No navegador, também o que o CSS esconde (rótulo que some abaixo de 700 px, gaveta fechada).
+    const check = (n as HTMLElement & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
+    if (typeof check === 'function' && !check.call(n, { visibilityProperty: true, checkVisibilityCSS: true })) return false;
+    return true;
+  }
+
+  /** O shadow root é fechado: o foco atual vem do próprio shadow root (activeElement), não do document. */
+  function trapTab(back: boolean): void {
+    const list = tabbables();
+    const active = activeElement();
+    const i = trapIndex(list.length, active ? list.indexOf(active as HTMLElement) : -1, back);
+    const next = i >= 0 ? list[i] : root;
+    if (typeof next.focus === 'function') next.focus();
+  }
+
+  // Último elemento nosso que teve o foco: é para ele que o foco volta se escapar para o site.
+  let lastFocused: HTMLElement | null = null;
+  const onFocusInside = (e: Event): void => {
+    const t = e.target as Node | null;
+    if (t && t.nodeType === 1 && root.contains(t)) lastFocused = t as HTMLElement;
+  };
+  /** Elemento da página que hospeda o leitor (o host do shadow root, ou o próprio contêiner). */
+  const hostEl: Element = isShadow ? (host as ShadowRoot).host : (host as HTMLElement);
+  /** Foco caiu no site com o overlay aberto (script do site, Tab que escapou): devolve ao leitor. */
+  const onFocusOutside = (e: Event): void => {
+    if (destroyed) return;
+    const t = e.target as Node | null;
+    if (!t || t === hostEl || (typeof hostEl.contains === 'function' && hostEl.contains(t))) return;
+    const back = lastFocused && lastFocused !== root && root.contains(lastFocused) && isTabbable(lastFocused) ? lastFocused : root;
+    if (typeof back.focus === 'function') back.focus({ preventScroll: true });
+  };
 
   const onPageHide = (): void => {
     if (destroyed) return;
@@ -804,7 +929,7 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
     e.preventDefault();
     progress.focus();
-    jump(() => narrator.jumpTo(Math.round(f * (total - 1))));
+    jump(() => narrator.jumpTo(fractionToWord(f, total)));
   });
   progress.addEventListener('keydown', (e) => {
     if (total === 0) return;
@@ -834,11 +959,19 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
     const i = Number(w.dataset.w);
     if (!Number.isInteger(i) || i < 0 || i >= total) return;
     e.preventDefault();
+    jump(() => narrator.jumpTo(i, true)); // a voz primeiro, como no play
     ensureAudio(); // síncrono, dentro do gesto
-    jump(() => narrator.jumpTo(i, true));
   });
 
   win.addEventListener('keydown', onKeyDown, true);
+  const ECHO_KEYS = ['keyup', 'keypress'] as const;
+  const BUBBLE_KEYS = ['keydown', 'keyup', 'keypress'] as const;
+  if (overlay) {
+    for (const t of ECHO_KEYS) win.addEventListener(t, onKeyEcho, true);
+    for (const t of BUBBLE_KEYS) host.addEventListener(t, stopAtReader);
+    host.addEventListener('focusin', onFocusInside);
+    doc.addEventListener('focusin', onFocusOutside, true);
+  }
   win.addEventListener('pagehide', onPageHide);
   doc.addEventListener('visibilitychange', onVisibility);
 
@@ -852,6 +985,12 @@ export async function mountReader(host: HTMLElement | ShadowRoot, article: Artic
       if (noticeTimer !== null) clearTimeout(noticeTimer);
       noticeTimer = null;
       win.removeEventListener('keydown', onKeyDown, true);
+      if (overlay) {
+        for (const t of ECHO_KEYS) win.removeEventListener(t, onKeyEcho, true);
+        for (const t of BUBBLE_KEYS) host.removeEventListener(t, stopAtReader);
+        host.removeEventListener('focusin', onFocusInside);
+        doc.removeEventListener('focusin', onFocusOutside, true);
+      }
       win.removeEventListener('pagehide', onPageHide);
       doc.removeEventListener('visibilitychange', onVisibility);
       narrator.destroy();
