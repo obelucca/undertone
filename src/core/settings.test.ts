@@ -45,7 +45,7 @@ describe('mergeSettings', () => {
     const s = mergeSettings(undefined);
     assert.deepEqual(s, {
       theme: 'sepia', font: 'literata', size: 22, lineHeight: 1.7, width: 720, focus: true, rate: 0.9,
-      voiceURI: null, voiceVolume: 100, sound: null, soundVolume: 57,
+      voice: 'kitten-bella', browserVoiceURI: null, voiceVolume: 100, sound: null, soundVolume: 57,
     });
     assert.deepEqual(mergeSettings(null), s);
     assert.deepEqual(mergeSettings('lixo'), s);
@@ -66,7 +66,7 @@ describe('mergeSettings', () => {
   test('valor inválido cai no padrão; número fora da faixa entra na faixa', () => {
     const s = mergeSettings({
       theme: 'roxo', font: 42, size: 'grande', lineHeight: 9, width: 100, focus: 'sim', rate: 0.93,
-      voiceURI: 7, voiceVolume: 'alto', sound: 'marrom', soundVolume: Number.POSITIVE_INFINITY,
+      voice: 'robo', browserVoiceURI: 7, voiceVolume: 'alto', sound: 'marrom', soundVolume: Number.POSITIVE_INFINITY,
     });
     assert.equal(s.theme, 'sepia');
     assert.equal(s.font, 'literata');
@@ -75,7 +75,8 @@ describe('mergeSettings', () => {
     assert.equal(s.width, 520);
     assert.equal(s.focus, true);
     assert.equal(s.rate, 0.9);
-    assert.equal(s.voiceURI, null);
+    assert.equal(s.voice, 'kitten-bella');
+    assert.equal(s.browserVoiceURI, null);
     assert.equal(s.voiceVolume, 100);
     assert.equal(s.sound, null, 'som que não existe: sem som');
     assert.equal(s.soundVolume, DEFAULT_SOUND_VOLUME);
@@ -83,7 +84,47 @@ describe('mergeSettings', () => {
     assert.equal(mergeSettings({ voiceVolume: 140, soundVolume: -3 }).soundVolume, 0);
     assert.equal(mergeSettings({ voiceVolume: 33.6, soundVolume: 70.4 }).voiceVolume, 34, 'inteiro');
     assert.equal(mergeSettings({ size: Number.NaN }).size, 22);
-    assert.equal(mergeSettings({ voiceURI: 'Google US English' }).voiceURI, 'Google US English');
+  });
+
+  describe('voz (migração da voz neural)', () => {
+    test('voice válido salvo fica, com a reserva que tiver', () => {
+      for (const voice of ['kitten-bella', 'piper-kristin', 'browser'] as const) {
+        const s = mergeSettings({ voice, browserVoiceURI: 'Microsoft Aria' });
+        assert.equal(s.voice, voice);
+        assert.equal(s.browserVoiceURI, 'Microsoft Aria');
+      }
+    });
+
+    test('sem voice, voiceURI velho vira Kitten com a voz do navegador lembrada como reserva', () => {
+      const s = mergeSettings({ theme: 'noite', voiceURI: 'Google US English' });
+      assert.equal(s.voice, 'kitten-bella');
+      assert.equal(s.browserVoiceURI, 'Google US English');
+      assert.equal(s.theme, 'noite');
+    });
+
+    test('browserVoiceURI salvo fica, e vale mais que um voiceURI velho que sobrou', () => {
+      assert.equal(mergeSettings({ voice: 'browser', browserVoiceURI: 'Aria' }).browserVoiceURI, 'Aria');
+      const s = mergeSettings({ voice: 'browser', browserVoiceURI: 'Aria', voiceURI: 'Velha' });
+      assert.equal(s.voice, 'browser');
+      assert.equal(s.browserVoiceURI, 'Aria');
+    });
+
+    test('lixo nos campos: voz desconhecida e URI que não é texto caem no padrão', () => {
+      for (const voice of [42, 'Kitten-Bella', '', null, {}, ['browser']]) {
+        assert.equal(mergeSettings({ voice }).voice, 'kitten-bella');
+      }
+      for (const v of [7, '', null, {}, ['x'], true]) {
+        assert.equal(mergeSettings({ browserVoiceURI: v }).browserVoiceURI, null);
+        assert.equal(mergeSettings({ voiceURI: v }).browserVoiceURI, null);
+      }
+      // browserVoiceURI lixo não esconde o voiceURI velho válido
+      assert.equal(mergeSettings({ browserVoiceURI: 3, voiceURI: 'Google UK' }).browserVoiceURI, 'Google UK');
+    });
+
+    test('o resultado não carrega a chave voiceURI (some na próxima gravação)', () => {
+      const s = mergeSettings({ voiceURI: 'Google US English' });
+      assert.equal('voiceURI' in s, false);
+    });
   });
 
   test('formato novo: som e volumes voltam como foram salvos; mesclar de novo não muda nada', () => {
@@ -141,6 +182,17 @@ describe('mergeSettings', () => {
     assert.equal(mergeSettings({ layers: null }).soundVolume, DEFAULT_SOUND_VOLUME);
     assert.equal(mergeSettings({ sound: 'ondas', layers: { chuva: { on: true, volume: 10 } }, ambientVolume: 10 }).sound, 'ondas',
       'o formato novo vale primeiro');
+  });
+
+  test('as duas migrações juntas: preferência da v0.1 com voiceURI e camadas', () => {
+    const s = mergeSettings({ voiceURI: 'Google US English', ambientVolume: 60, layers: { vento: { on: true, volume: 55 }, riacho: { on: true } } });
+    assert.equal(s.voice, 'kitten-bella');
+    assert.equal(s.browserVoiceURI, 'Google US English');
+    assert.equal(s.sound, 'vento');
+    assert.equal(s.soundVolume, DEFAULT_SOUND_VOLUME);
+    assert.equal(s.voiceVolume, 100);
+    for (const k of ['voiceURI', 'layers', 'ambientVolume']) assert.equal(k in s, false, k);
+    assert.deepEqual(mergeSettings(s), s);
   });
 
   test('não compartilha objeto com os padrões', () => {
@@ -206,6 +258,17 @@ describe('gravação com debounce', () => {
   test('loadSettings enxerga a preferência ainda pendente', async () => {
     saveSettings({ ...DEFAULT_SETTINGS, theme: 'cinza' });
     assert.equal((await loadSettings()).theme, 'cinza');
+  });
+
+  test('preferência velha com voiceURI: a gravação seguinte já sai no formato novo, sem a chave velha', async () => {
+    st.data.settings = { theme: 'noite', voiceURI: 'Google US English' };
+    const s = await loadSettings();
+    saveSettings({ ...s, size: 24 });
+    await flushPending();
+    const saved = st.data.settings as Record<string, unknown>;
+    assert.equal('voiceURI' in saved, false);
+    assert.equal(saved.voice, 'kitten-bella');
+    assert.equal(saved.browserVoiceURI, 'Google US English');
   });
 
   test('loadSettings mescla o que estava salvo', async () => {

@@ -554,7 +554,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   voiceSelect.addEventListener('change', () => {
     const v = voiceByURI.get(voiceSelect.value) ?? null;
     narrator.setVoice(v);
-    update({ voiceURI: v ? v.voiceURI : null });
+    update({ browserVoiceURI: v ? v.voiceURI : null });
   });
   const voiceHint = el(doc, 'p', { class: 'ut-voice-hint', hidden: true });
 
@@ -1358,7 +1358,7 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
         voiceSelect.appendChild(el(doc, 'option', { value: v.voiceURI }, v.localService ? v.name : `${v.name} (online)`));
       }
       // Sem preferência (ou a salva sumiu): a primeira da ordem do sortVoices, sem gravar a escolha.
-      const chosen = (settings.voiceURI ? voiceByURI.get(settings.voiceURI) : undefined) ?? voices[0];
+      const chosen = (settings.browserVoiceURI ? voiceByURI.get(settings.browserVoiceURI) : undefined) ?? voices[0];
       voiceSelect.value = chosen.voiceURI;
       voiceSelect.disabled = false;
       narrator.setVoice(chosen);

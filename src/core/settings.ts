@@ -2,7 +2,7 @@
 // O storage se lê na chamada (nunca no import); os testes trocam por um falso com setStorage().
 import { SOUNDS, soundVolumeForGain } from './sounds.ts';
 import { FONT_IDS, THEME_IDS } from './themes.ts';
-import type { FontId, Settings, SoundId, ThemeId } from './types.ts';
+import type { FontId, Settings, SoundId, ThemeId, VoiceChoice } from './types.ts';
 
 export const RATES: readonly number[] = [0.7, 0.8, 0.9, 1, 1.2];
 
@@ -44,7 +44,8 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   width: 720,
   focus: true,
   rate: 0.9,
-  voiceURI: null,
+  voice: 'kitten-bella',
+  browserVoiceURI: null,
   voiceVolume: DEFAULT_VOICE_VOLUME,
   sound: null,
   soundVolume: DEFAULT_SOUND_VOLUME,
@@ -58,8 +59,14 @@ export function nearestRate(rate: number): number {
   return best;
 }
 
+export const VOICE_CHOICES: readonly VoiceChoice[] = ['kitten-bella', 'piper-kristin', 'browser'];
+
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function uri(v: unknown): string | null {
+  return typeof v === 'string' && v !== '' ? v : null;
 }
 
 function num(v: unknown, fallback: number, min: number, max: number): number {
@@ -100,6 +107,11 @@ function mergeSound(s: Record<string, unknown>): { sound: SoundId | null; soundV
  * número fora da faixa é trazido para dentro; velocidade vai para a de RATES mais próxima. Som e volume
  * do som migram do formato de camadas (ver mergeSound); `layers` e `ambientVolume` não voltam. Puro: não
  * toca no storage.
+ *
+ * Voz (migração da voz neural): `voice` válido fica. Sem ele, quem tinha `voiceURI` (a voz do navegador
+ * escolhida até a v0.1) passa para o Kitten, e o `voiceURI` vira `browserVoiceURI`, a reserva lembrada.
+ * `browserVoiceURI` salvo tem precedência sobre o `voiceURI` velho. A chave `voiceURI` não sai daqui, então
+ * some na próxima gravação.
  */
 export function mergeSettings(saved: unknown): Settings {
   const d = DEFAULT_SETTINGS;
@@ -112,7 +124,8 @@ export function mergeSettings(saved: unknown): Settings {
     width: Math.round(num(s.width, d.width, WIDTH_RANGE.min, WIDTH_RANGE.max)),
     focus: typeof s.focus === 'boolean' ? s.focus : d.focus,
     rate: typeof s.rate === 'number' ? nearestRate(s.rate) : d.rate,
-    voiceURI: typeof s.voiceURI === 'string' && s.voiceURI !== '' ? s.voiceURI : d.voiceURI,
+    voice: VOICE_CHOICES.includes(s.voice as VoiceChoice) ? (s.voice as VoiceChoice) : d.voice,
+    browserVoiceURI: uri(s.browserVoiceURI) ?? uri(s.voiceURI) ?? d.browserVoiceURI,
     voiceVolume: Math.round(num(s.voiceVolume, d.voiceVolume, 0, 100)),
     ...mergeSound(s),
   };

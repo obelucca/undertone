@@ -250,7 +250,7 @@ reamostra é a saída.
 ## Preferências (`core/settings.ts`)
 
 `chrome.storage.local`, chave `settings`. Padrões: tema `sepia`, fonte `literata`, tamanho 22 px,
-entrelinha 1,7, largura 720 px, foco ligado, velocidade 0,9, voz nula, **volume da voz 100**
+entrelinha 1,7, largura 720 px, foco ligado, velocidade 0,9, voz `kitten-bella` com `browserVoiceURI` nulo (migração da voz neural no P0), **volume da voz 100**
 (`voiceVolume`), **sem som** (`sound: null`) e **som ambiente 57** (`soundVolume`). `loadSettings()` mescla o
 salvo com os padrões (campo novo não quebra preferência velha; número fora da faixa entra nela, os volumes
 inteiros de 0 a 100); `saveSettings(s)` com debounce de 300 ms.
@@ -513,5 +513,5 @@ necessidade vai no relatório. Assinaturas exportadas: as dos stubs do P0 (finai
 | P4a tela | `core/settings.ts`, `core/themes.ts`, `core/icons.ts`, `core/dom.ts`, `core/styles.ts`, `core/app.ts` (+ testes) |
 | P4b casca | `background.ts`, `extract-entry.ts`, `reader-page.ts`, `popup.ts`, `core/library.ts` (+ testes) |
 | F7 painel e casca | remoção do overlay (`content.ts`, `core/scroll-lock.ts`, `listen-here`, `open-article`, `web_accessible_resources`), `Message` em `types.ts`, `core/library.ts`, `background.ts`, `build.mjs`, `static/manifest.json` (+ `manifest.test.ts`); painel de ajustes P2 em `core/app.ts`, `core/styles.ts`, `core/icons.ts` (+ testes). O popup (`popup.ts`, `popup-view.ts`, `static/popup.html`) é pacote à parte |
-| F9 som e volumes | tema como amostra (`core/app.ts`, `core/styles.ts`); um som por vez com crossfade e controle único (`core/ambience.ts`, `core/sounds.ts`: curva do volume); volume da voz (`core/narrator.ts`, `setVolume` no `NarratorApi`); `Settings` com `voiceVolume`, `sound` e `soundVolume` no lugar de `layers`/`ambientVolume`, e `AmbienceApi` com `setSound`/`setVolume` no lugar de `setLayer`/`setMaster` (`core/types.ts`, aprovado pelo coordenador), migração em `core/settings.ts`; ranges no estilo da ilha e ícones de voz e alto-falante (`core/icons.ts`) (+ testes) |
+| F9 som e volumes | tema como amostra (`core/app.ts`, `core/styles.ts`); um som por vez com crossfade e controle único (`core/ambience.ts`, `core/sounds.ts`: curva do volume); volume da voz (`core/narrator.ts`, `setVolume` no `NarratorCore`, que todo motor implementa); `Settings` com `voiceVolume`, `sound` e `soundVolume` no lugar de `layers`/`ambientVolume`, e `AmbienceApi` com `setSound`/`setVolume` no lugar de `setLayer`/`setMaster` (`core/types.ts`, aprovado pelo coordenador), migração em `core/settings.ts`; ranges no estilo da ilha e ícones de voz e alto-falante (`core/icons.ts`) (+ testes) |
 | F6 sons reais | `core/sounds.ts` (lista nova e carregador), `core/ambience.ts` (carga, níveis, limitador e teto), `SoundId` em `types.ts`, `build.mjs` (copia `assets/sounds/*.opus` e `SOUNDS.md` para `dist/sounds/`), `static/manifest.json` (`sounds/*` acessível e `connect-src 'self'`), ícones de riacho e floresta, nota e estado "indisponível" na tela, migração das preferências (+ testes) |

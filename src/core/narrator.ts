@@ -1,7 +1,7 @@
 // Narrador: fala o modelo de leitura com a Web Speech API, uma Sentence por utterance, e avisa
 // qual palavra está sendo falada (pelo boundary da voz ou, quando a voz não manda, por estimativa
 // com peso de fala por palavra e velocidade calibrada por voz).
-import type { NarratorApi, NarratorEvents, ReadingModel, Sentence } from './types.ts';
+import type { NarratorCore, NarratorEvents, ReadingModel, Sentence } from './types.ts';
 
 /** Velocidade antiga, em caracteres por segundo a 1×: ainda mede o vigia e calibra `DEFAULT_SPEED`. */
 export const CHARS_PER_SECOND = 14.5;
@@ -163,7 +163,7 @@ function noticeFor(error: string): string {
   return 'A voz parou por um erro do navegador. Toque em play para tentar de novo.';
 }
 
-export class Narrator implements NarratorApi {
+export class Narrator implements NarratorCore {
   current = 0;
   playing = false;
 
@@ -278,6 +278,7 @@ export class Narrator implements NarratorApi {
     if (this.playing) this.restart();
   }
 
+  /** Voz do navegador (não é a VoiceSelection da fachada: esta classe é o motor Web Speech). */
   setVoice(voice: SpeechSynthesisVoice | null): void {
     if (this.destroyed || voice === this.voice) return;
     this.voice = voice;
