@@ -200,12 +200,24 @@ test('o render confere o src de novo, mesmo se o modelo vier adulterado', () => 
   assert.equal(out.blockEls[1].querySelector('img')?.getAttribute('src'), 'https://ok.example/a.png');
 });
 
-test('guarda: nenhum fonte de src/core usa innerHTML (fora icons.ts e dom.ts)', () => {
+test('guarda: nenhum fonte de src/core injeta HTML (fora icons.ts e dom.ts)', () => {
   const dir = import.meta.dirname;
   const files = readdirSync(dir).filter(
     (f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && f !== 'icons.ts' && f !== 'dom.ts',
   );
   assert.ok(files.includes('render.ts'));
-  const offenders = files.filter((f) => readFileSync(join(dir, f), 'utf8').includes('innerHTML'));
+  // Comentário que cita innerHTML (para dizer que não se usa) não conta: só o código.
+  const code = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, '');
+  const sink = /\b(innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment)\b|document\.write/;
+  const offenders = files.filter((f) => sink.test(code(readFileSync(join(dir, f), 'utf8'))));
   assert.deepEqual(offenders, []);
+});
+
+test('guarda: o filtro de comentário do guarda não esconde código', () => {
+  const code = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, '');
+  const sink = /\b(innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment)\b|document\.write/;
+  assert.equal(sink.test(code('// nada entra por innerHTML\nconst a = 1;')), false);
+  assert.equal(sink.test(code('el.innerHTML = x; // comentário')), true);
+  assert.equal(sink.test(code("const u = 'https://a.b'; el.innerHTML = x;")), true);
+  assert.equal(sink.test(code('el.insertAdjacentHTML("beforeend", x);')), true);
 });
