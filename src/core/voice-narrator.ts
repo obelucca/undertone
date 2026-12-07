@@ -101,6 +101,9 @@ function sameStatus(a: VoiceStatus | null, b: VoiceStatus): boolean {
   return a.state === 'browser' ? a.reason === (b as { reason: FallbackReason }).reason : a.voice === (b as { voice: NeuralVoiceId }).voice;
 }
 
+/** O que um comando da tela quer: tocar, mover a palavra, mudar o áudio (velocidade) ou nada disso. */
+type Intent = 'play' | 'move' | 'audio' | 'none';
+
 export class VoiceNarrator implements NarratorApi {
   private model: ReadingModel;
   private events: NarratorEvents;
@@ -124,20 +127,34 @@ export class VoiceNarrator implements NarratorApi {
   private statusValue: VoiceStatus | null = null;
   private reportedPlaying = false;
   private reportedWaiting = false;
-  private lastWord = -1;
+  /** A última palavra que a tela viu. Ela abre na 0 (a posição salva chega por um jumpTo depois). */
+  private lastWord = 0;
+  /** O motor atual disse que está esperando áudio (o reportedWaiting é o que a tela viu). */
+  private engineWaits = false;
   /** Montando o primeiro motor: nada vai para a tela (os callbacks dela podem nem estar prontos). */
   private quiet = true;
   /** Dentro de uma troca de motor (o onWord repetido da mesma palavra é engolido). */
   private internal = 0;
   /** Dentro de um comando da tela: o onWaiting que ele causa não é falta de áudio. */
   private commanding = 0;
+  /** Dentro de um comando de tocar: se cair na reserva no meio dele, a reserva já sai tocando. */
+  private playIntent = 0;
+  /** O motor da geração atual emitiu onEngineError('load') no próprio construtor. */
+  private birthError = false;
+  /** Chegou ao fim do artigo, e com qual motor: depois de uma troca, o play recomeça da palavra 0. */
+  private ended = false;
+  private endedGen = -1;
+  /** Motor novo montado, mas ainda antes do jumpTo dele: a palavra e o estado que ele vai assumir. */
+  private pending: { at: number; wasPlaying: boolean } | null = null;
 
-  /** O motor neural atual já carregou (ou está carregando): entra na conta do ócio. */
-  private warm = false;
+  /** O motor neural atual chegou a `ready`: só ele entra na conta do ócio. */
+  private loaded = false;
   private chunks = 0;
   private slowStreak = 0;
   private synthErrors = 0;
   private underruns: number[] = [];
+  /** Depois de um comando ou de um onWaiting(false), espera de áudio não conta até o próximo trecho pronto. */
+  private awaitingChunk = true;
   private unloadTimer: unknown = null;
   private cancelIdle: (() => void) | null = null;
   private destroyed = false;
@@ -165,6 +182,7 @@ export class VoiceNarrator implements NarratorApi {
   }
 
   get current(): number {
+    if (this.pending) return this.pending.at;
     return this.engine ? this.engine.current : Math.max(0, this.lastWord);
   }
 
@@ -174,26 +192,29 @@ export class VoiceNarrator implements NarratorApi {
 
   // ------------------------------------------------------------ comandos da tela
 
-  play(): void { this.command((e) => e.play()); }
-  pause(): void { this.command((e) => e.pause()); }
-  toggle(): void { this.command((e) => e.toggle()); }
-  jumpTo(index: number, play?: boolean): void { this.command((e) => e.jumpTo(index, play)); }
-  backWord(): void { this.command((e) => e.backWord()); }
-  forwardWord(): void { this.command((e) => e.forwardWord()); }
-  backSentence(): void { this.command((e) => e.backSentence()); }
-  forwardSentence(): void { this.command((e) => e.forwardSentence()); }
+  play(): void { this.start(); }
+  pause(): void { this.command('none', (e) => e.pause()); }
+  toggle(): void {
+    if (this.reportedPlaying) this.pause();
+    else this.start();
+  }
+  jumpTo(index: number, play?: boolean): void { this.command(play ? 'play' : 'move', (e) => e.jumpTo(index, play)); }
+  backWord(): void { this.command('move', (e) => e.backWord()); }
+  forwardWord(): void { this.command('move', (e) => e.forwardWord()); }
+  backSentence(): void { this.command('move', (e) => e.backSentence()); }
+  forwardSentence(): void { this.command('move', (e) => e.forwardSentence()); }
 
   setRate(rate: number): void {
     if (this.destroyed || !(rate > 0)) return;
     this.rate = rate;
-    this.command((e) => e.setRate(rate));
+    this.command('audio', (e) => e.setRate(rate));
   }
 
   /** Volume da voz, de 0 a 1 (o NarratorApi ganha este método no F9). */
   setVolume(volume: number): void {
     if (this.destroyed || !Number.isFinite(volume)) return;
     this.volume = Math.max(0, Math.min(1, volume));
-    if (this.engine) this.applyVolume(this.engine);
+    this.command('none', (e) => this.applyVolume(e));
   }
 
   /**
@@ -221,20 +242,32 @@ export class VoiceNarrator implements NarratorApi {
   }
 
   /**
+   * Na reserva por falha (load-error, synth-error, slow), tenta de novo a voz neural da escolha atual, da
+   * mesma palavra e no mesmo estado. Fora dela (inclusive em `unsupported`, que não muda na sessão), nada.
+   */
+  retry(): void {
+    if (this.destroyed || this.active.kind !== 'browser' || this.selection.choice === 'browser') return;
+    const reason = this.active.reason;
+    if (reason !== 'load-error' && reason !== 'synth-error' && reason !== 'slow') return;
+    this.replace(this.targetFor(this.selection.choice), { preload: true, keepStatus: false });
+  }
+
+  /**
    * Carrega o modelo neural e prepara a cabeça na palavra atual, sem tocar. Já agendado em ocioso pela
    * montagem e pela troca de voz; a tela pode chamar antes, se quiser.
    */
   preload(): void {
     if (this.destroyed || this.active.kind !== 'neural' || !this.engine || this.reportedPlaying) return;
     this.cancelIdlePreload();
-    this.warm = true;
+    const engine = this.engine as NeuralEngine;
     this.internal++;
     try {
-      (this.engine as NeuralEngine).preload();
+      engine.preload();
+    } catch {
+      if (engine === this.engine) this.fallBack('load-error');
     } finally {
       this.internal--;
     }
-    this.armUnload();
   }
 
   /** Para tudo sem emitir evento; idempotente. */
@@ -259,46 +292,86 @@ export class VoiceNarrator implements NarratorApi {
     return { kind: 'neural', voice: choice };
   }
 
-  private command(fn: (engine: Engine) => void): void {
+  /** Play (ou toggle parado). Se o fim do artigo foi de um motor anterior à troca, recomeça da palavra 0. */
+  private start(): void {
+    const restart = this.ended && this.endedGen !== this.gen;
+    this.command('play', (e) => {
+      if (restart) e.jumpTo(0, true);
+      else e.play();
+    });
+  }
+
+  /**
+   * Repassa um comando ao motor atual. Motor neural que lança (o contrato diz que não lança) cai na
+   * reserva como erro de carga; o do navegador deixa o erro subir.
+   */
+  private command(intent: Intent, fn: (engine: Engine) => void): void {
     if (this.destroyed || !this.engine) return;
+    const engine = this.engine;
+    const neural = this.active.kind === 'neural';
+    if (intent !== 'none') this.awaitingChunk = true;
+    if (intent === 'play' || intent === 'move') this.ended = false;
     this.commanding++;
+    if (intent === 'play') this.playIntent++;
     try {
-      fn(this.engine);
+      fn(engine);
+    } catch (err) {
+      if (!neural) throw err;
+      if (!this.destroyed && engine === this.engine) this.fallBack('load-error');
     } finally {
       this.commanding--;
+      if (intent === 'play') this.playIntent--;
     }
   }
 
   /** Troca o motor atual pelo `target`, da mesma palavra e no mesmo estado que a tela vê. */
   private replace(target: Target, opts: { preload: boolean; keepStatus: boolean }): void {
     const at = this.current;
-    const wasPlaying = this.reportedPlaying;
+    // No meio de um play, a intenção da pessoa conta, mesmo que o onPlayState(true) não tenha saído.
+    const wasPlaying = this.pending?.wasPlaying || this.reportedPlaying || this.playIntent > 0;
     this.install(target, at, wasPlaying, opts);
   }
 
   private install(target: Target, at: number, wasPlaying: boolean, opts: { preload: boolean; keepStatus: boolean }): void {
+    if (this.destroyed) return;
     const old = this.engine;
     const gen = ++this.gen;
     this.engine = null;
+    this.pending = null;
     this.cancelIdlePreload();
     this.disarmUnload();
     if (old) {
       try { old.destroy(); } catch { /* idem */ }
     }
-    this.warm = false;
+    this.loaded = false;
     this.chunks = 0;
     this.slowStreak = 0;
     this.synthErrors = 0;
     this.underruns = [];
-    if (this.reportedWaiting) this.emitWaiting(false);
+    this.awaitingChunk = true;
+    this.engineWaits = false;
+    this.birthError = false;
 
-    let engine: Engine;
+    let engine: Engine | null = null;
     if (target.kind === 'neural') {
       try {
         engine = this.makeNeural!(target.voice, this.wire(gen, target.voice));
       } catch {
+        engine = null;
+      }
+      if (this.destroyed || gen !== this.gen) {
+        try { engine?.destroy(); } catch { /* idem */ }
+        return;
+      }
+      if (engine && this.birthError) {
+        // Contrato: o construtor não emite. Se emitiu erro de carga, o motor nasceu quebrado e não entra.
+        try { engine.destroy(); } catch { /* idem */ }
+        engine = null;
+      }
+      if (!engine) {
         // O motor nem nasceu: é a mesma coisa que não carregar.
         this.notify(fallbackNotice('load-error', target.voice));
+        if (this.destroyed || gen !== this.gen) return;
         this.install({ kind: 'browser', reason: 'load-error' }, at, wasPlaying, opts);
         return;
       }
@@ -308,22 +381,31 @@ export class VoiceNarrator implements NarratorApi {
     }
     this.engine = engine;
     this.active = target;
+    this.pending = { at, wasPlaying }; // se a tela trocar a voz no onVoiceStatus abaixo, é daqui que se parte
     engine.setRate(this.rate);
     this.applyVolume(engine);
     if (target.kind === 'browser') this.setStatus({ state: 'browser', reason: target.reason });
     else if (!opts.keepStatus) this.setStatus({ state: 'loading', voice: target.voice });
+    if (gen !== this.gen) return; // a tela reagiu ao status (fechou, trocou a voz)
 
+    this.pending = null;
     if (at > 0 || wasPlaying) {
-      this.lastWord = at; // é a palavra que a tela já mostra: o onWord dela no motor novo é engolido
       this.internal++;
       try {
         engine.jumpTo(at, wasPlaying);
+      } catch (err) {
+        if (target.kind !== 'neural') throw err;
+        if (gen === this.gen) this.fallBack('load-error');
       } finally {
         this.internal--;
       }
       if (gen !== this.gen) return; // o motor novo já caiu na reserva dentro do jumpTo
     }
+    // A espera do motor velho só se desliga se o novo não estiver esperando também (sem "nowait, wait").
+    if (this.reportedWaiting && !this.engineWaits) this.emitWaiting(false);
+    if (gen !== this.gen) return;
     if (wasPlaying && !engine.playing) this.emitPlaying(false); // não conseguiu tocar: aí a pausa é real
+    if (gen !== this.gen) return;
     if (target.kind === 'neural' && opts.preload && !this.reportedPlaying) this.schedulePreload();
   }
 
@@ -333,29 +415,44 @@ export class VoiceNarrator implements NarratorApi {
 
   /** Os eventos de um motor, presos à geração dele. `voice` null = motor do navegador. */
   private wire(gen: number, voice: NeuralVoiceId | null): NeuralNarratorEvents {
-    const live = (): boolean => !this.destroyed && gen === this.gen;
+    // Enquanto o construtor do motor roda, this.engine é null: nada passa (o contrato diz que ele não emite).
+    const live = (): boolean => !this.destroyed && gen === this.gen && this.engine !== null;
     return {
       onWord: (i) => { if (live()) this.emitWord(i); },
       onPlayState: (p) => { if (live()) this.emitPlaying(p); },
-      onEnd: () => { if (live()) this.events.onEnd(); },
+      onEnd: () => {
+        if (!live()) return;
+        this.ended = true;
+        this.endedGen = gen;
+        if (!this.quiet) this.events.onEnd();
+      },
       onNotice: (m) => { if (live()) this.notify(m); },
       onWaiting: (w) => { if (live()) this.engineWaiting(w, voice !== null); },
       onVoiceStatus: (s) => {
         if (!live() || voice === null || s.state === 'browser' || s.voice !== voice) return;
-        this.warm = true;
+        if (s.state === 'ready') this.loaded = true;
         this.setStatus(s);
-        this.armUnload();
+        if (gen === this.gen) this.armUnload();
       },
       onChunkStats: (stats) => { if (live() && voice !== null) this.chunkDone(stats); },
-      onEngineError: (stage) => { if (live() && voice !== null) this.engineError(stage); },
+      onEngineError: (stage) => {
+        if (this.destroyed || gen !== this.gen || voice === null) return;
+        if (this.engine === null) {
+          if (stage === 'load') this.birthError = true;
+          return;
+        }
+        this.engineError(stage);
+      },
     };
   }
 
   // ------------------------------------------------------------ reserva
 
   private fallBack(reason: 'load-error' | 'synth-error' | 'slow'): void {
-    if (this.active.kind !== 'neural') return;
+    if (this.destroyed || this.active.kind !== 'neural') return;
+    const gen = this.gen;
     this.notify(fallbackNotice(reason, this.active.voice));
+    if (this.destroyed || gen !== this.gen) return; // a tela fechou ou trocou a voz dentro do onNotice
     this.replace({ kind: 'browser', reason }, { preload: false, keepStatus: false });
   }
 
@@ -370,6 +467,7 @@ export class VoiceNarrator implements NarratorApi {
 
   private chunkDone(stats: ChunkStats): void {
     this.synthErrors = 0;
+    this.awaitingChunk = false;
     this.chunks++;
     if (this.chunks <= WARMUP_CHUNKS || !(stats.duration > 0) || !Number.isFinite(stats.genMs)) return;
     const ratio = stats.genMs / (stats.duration * 1000);
@@ -377,9 +475,21 @@ export class VoiceNarrator implements NarratorApi {
     if (this.slowStreak >= SLOW_STREAK) this.fallBack('slow');
   }
 
+  /**
+   * Falta de áudio = o motor pronto e tocando fica sem som fora de um comando, depois de já ter entregado
+   * um trecho desde o último comando ou a última retomada do som.
+   */
   private engineWaiting(waiting: boolean, neural: boolean): void {
-    const underrun = waiting && neural && !this.reportedWaiting && this.commanding === 0 && this.internal === 0
-      && this.reportedPlaying && this.statusValue?.state === 'ready';
+    if (!waiting) {
+      this.engineWaits = false;
+      this.awaitingChunk = true;
+      this.emitWaiting(false);
+      return;
+    }
+    if (!this.reportedPlaying) return; // pausado não espera nada
+    this.engineWaits = true;
+    const underrun = neural && !this.reportedWaiting && !this.awaitingChunk && this.commanding === 0
+      && this.internal === 0 && this.statusValue?.state === 'ready';
     if (underrun) {
       const t = this.now();
       this.underruns = this.underruns.filter((u) => t - u < UNDERRUN_WINDOW_MS);
@@ -389,7 +499,7 @@ export class VoiceNarrator implements NarratorApi {
         return;
       }
     }
-    this.emitWaiting(waiting);
+    this.emitWaiting(true);
   }
 
   // ------------------------------------------------------------ ócio
@@ -408,9 +518,10 @@ export class VoiceNarrator implements NarratorApi {
     cancel?.();
   }
 
+  /** Arma o descarregamento: só motor neural que chegou a `ready`, e parado. Carga travada não descarrega. */
   private armUnload(): void {
     this.disarmUnload();
-    if (this.destroyed || this.active.kind !== 'neural' || !this.warm || this.reportedPlaying) return;
+    if (this.destroyed || this.active.kind !== 'neural' || !this.loaded || this.reportedPlaying) return;
     this.unloadTimer = this.setTimer(() => {
       this.unloadTimer = null;
       this.unload();
@@ -427,7 +538,7 @@ export class VoiceNarrator implements NarratorApi {
    * O status fica como está; o próximo play recarrega e o motor avisa `loading` e `onWaiting`.
    */
   private unload(): void {
-    if (this.destroyed || this.active.kind !== 'neural' || this.reportedPlaying) return;
+    if (this.destroyed || this.active.kind !== 'neural' || !this.loaded || this.reportedPlaying) return;
     this.replace(this.active, { preload: false, keepStatus: true });
   }
 
@@ -436,7 +547,7 @@ export class VoiceNarrator implements NarratorApi {
   private emitWord(index: number): void {
     if (this.internal > 0 && index === this.lastWord) return;
     this.lastWord = index;
-    if (!this.quiet) this.events.onWord(index);
+    if (!this.quiet && !this.destroyed) this.events.onWord(index);
   }
 
   private emitPlaying(playing: boolean): void {
@@ -448,24 +559,29 @@ export class VoiceNarrator implements NarratorApi {
     } else {
       this.armUnload();
     }
-    if (!this.quiet) this.events.onPlayState(playing);
+    if (!this.quiet && !this.destroyed) this.events.onPlayState(playing);
+    if (!playing) {
+      // Pausado não espera áudio: a espera que estava na tela sai junto.
+      this.engineWaits = false;
+      this.emitWaiting(false);
+    }
   }
 
   private emitWaiting(waiting: boolean): void {
     if (waiting === this.reportedWaiting) return;
     this.reportedWaiting = waiting;
-    if (!this.quiet) this.events.onWaiting?.(waiting);
+    if (!this.quiet && !this.destroyed) this.events.onWaiting?.(waiting);
   }
 
   private setStatus(status: VoiceStatus): void {
     if (sameStatus(this.statusValue, status)) return;
     this.statusValue = status;
-    if (!this.quiet) this.events.onVoiceStatus?.(status);
+    if (!this.quiet && !this.destroyed) this.events.onVoiceStatus?.(status);
   }
 
   /** Aviso da montagem sai depois dela (os callbacks da tela podem ainda não estar prontos). */
   private notify(message: string | null): void {
-    if (message === null) return;
+    if (message === null || this.destroyed) return;
     if (!this.quiet) {
       this.events.onNotice(message);
       return;

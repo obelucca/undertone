@@ -24,6 +24,10 @@ class FakeEngine {
   waitOnPlay = false;
   /** Não consegue tocar (voz do navegador sem voz, por exemplo). */
   refusePlay = false;
+  /** Métodos que lançam (quebra de contrato). */
+  throwOn = new Set<string>();
+  /** No play, emite onEngineError('load') antes do onPlayState(true). */
+  loadErrorOnPlay = false;
   events: NeuralNarratorEvents;
   voice: NeuralVoiceId | null;
 
@@ -39,7 +43,15 @@ class FakeEngine {
     if (this.waitOnPlay) this.events.onWaiting?.(true);
   }
 
-  play(): void { this.calls.push('play'); this.start(); }
+  play(): void {
+    this.calls.push('play');
+    if (this.throwOn.has('play')) throw new Error('play quebrou');
+    if (this.loadErrorOnPlay) {
+      this.events.onEngineError?.('load', 'sem modelo');
+      return;
+    }
+    this.start();
+  }
   pause(): void {
     this.calls.push('pause');
     if (!this.playing) return;
@@ -53,7 +65,10 @@ class FakeEngine {
     this.events.onWord(index);
     if (play) this.start();
   }
-  backWord(): void { this.jumpTo(this.current - 1); }
+  backWord(): void {
+    if (this.throwOn.has('backWord')) throw new Error('backWord quebrou');
+    this.jumpTo(this.current - 1);
+  }
   forwardWord(): void { this.jumpTo(this.current + 1); }
   backSentence(): void { this.jumpTo(0); }
   forwardSentence(): void { this.jumpTo(4); }
@@ -62,6 +77,7 @@ class FakeEngine {
   setVolume(volume: number): void { this.volume = volume; }
   preload(): void {
     this.calls.push('preload');
+    if (this.throwOn.has('preload')) throw new Error('preload quebrou');
     if (this.voice) this.events.onVoiceStatus?.({ state: 'loading', voice: this.voice });
   }
   destroy(): void { this.destroyed++; this.playing = false; }
@@ -114,7 +130,11 @@ interface SetupOpts {
   noVolume?: boolean;
   neuralThrows?: boolean;
   noNeuralFactory?: boolean;
+  /** O motor neural emite onEngineError('load') no próprio construtor. */
+  birthError?: boolean;
   configure?: (e: FakeEngine) => void;
+  /** Os eventos que a tela recebe, para a tela reagir (fechar, trocar a voz) dentro deles. */
+  screen?: (narrator: () => VoiceNarrator) => Partial<NarratorEvents>;
 }
 
 function setup(opts: SetupOpts = {}) {
@@ -133,6 +153,14 @@ function setup(opts: SetupOpts = {}) {
     },
     onWaiting: (w) => log.push(w ? 'wait' : 'nowait'),
   };
+  for (const [k, fn] of Object.entries(opts.screen?.(() => n) ?? {})) {
+    const key = k as keyof NarratorEvents;
+    const base = events[key] as (...a: unknown[]) => void;
+    (events as unknown as Record<string, (...a: unknown[]) => void>)[key] = (...a: unknown[]) => {
+      base(...a);
+      (fn as (...a: unknown[]) => void)(...a);
+    };
+  }
   const neural: FakeEngine[] = [];
   const browser: FakeEngine[] = [];
   const strip = (e: FakeEngine): FakeEngine => {
@@ -157,10 +185,11 @@ function setup(opts: SetupOpts = {}) {
       if (opts.neuralThrows) throw new Error('quebrou');
       const e = strip(new FakeEngine(ev, voice));
       neural.push(e);
+      if (opts.birthError) ev.onEngineError?.('load', 'nasceu quebrado');
       return e as unknown as NeuralEngine;
     };
   }
-  const n = new VoiceNarrator(MODEL, events, { choice: opts.choice ?? 'kitten-bella', browserVoice: opts.browserVoice ?? null }, deps);
+  const n: VoiceNarrator = new VoiceNarrator(MODEL, events, { choice: opts.choice ?? 'kitten-bella', browserVoice: opts.browserVoice ?? null }, deps);
   const last = <T>(xs: T[]): T => xs[xs.length - 1];
   return {
     n, clock, log, notices, statuses, neural, browser,
@@ -313,18 +342,38 @@ test('troca de voz neural destrói o motor velho (que encerra o Worker) e carreg
 test('motor novo que não consegue tocar: aí sim a pausa vai para a tela', () => {
   const s = setup({ configure: (e) => { if (!e.voice) e.refusePlay = true; } });
   s.playing();
+  s.n.jumpTo(2); // a tela já viu a palavra 2: o onWord dela no motor novo não se repete
+  s.log.length = 0;
   s.n.setVoice({ choice: 'browser', browserVoice: null });
   assert.deepEqual(s.log, ['status:browser/chosen', 'pause']);
   assert.equal(s.n.playing, false);
 });
 
 test('a troca desliga o "esperando" do motor velho', () => {
-  const s = setup({ configure: (e) => { e.waitOnPlay = true; } });
+  const s = setup({ configure: (e) => { if (e.voice) e.waitOnPlay = true; } });
   s.n.play();
-  assert.ok(s.log.includes('wait'));
+  assert.deepEqual(s.log, ['play', 'wait']);
   s.log.length = 0;
   s.n.setVoice({ choice: 'browser', browserVoice: null });
-  assert.deepEqual(s.log.slice(0, 1), ['nowait']);
+  assert.deepEqual(s.log, ['status:browser/chosen', 'nowait']);
+});
+
+test('troca entre duas neurais tocando e esperando: sem "nowait" seguido de "wait"', () => {
+  const s = setup({ configure: (e) => { if (e.voice) e.waitOnPlay = true; } });
+  s.n.play();
+  s.log.length = 0;
+  s.n.setVoice({ choice: 'piper-kristin', browserVoice: null });
+  assert.deepEqual(s.log, ['status:loading/piper-kristin']);
+  s.neural[1].events.onWaiting?.(false);
+  assert.deepEqual(s.log, ['status:loading/piper-kristin', 'nowait']);
+});
+
+test('troca entre duas neurais quando a nova já tem áudio: a espera sai', () => {
+  const s = setup({ configure: (e) => { if (e.voice === 'kitten-bella') e.waitOnPlay = true; } });
+  s.n.play();
+  s.log.length = 0;
+  s.n.setVoice({ choice: 'piper-kristin', browserVoice: null });
+  assert.deepEqual(s.log, ['status:loading/piper-kristin', 'nowait']);
 });
 
 test('eventos do motor velho depois da troca são ignorados', () => {
@@ -349,12 +398,15 @@ test('onVoiceStatus, onWaiting, onWord, onEnd e onNotice do motor atual chegam �
   const e = s.neural[0];
   e.events.onVoiceStatus?.({ state: 'loading', voice: 'kitten-bella' }); // repetido: engolido
   e.loaded();
+  s.n.play();
+  s.log.length = 0;
+  e.loaded();
   e.events.onWaiting?.(true);
   e.events.onWaiting?.(false);
   e.events.onWord(4);
   e.events.onEnd();
   e.events.onNotice('oi');
-  assert.deepEqual(s.log, ['status:ready/kitten-bella', 'wait', 'nowait', 'w4', 'end', 'notice']);
+  assert.deepEqual(s.log, ['wait', 'nowait', 'w4', 'end', 'notice']);
 });
 
 // ---------------------------------------------------------------- volume
@@ -440,11 +492,14 @@ test('lento: os trechos de aquecimento não contam; 4 lentos seguidos viram slow
 test('lento: 2 faltas de áudio em 60 s viram slow; espaçadas, não', () => {
   const s = setup();
   const e = s.playing();
+  e.chunk(100);
   e.events.onWaiting?.(true);
   e.events.onWaiting?.(false);
+  e.chunk(100);
   s.clock.advance(UNDERRUN_WINDOW_MS);
   e.events.onWaiting?.(true); // a primeira já saiu da janela
   e.events.onWaiting?.(false);
+  e.chunk(100);
   assert.equal(s.browser.length, 0);
   s.clock.advance(UNDERRUN_WINDOW_MS - 1);
   e.events.onWaiting?.(true);
@@ -608,4 +663,258 @@ test('fallbackNotice: frase curta para as três razões ruidosas, nada para chos
   assert.match(fallbackNotice('slow', 'kitten-bella') ?? '', /lenta/);
   assert.equal(fallbackNotice('chosen', 'kitten-bella'), null);
   assert.equal(fallbackNotice('unsupported', 'kitten-bella'), null);
+});
+
+// ---------------------------------------------------------------- revisão: reentrância
+
+test('a tela fecha dentro do onNotice da reserva: nenhum motor do navegador nasce nem toca', () => {
+  const s = setup({ screen: (n) => ({ onNotice: () => n().destroy() }) });
+  const e = s.playing();
+  e.events.onEngineError?.('load', 'x');
+  assert.equal(e.destroyed, 1);
+  assert.equal(s.browser.length, 0);
+  assert.deepEqual(s.log, ['notice']);
+  assert.equal(s.clock.idles.length, 0);
+  assert.equal(s.clock.timers.size, 0);
+});
+
+test('a tela fecha dentro do onVoiceStatus da troca: o motor novo sai, sem preload nem pausa', () => {
+  const s = setup({
+    choice: 'browser',
+    configure: (e) => { if (e.voice) e.refusePlay = true; },
+    screen: (n) => ({ onVoiceStatus: (st) => { if (st.state === 'loading') n().destroy(); } }),
+  });
+  s.n.play();
+  s.log.length = 0;
+  s.n.setVoice({ choice: 'kitten-bella', browserVoice: null });
+  assert.deepEqual(s.log, ['status:loading/kitten-bella']);
+  assert.equal(s.neural[0].destroyed, 1);
+  assert.deepEqual(s.neural[0].calls, []);
+  assert.equal(s.clock.idles.length, 0);
+});
+
+test('a tela troca a voz dentro do onNotice da reserva: vale a escolha da tela', () => {
+  const s = setup({
+    screen: (n) => ({ onNotice: () => n().setVoice({ choice: 'browser', browserVoice: null }) }),
+  });
+  const e = s.playing();
+  e.jumpTo(3);
+  e.events.onEngineError?.('load', 'x');
+  assert.equal(s.browser.length, 1);
+  assert.deepEqual(s.browser[0].calls, ['jumpTo(3,true)']);
+  assert.deepEqual(s.n.status, { state: 'browser', reason: 'chosen' });
+});
+
+test('a tela troca a voz dentro do onVoiceStatus da troca: um motor só fica, o da tela', () => {
+  let once = false;
+  const s = setup({
+    choice: 'browser',
+    screen: (n) => ({
+      onVoiceStatus: (st) => {
+        if (st.state === 'loading' && !once) {
+          once = true;
+          n().setVoice({ choice: 'piper-kristin', browserVoice: null });
+        }
+      },
+    }),
+  });
+  s.n.play();
+  s.n.jumpTo(2);
+  s.n.setVoice({ choice: 'kitten-bella', browserVoice: null });
+  assert.equal(s.neural.length, 2);
+  assert.equal(s.neural[0].destroyed, 1);
+  assert.deepEqual(s.neural[0].calls, []);
+  assert.deepEqual(s.neural[1].calls, ['jumpTo(2,true)']);
+  assert.deepEqual(s.n.status, { state: 'loading', voice: 'piper-kristin' });
+});
+
+// ---------------------------------------------------------------- revisão: espera e pausa
+
+test('pausar desliga a espera; onWaiting(true) pausado é ignorado', () => {
+  const s = setup({ configure: (e) => { e.waitOnPlay = true; } });
+  s.n.play();
+  s.log.length = 0;
+  s.n.pause();
+  assert.deepEqual(s.log, ['pause', 'nowait']);
+  s.neural[0].events.onWaiting?.(true);
+  assert.deepEqual(s.log, ['pause', 'nowait']);
+});
+
+test('dois saltos com 5 s de intervalo, cada um seguido de falta de áudio, não viram reserva', () => {
+  const s = setup();
+  const e = s.playing();
+  e.chunk(100);
+  for (let i = 0; i < 2; i++) {
+    s.n.jumpTo(3 + i);
+    s.clock.advance(500);
+    e.events.onWaiting?.(true); // a cabeça do salto ainda não chegou: não é falta
+    e.events.onWaiting?.(false);
+    s.clock.advance(4500);
+  }
+  assert.equal(s.browser.length, 0);
+  assert.deepEqual(s.n.status, { state: 'ready', voice: 'kitten-bella' });
+});
+
+test('falta logo depois de uma retomada do som não conta até o próximo trecho', () => {
+  const s = setup();
+  const e = s.playing();
+  e.chunk(100);
+  e.events.onWaiting?.(true); // conta: 1
+  e.events.onWaiting?.(false);
+  e.events.onWaiting?.(true); // sem trecho novo desde a retomada: não conta
+  e.events.onWaiting?.(false);
+  assert.equal(s.browser.length, 0);
+});
+
+// ---------------------------------------------------------------- revisão: palavra
+
+test('a palavra que a tela não viu não é engolida na troca', () => {
+  const s = setup();
+  const e = s.playing();
+  e.current = 7; // o motor andou sem onWord (aba escondida, por exemplo)
+  s.n.setVoice({ choice: 'browser', browserVoice: null });
+  assert.deepEqual(s.log, ['status:browser/chosen', 'w7']);
+});
+
+// ---------------------------------------------------------------- revisão: erros dentro de comandos
+
+test('comando do motor neural que lança: reserva load-error, tocando se o comando era tocar', () => {
+  const s = setup({ configure: (e) => { if (e.voice) e.throwOn.add('play'); } });
+  s.n.jumpTo(4);
+  s.n.play();
+  assert.deepEqual(s.n.status, { state: 'browser', reason: 'load-error' });
+  assert.deepEqual(s.browser[0].calls, ['jumpTo(4,true)']);
+  assert.ok(s.log.includes('play'));
+  assert.equal(s.notices.length, 1);
+});
+
+test('navegação do motor neural que lança: reserva parada', () => {
+  const s = setup({ configure: (e) => { if (e.voice) e.throwOn.add('backWord'); } });
+  s.n.jumpTo(4);
+  s.n.backWord();
+  assert.deepEqual(s.browser[0].calls, ['jumpTo(4,false)']);
+  assert.equal(s.n.playing, false);
+});
+
+test('preload que lança: reserva parada, com aviso', () => {
+  const s = setup({ configure: (e) => { if (e.voice) e.throwOn.add('preload'); } });
+  s.clock.runIdle();
+  assert.deepEqual(s.n.status, { state: 'browser', reason: 'load-error' });
+  assert.equal(s.n.playing, false);
+  assert.equal(s.notices.length, 1);
+});
+
+test('comando do motor do navegador que lança: o erro sobe', () => {
+  const s = setup({ choice: 'browser', configure: (e) => { e.throwOn.add('backWord'); } });
+  assert.throws(() => s.n.backWord(), /backWord quebrou/);
+});
+
+test('cenário E: erro de carga dentro do play, antes do onPlayState(true): a reserva sai tocando', () => {
+  const s = setup({ configure: (e) => { if (e.voice) e.loadErrorOnPlay = true; } });
+  s.n.jumpTo(2);
+  s.log.length = 0;
+  s.n.play();
+  assert.deepEqual(s.browser[0].calls, ['jumpTo(2,true)']);
+  assert.equal(s.n.playing, true);
+  assert.deepEqual(s.log, ['notice', 'status:browser/load-error', 'play']);
+});
+
+test('cenário E com toggle: o mesmo', () => {
+  const s = setup({ configure: (e) => { if (e.voice) e.loadErrorOnPlay = true; } });
+  s.n.toggle();
+  assert.equal(s.n.playing, true);
+});
+
+test('cenário F: erro emitido no construtor do motor: ele não entra, e a reserva assume', async () => {
+  const s = setup({ choice: 'browser', birthError: true });
+  s.n.jumpTo(3);
+  s.n.setVoice({ choice: 'kitten-bella', browserVoice: null });
+  assert.equal(s.neural[0].destroyed, 1);
+  assert.deepEqual(s.neural[0].calls, []);
+  assert.deepEqual(s.n.status, { state: 'browser', reason: 'load-error' });
+  assert.equal(s.browser.length, 2);
+  assert.deepEqual(s.browser[1].calls, ['jumpTo(3,false)']);
+  assert.equal(s.notices.length, 1);
+
+  const t = setup({ birthError: true }); // na montagem também
+  assert.deepEqual(t.n.status, { state: 'browser', reason: 'load-error' });
+  assert.equal(t.neural[0].destroyed, 1);
+  await Promise.resolve();
+  assert.equal(t.notices.length, 1);
+});
+
+// ---------------------------------------------------------------- revisão: tentar de novo
+
+test('retry: na reserva por falha tenta a neural da escolha atual, da mesma palavra e tocando', () => {
+  const s = setup();
+  const e = s.playing();
+  e.jumpTo(5);
+  e.events.onEngineError?.('load', 'x');
+  s.log.length = 0;
+  s.n.retry();
+  assert.equal(s.neural.length, 2);
+  assert.equal(s.browser[0].destroyed, 1);
+  assert.deepEqual(s.neural[1].calls, ['jumpTo(5,true)']);
+  assert.deepEqual(s.log, ['status:loading/kitten-bella']);
+});
+
+test('retry fora da reserva por falha não faz nada', () => {
+  const a = setup();
+  a.n.retry();
+  assert.equal(a.neural.length, 1);
+  const b = setup({ choice: 'browser' });
+  b.n.retry();
+  assert.equal(b.browser.length, 1);
+  assert.equal(b.neural.length, 0);
+  const c = setup({ env: { isolated: false, hasWorker: true, hasWasm: true } });
+  c.n.retry();
+  assert.equal(c.browser.length, 1);
+  assert.deepEqual(c.n.status, { state: 'browser', reason: 'unsupported' });
+});
+
+// ---------------------------------------------------------------- revisão: ócio durante a carga
+
+test('carga travada em loading não descarrega nem recria o motor', () => {
+  const s = setup();
+  s.clock.runIdle(); // preload: loading
+  s.clock.advance(IDLE_UNLOAD_MS * 3);
+  assert.equal(s.neural.length, 1);
+  assert.equal(s.neural[0].destroyed, 0);
+  assert.deepEqual(s.n.status, { state: 'loading', voice: 'kitten-bella' });
+});
+
+// ---------------------------------------------------------------- revisão: fim do artigo
+
+test('fim do artigo atravessa a troca: o play no motor novo recomeça da palavra 0', () => {
+  const s = setup();
+  const e = s.playing();
+  e.current = 9;
+  e.events.onWord(9);
+  e.playing = false;
+  e.events.onEnd();
+  e.events.onPlayState(false);
+  s.n.setVoice({ choice: 'browser', browserVoice: null });
+  s.n.play();
+  assert.deepEqual(s.browser[0].calls, ['jumpTo(9,false)', 'jumpTo(0,true)']);
+});
+
+test('fim do artigo no próprio motor: o play é dele; e navegar depois do fim esquece o fim', () => {
+  const s = setup();
+  const e = s.playing();
+  e.events.onEnd();
+  e.playing = false;
+  e.events.onPlayState(false);
+  e.calls.length = 0;
+  s.n.play();
+  assert.deepEqual(e.calls, ['play']);
+
+  const t = setup();
+  const f = t.playing();
+  f.events.onEnd();
+  f.playing = false;
+  f.events.onPlayState(false);
+  t.n.jumpTo(4);
+  t.n.setVoice({ choice: 'browser', browserVoice: null });
+  t.n.play();
+  assert.deepEqual(t.browser[0].calls, ['jumpTo(4,false)', 'play']);
 });
