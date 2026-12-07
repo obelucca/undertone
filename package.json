@@ -1,10 +1,11 @@
 {
   "name": "undertone",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Extensão do Chrome: ouça artigos com a palavra marcada na tela e um som ambiente por baixo.",
   "scripts": {
     "build": "node build.mjs",
     "dev": "node build.mjs --watch",
+    "models": "node build.mjs --models",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.ts\""
   },
@@ -13,7 +14,9 @@
   "license": "UNLICENSED",
   "type": "module",
   "dependencies": {
-    "@mozilla/readability": "^0.6.0"
+    "@mozilla/readability": "^0.6.0",
+    "onnxruntime-web": "1.31.1",
+    "phonemizer": "1.2.1"
   },
   "devDependencies": {
     "@fontsource/atkinson-hyperlegible": "^5.3.1",

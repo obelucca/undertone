@@ -16,7 +16,8 @@ carregada, ignore-a neste repositório e siga estas.
 - **Conteúdo do artigo é não confiável**: nunca vai para `innerHTML`. Só `textContent`/`createTextNode`
   e `src` http(s) em `<img>`. SVG de ícone constante pode usar `innerHTML`.
 - Permissões do manifesto não crescem sem decisão: `activeTab`, `scripting`, `storage`.
-- Sem rede própria e sem telemetria.
+- Sem rede própria e sem telemetria. Rede só no **build**, para baixar os modelos da voz neural
+  (`npm run models`); em tempo de execução tudo vem do próprio pacote.
 - Contrato em `src/core/types.ts` não muda sem combinar com o coordenador; se precisar, diga no relatório.
 - Teste novo acompanha comportamento novo: `src/**/*.test.ts` com `node:test` e `node:assert/strict`.
   DOM nos testes vem do `linkedom` (`parseHTML`), não de jsdom.
@@ -30,8 +31,22 @@ carregada, ignore-a neste repositório e siga estas.
 ## Comandos
 
 ```bash
+npm run models      # baixa os modelos da voz neural para vendor/models (uma vez; ~120 MB)
 npm run build       # dist/ pronto para "Carregar sem compactação" em chrome://extensions
 npm run dev         # build em modo watch
 npm run typecheck   # tsc --noEmit
 npm test            # node --test "src/**/*.test.ts"
 ```
+
+### Modelos da voz neural
+
+- `npm run models` baixa do Hugging Face, de **commits fixos**, o Kitten nano 0.8 e o Piper kristin para
+  `vendor/models/` (fora do git), conferindo o **SHA-256** de cada arquivo (lista em `src/build/models.ts`).
+  O download vai para `<arquivo>.part` e só é renomeado depois de conferido. Só baixa o que falta ou não bate.
+- Ele também grava os derivados, sem rede: `en_US-kristin-medium.aligned.onnx` (o Piper com a saída de
+  alinhamento `/Ceil_output_0`) e `bella.f32` (os estilos da Bella, 400×256 float32). Os SHA-256 deles também
+  são fixados.
+- `npm run build` **não baixa nada**: confere os modelos e, se faltar algum, falha com "rode npm run models".
+  Não há build sem voz: o pacote sempre leva os modelos (`dist` com ~135 MB).
+- Num worktree, `UNDERTONE_MODELS_DIR=<repo>/vendor/models npm run build` usa os modelos já baixados.
+- Licenças e o aviso da GPL do espeak-ng: [THIRD_PARTY.md](THIRD_PARTY.md), copiado para o `dist/`.

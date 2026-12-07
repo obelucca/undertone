@@ -1,5 +1,7 @@
 // O manifesto não cresce sem decisão (CLAUDE.md): permissões fixas, nada exposto a páginas web e um
 // comando só. Desde a F7 não há modo sobre a página: sem web_accessible_resources nem "listen-here".
+// Desde a voz neural (0.2.0): páginas isoladas (COOP/COEP, para o SharedArrayBuffer do ORT com threads),
+// WASM permitido sem abrir eval, Worker só do pacote e nenhuma rede além do próprio pacote.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -22,4 +24,44 @@ test('comandos: só open-reader (Alt+Shift+U)', () => {
   const commands = manifest.commands as Record<string, { suggested_key?: { default?: string } }>;
   assert.deepEqual(Object.keys(commands), ['open-reader']);
   assert.equal(commands['open-reader'].suggested_key?.default, 'Alt+Shift+U');
+});
+
+test('versão 0.2.0 (voz neural)', () => {
+  assert.equal(manifest.version, '0.2.0');
+});
+
+test('isolamento: COOP same-origin e COEP credentialless, exatos', () => {
+  assert.deepEqual(manifest.cross_origin_opener_policy, { value: 'same-origin' });
+  assert.deepEqual(manifest.cross_origin_embedder_policy, { value: 'credentialless' });
+});
+
+test('permissões sem offscreen nem unlimitedStorage', () => {
+  const perms = manifest.permissions as string[];
+  assert.equal(perms.includes('offscreen'), false);
+  assert.equal(perms.includes('unlimitedStorage'), false);
+});
+
+const CSP =
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'none'; " +
+  "img-src 'self' http: https: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; " +
+  "base-uri 'none'; frame-ancestors 'none'";
+
+test('CSP das páginas: exatamente a combinada', () => {
+  const csp = manifest.content_security_policy as Record<string, string>;
+  assert.deepEqual(Object.keys(csp), ['extension_pages']);
+  assert.equal(csp.extension_pages, CSP);
+});
+
+test("CSP: WASM sim, eval e blob: não; worker e rede só do pacote", () => {
+  const directives = new Map(
+    (manifest.content_security_policy as Record<string, string>).extension_pages
+      .split(';').map((d) => d.trim().split(/\s+/)).map(([name, ...values]) => [name, values] as const),
+  );
+  assert.deepEqual(directives.get('script-src'), ["'self'", "'wasm-unsafe-eval'"]);
+  assert.deepEqual(directives.get('worker-src'), ["'self'"]);
+  assert.deepEqual(directives.get('connect-src'), ["'self'"]);
+  for (const values of directives.values()) {
+    assert.equal(values.includes("'unsafe-eval'"), false);
+    assert.equal(values.includes('blob:'), false);
+  }
 });
