@@ -1,8 +1,14 @@
 // Popup: um botão, "Abrir no Undertone", que pede ao background para abrir o artigo da aba numa aba
 // própria. Mostra o título da aba (o activeTab o libera depois do clique no ícone) e o atalho real
 // do comando, lido do Chrome (a pessoa pode ter trocado, ou ele pode ter ficado sem atalho).
-import type { Message, MessageResult } from './core/types.ts';
-import { applyState, setShortcut, setTabTitle } from './popup-view.ts';
+//
+// Desde a M1, a seção "Música": na aba de um site (Spotify Web, YouTube...), "Usar esta aba como música" manda
+// o som dela para o leitor aberto. O clique no ícone é o gesto que o Chrome exige para capturar a aba
+// (activeTab), e o clique no botão é o gesto que libera o pedido da permissão daquele site, usada só para
+// pausar e retomar a mídia junto com a leitura.
+import { MUSIC_FAILED, originOf, originPattern, parseMusicStatus, siteName } from './core/music-protocol.ts';
+import type { Message, MessageResult, MusicPopupMessage, MusicSource } from './core/types.ts';
+import { applyMusic, applyState, setShortcut, setTabTitle, type MusicView } from './popup-view.ts';
 
 const NO_TAB = 'Não encontrei a aba atual.';
 const FAILED = 'Não consegui falar com o Undertone. Tente de novo.';
@@ -16,6 +22,95 @@ void loadTabTitle();
 void loadShortcut();
 // O mesmo clique serve para o "Abrir no Undertone" e para o "Tentar de novo".
 openBtn?.addEventListener('click', () => void open());
+
+// ---------------------------------------------------------------- música
+
+const music: MusicView = { here: null, reader: false, connected: null, busy: false, error: null };
+/** A aba ativa, quando ela serve de música: id, origem e se a permissão do site já está dada. */
+let musicTab: { id: number; origin: string; granted: boolean } | null = null;
+void loadMusic();
+document.getElementById('music-use')?.addEventListener('click', onUseAsMusic);
+document.getElementById('music-off')?.addEventListener('click', () => void disconnectMusic());
+
+async function loadMusic(): Promise<void> {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const origin = originOf(tab?.url); // a reader.html (chrome-extension:) e o chrome:// não servem
+    if (tab?.id !== undefined && origin) {
+      let granted = false;
+      try {
+        granted = await chrome.permissions.contains({ origins: [originPattern(origin)] });
+      } catch {
+        granted = false;
+      }
+      musicTab = { id: tab.id, origin, granted };
+      music.here = siteName(origin);
+    }
+    const status = parseMusicStatus(await chrome.runtime.sendMessage({ type: 'music-status' } satisfies MusicPopupMessage));
+    music.reader = status.reader;
+    music.connected = status.music ? connectedView(status.music) : null;
+  } catch {
+    // background fora do ar: a seção fica como está (sem leitor, o botão desabilitado)
+  }
+  applyMusic(document, music);
+}
+
+function connectedView(src: MusicSource): MusicView['connected'] {
+  return { site: siteName(src.origin), title: src.title, isHere: musicTab?.id === src.tabId };
+}
+
+/**
+ * SÍNCRONO até o pedido da permissão: o Chrome só mostra o pedido dentro do gesto. A conexão vai junto, sem
+ * esperar a resposta: negar a permissão não impede a música (só a pausa cai no plano B), e o pedido pode
+ * fechar o popup antes de ele ver a resposta; o background termina sozinho.
+ */
+function onUseAsMusic(): void {
+  const tab = musicTab;
+  if (!tab || music.busy || !music.reader) return;
+  if (!tab.granted) {
+    chrome.permissions
+      .request({ origins: [originPattern(tab.origin)] })
+      .then((granted) => {
+        tab.granted = granted;
+      })
+      .catch(() => {});
+  }
+  void connectMusic(tab.id);
+}
+
+async function connectMusic(tabId: number): Promise<void> {
+  music.busy = true;
+  music.error = null;
+  applyMusic(document, music);
+  try {
+    const res = (await chrome.runtime.sendMessage({ type: 'music-connect', tabId } satisfies MusicPopupMessage)) as unknown;
+    const r = res as { ok?: unknown; music?: unknown; error?: unknown } | null;
+    if (r && r.ok === true) {
+      const status = parseMusicStatus({ ok: true, reader: true, music: r.music });
+      music.connected = status.music ? connectedView(status.music) : null;
+    } else {
+      music.error = r && typeof r.error === 'string' && r.error ? r.error : MUSIC_FAILED;
+    }
+  } catch (err) {
+    if (!isClosedPort(err)) music.error = MUSIC_FAILED;
+  } finally {
+    music.busy = false;
+  }
+  applyMusic(document, music);
+}
+
+async function disconnectMusic(): Promise<void> {
+  try {
+    await chrome.runtime.sendMessage({ type: 'music-disconnect' } satisfies MusicPopupMessage);
+    music.connected = null;
+    music.error = null;
+  } catch {
+    music.error = MUSIC_FAILED;
+  }
+  applyMusic(document, music);
+  const use = document.getElementById('music-use') as HTMLButtonElement | null;
+  if (use && !use.hidden && typeof use.focus === 'function') use.focus(); // o "Desconectar" sumiu com o foco
+}
 
 async function loadTabTitle(): Promise<void> {
   try {

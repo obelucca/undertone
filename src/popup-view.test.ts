@@ -9,8 +9,13 @@ import {
   NO_ARTICLE_HINT,
   OPEN_LABEL,
   RETRY_LABEL,
+  MUSIC_BUSY_LABEL,
+  MUSIC_NO_READER_HINT,
+  MUSIC_USE_LABEL,
+  applyMusic,
   applyState,
   hintFor,
+  type MusicView,
   setShortcut,
   setTabTitle,
   shortcutKeys,
@@ -33,9 +38,9 @@ const hidden = (doc: Document, sel: string): boolean => q(doc, sel).hasAttribute
 const text = (doc: Document, sel: string): string => (q(doc, sel).textContent ?? '').trim();
 
 describe('popup: marcação', () => {
-  test('um botão só, "Abrir no Undertone", com autofocus; o "ouvir nesta página" saiu', () => {
+  test('"Abrir no Undertone" com autofocus é o principal; além dele, só os dois da música; o "ouvir nesta página" saiu', () => {
     const doc = popup();
-    assert.equal(doc.querySelectorAll('button').length, 1);
+    assert.deepEqual(Array.from(doc.querySelectorAll('button')).map((b) => b.id), ['open', 'music-off', 'music-use']);
     assert.equal(doc.getElementById('here'), null);
     assert.ok(q(doc, 'button#open').hasAttribute('autofocus'));
     assert.equal(text(doc, '#open .label'), OPEN_LABEL);
@@ -232,6 +237,8 @@ describe('popup: contraste', () => {
     ['botão ocupado', '#FFFFFF', '#2E3B5E'],
     ['alerta', '#F4C7C3', '#2A1A1C'],
     ['título no chip, <kbd>, "Tentar de novo"', '#E4E4E7', '#1E1F24'],
+    ['"Desconectar" da música', '#8FA8E0', '#1E1F24'],
+    ['erro da música', '#F4C7C3', '#0A0A0C'],
   ];
   for (const [what, fg, bg] of pairs) {
     test(`${what}: ${fg} sobre ${bg} ≥ 4,5:1, e as duas cores estão no CSS`, () => {
@@ -243,5 +250,98 @@ describe('popup: contraste', () => {
 
   test('a conta de contraste confere com um par conhecido', () => {
     assert.equal(contrast('#777777', '#FFFFFF').toFixed(2), '4.48');
+  });
+});
+
+// ------------------------------------------------------------ música (M1)
+
+describe('popup: seção "Música"', () => {
+  const base: MusicView = { here: null, reader: true, connected: null, busy: false, error: null };
+  const view = (over: Partial<MusicView>): MusicView => ({ ...base, ...over });
+
+  test('começa escondida; marcação acessível', () => {
+    const doc = popup();
+    assert.ok(hidden(doc, '#music'));
+    assert.equal(q(doc, '#music').getAttribute('aria-labelledby'), 'music-label');
+    assert.equal(text(doc, '#music-label'), 'Música');
+    assert.equal(q(doc, '#music-hint').getAttribute('aria-live'), 'polite');
+    assert.equal(text(doc, '#music-use .label'), MUSIC_USE_LABEL);
+    assert.equal(MUSIC_USE_LABEL, 'Usar esta aba como música');
+    assert.equal(q(doc, '#music-use').getAttribute('type'), 'button');
+  });
+
+  test('a aba não serve (leitor, chrome://) e nada conectado: a seção some', () => {
+    const doc = popup();
+    applyMusic(doc, view({ here: null }));
+    assert.ok(hidden(doc, '#music'));
+  });
+
+  test('aba de um site com leitor aberto: "Usar esta aba como música", com o nome do site', () => {
+    const doc = popup();
+    applyMusic(doc, view({ here: 'open.spotify.com' }));
+    assert.ok(!hidden(doc, '#music'));
+    assert.ok(!hidden(doc, '#music-use'));
+    assert.equal((q(doc, '#music-use') as HTMLButtonElement).disabled, false);
+    assert.equal(text(doc, '#music-site'), 'open.spotify.com');
+    assert.ok(hidden(doc, '#music-now'));
+    assert.ok(hidden(doc, '#music-hint'));
+  });
+
+  test('sem leitor aberto: a ação fica desabilitada com a dica', () => {
+    const doc = popup();
+    applyMusic(doc, view({ here: 'youtube.com', reader: false }));
+    assert.equal((q(doc, '#music-use') as HTMLButtonElement).disabled, true);
+    assert.equal(text(doc, '#music-hint'), MUSIC_NO_READER_HINT);
+    assert.equal(MUSIC_NO_READER_HINT, 'Abra um artigo no Undertone primeiro');
+    assert.equal(q(doc, '#music-hint').hasAttribute('data-tone'), false);
+  });
+
+  test('conectando: desabilitada, aria-busy, "Conectando…"', () => {
+    const doc = popup();
+    applyMusic(doc, view({ here: 'youtube.com', busy: true }));
+    const btn = q(doc, '#music-use') as HTMLButtonElement;
+    assert.equal(btn.disabled, true);
+    assert.equal(btn.getAttribute('aria-busy'), 'true');
+    assert.equal(text(doc, '#music-use .label'), MUSIC_BUSY_LABEL);
+    applyMusic(doc, view({ here: 'youtube.com' }));
+    assert.equal(btn.hasAttribute('aria-busy'), false);
+    assert.equal(text(doc, '#music-use .label'), MUSIC_USE_LABEL);
+  });
+
+  test('esta aba já é a música: mostra qual é e o "Desconectar", sem oferecer de novo', () => {
+    const doc = popup();
+    applyMusic(doc, view({ here: 'open.spotify.com', connected: { site: 'open.spotify.com', title: 'Song • Artist', isHere: true } }));
+    assert.ok(!hidden(doc, '#music-now'));
+    assert.equal(text(doc, '#music-now-site'), 'open.spotify.com');
+    assert.equal(text(doc, '#music-now-title'), 'Song • Artist');
+    assert.equal(text(doc, '#music-off'), 'Desconectar');
+    assert.ok(hidden(doc, '#music-use'));
+    assert.ok(hidden(doc, '#music-site'));
+  });
+
+  test('outra aba conectada: mostra qual é, e esta aba pode tomar o lugar', () => {
+    const doc = popup();
+    applyMusic(doc, view({ here: 'youtube.com', connected: { site: 'open.spotify.com', title: '', isHere: false } }));
+    assert.ok(!hidden(doc, '#music-now'));
+    assert.ok(hidden(doc, '#music-now-title'), 'sem título, só o site');
+    assert.ok(!hidden(doc, '#music-use'));
+  });
+
+  test('no leitor (here null) com música conectada: só a música e o "Desconectar"', () => {
+    const doc = popup();
+    applyMusic(doc, view({ here: null, connected: { site: 'open.spotify.com', title: 'x', isHere: false } }));
+    assert.ok(!hidden(doc, '#music'));
+    assert.ok(hidden(doc, '#music-use'));
+  });
+
+  test('erro: a frase na dica, no tom de erro; título e erro entram como texto', () => {
+    const doc = popup();
+    applyMusic(doc, view({ here: 'a.com', error: '<b>falhou</b>' }));
+    assert.equal(text(doc, '#music-hint'), '<b>falhou</b>');
+    assert.equal(q(doc, '#music-hint').getAttribute('data-tone'), 'error');
+    assert.equal(q(doc, '#music-hint').children.length, 0);
+    applyMusic(doc, view({ here: 'a.com', connected: { site: 'a.com', title: '<img src=x>', isHere: true } }));
+    assert.equal(q(doc, '#music-now-title').children.length, 0);
+    assert.equal(q(doc, '#music-hint').hasAttribute('data-tone'), false);
   });
 });

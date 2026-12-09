@@ -35,6 +35,8 @@ export function legacySoundVolume(layer: number, ambient: number): number {
  */
 export const DEFAULT_SOUND_VOLUME = legacySoundVolume(LEGACY_LAYER_VOLUME, LEGACY_AMBIENT_VOLUME);
 export const DEFAULT_VOICE_VOLUME = 100;
+/** Padrão da música (M1): o mesmo do som ambiente, que tem a mesma curva e o mesmo teto. */
+export const DEFAULT_MUSIC_VOLUME = DEFAULT_SOUND_VOLUME;
 
 export const DEFAULT_SETTINGS: Settings = Object.freeze({
   theme: 'sepia',
@@ -49,6 +51,7 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   voiceVolume: DEFAULT_VOICE_VOLUME,
   sound: null,
   soundVolume: DEFAULT_SOUND_VOLUME,
+  musicVolume: DEFAULT_MUSIC_VOLUME,
 }) as Settings;
 
 /** A velocidade de RATES mais próxima (empate: a menor). Valor não finito → padrão. */
@@ -114,6 +117,9 @@ function mergeSound(s: Record<string, unknown>): { sound: SoundId | null; soundV
  * escolhida até a v0.1) passa para o Kitten, e o `voiceURI` vira `browserVoiceURI`, a reserva lembrada.
  * `browserVoiceURI` salvo tem precedência sobre o `voiceURI` velho. A chave `voiceURI` não sai daqui, então
  * some na próxima gravação.
+ *
+ * Música (M1): `musicVolume` ausente (preferência de antes da música) ou inválido entra com o padrão, que é o
+ * do som ambiente; não herda o `soundVolume` salvo, que é de outro controle.
  */
 export function mergeSettings(saved: unknown): Settings {
   const d = DEFAULT_SETTINGS;
@@ -130,6 +136,7 @@ export function mergeSettings(saved: unknown): Settings {
     browserVoiceURI: uri(s.browserVoiceURI) ?? uri(s.voiceURI) ?? d.browserVoiceURI,
     voiceVolume: Math.round(num(s.voiceVolume, d.voiceVolume, 0, 100)),
     ...mergeSound(s),
+    musicVolume: Math.round(num(s.musicVolume, d.musicVolume, 0, 100)),
   };
 }
 

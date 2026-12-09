@@ -15,7 +15,7 @@ Popup de abertura; o modo sobre a página foi removido.
 | tema | decisão |
 |---|---|
 | voz | Web Speech API do navegador (grátis). Voz paga fica para a v0.2, atrás da mesma interface |
-| música | Spotify **Web** (aba). Fica para a v0.2; o MVP só tem som ambiente |
+| música | **o som de uma aba do Chrome** (Spotify Web, YouTube Music, Deezer, SoundCloud, qualquer site), capturado com `chrome.tabCapture` (M1, ver "Música"). Sem login nem API de terceiros |
 | empacotamento | TypeScript + esbuild (IIFE por entrada), sem framework de UI |
 | testes | `node --test` com type stripping do Node 24 e `linkedom` para DOM |
 
@@ -45,7 +45,18 @@ O popup é um cartão preto no estilo das ilhas do leitor; numa janela de popup,
 - Sem título (em `chrome://`, por exemplo), o chip some.
 - O título entra só por `textContent`.
 
-**Botão.** O único botão é "Abrir no Undertone": 52 px de altura, raio 26, fundo `#8FA8E0`, texto `#14181F`, ícone de play. Ele manda `{type:'open-reader', tabId}` ao background.
+**Botão.** O botão principal é "Abrir no Undertone": 52 px de altura, raio 26, fundo `#8FA8E0`, texto `#14181F`, ícone de play. Ele manda `{type:'open-reader', tabId}` ao background.
+
+**Música (M1).** Abaixo da dica, separada por um fio `#1E1F24`, a seção "Música" (rótulo como o do chip). Some
+quando a aba ativa não serve (o próprio leitor, `chrome://`) e nada está conectado.
+- "Usar esta aba como música": 44 px, raio 22, no tom do "Tentar de novo" (fundo `#1E1F24`, contorno
+  `#2A2B30`), ícone de nota; embaixo, o nome do site (host sem `www.`) em 11 px `#A0A0A8`. No clique, pede a
+  permissão daquele site (dentro do gesto) e manda `music-connect` sem esperar a resposta do pedido.
+  Conectando: `disabled`, `aria-busy`, "Conectando…".
+- Sem leitor aberto, a ação fica desabilitada e a dica diz "Abra um artigo no Undertone primeiro".
+- Com uma aba conectada: um cartão `#1E1F24` com o site, o título da aba e "Desconectar" (`#8FA8E0`). Se a
+  conectada é a aba ativa, a ação some; se é outra, a ativa pode tomar o lugar.
+- Erro da música: na dica da seção, em `#F4C7C3`. Títulos e erros só por `textContent`.
 
 **Dica.** Fica embaixo, com `aria-live="polite"`, 11 px, cor `#A0A0A8`.
 - Mostra o atalho real do comando `open-reader`, lido de `chrome.commands.getAll()` (não pede permissão nova), em `<kbd>`.
@@ -247,11 +258,52 @@ reamostra é a saída.
   fonte para depois do fade). Desligar o som não zera o bus: quem some é o fade do som.
 - Configurar antes do `start()` só guarda o estado (e pré-aquece); o `start()` (gesto da pessoa) aplica.
 
+## Música (M1: `core/music.ts`, `core/music-host.ts`, `core/music-protocol.ts`, `core/tab-media.ts`, `core/music-bridge.ts`)
+
+A música vem de **uma aba do Chrome**. Na aba da música, a pessoa clica no ícone do Undertone e o popup mostra
+"Usar esta aba como música" com o nome do site; o clique no ícone é o gesto que o Chrome exige para capturar
+a aba. Nada sai da máquina.
+
+- **Destino**: o leitor (`reader.html`) usado por último. Cada leitor avisa o background (`music-reader`) ao
+  abrir, ao ganhar o foco e ao voltar a ficar visível; o background guarda em `chrome.storage.session`
+  (`musicReaders`) e escolhe o mais recente que ainda está aberto (`pickReader`).
+- **Conexão**: popup → `music-connect {tabId}` → o background pede
+  `chrome.tabCapture.getMediaStreamId({ targetTabId, consumerTabId: leitor })` e difunde
+  `music-stream { readerTabId, streamId, tabId, origin, title }`; só o leitor daquela aba responde, depois
+  do `getUserMedia({ audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId } } })`. O background
+  guarda a aba (`music` na sessão) só com a resposta ok. Uma música por vez: conectar outra solta a anterior.
+- **Áudio**: com a captura, o Chrome para de tocar a aba localmente e o som sai pelo `AudioOut` do leitor:
+  fonte → nível → volume → abaixa → pausa → limitador (o do ambiente) → `ambientIn` → teto de −1 dBFS.
+- **Volume**: `setVolume(0..100)`, curva `soundVolumeGain` ((v/100)²), já descontando a compensação do
+  limitador; `Settings.musicVolume`.
+- **Nivelamento**: um Analyser antes dos ganhos lê ~170 ms a cada 250 ms; leituras abaixo de −50 dBFS são
+  silêncio e não entram. Com ≥ 4 leituras na janela de 2,5 s, o ganho de nível leva o RMS ao teto do ambiente
+  (`AMBIENT_MAX_RMS`, −17,7 dBFS) no volume 100: desce em ~1 s, sobe em ~6 s, limitado a −24..+12 dB, só
+  reprogramado em passos de 0,5 dB. Leitura curta 6 dB acima do alvo desce já (intro baixa e refrão).
+  Antes da primeira medida, −3,7 dB (música típica a −14 dBFS). Resultado: no volume 100 a música fica onde
+  o ambiente máximo fica, e a voz neural, normalizada contra o mesmo teto, por cima.
+- **Abaixamento**: `setDucked(on)`, fator `DUCK_FACTOR` (−3,1 dB) do ambiente, ataque ~80 ms e soltura
+  ~400 ms (95% no tempo, `setTargetAtTime`).
+- **Pausa**: `pause()`/`resume()` pedem ao background `music-media`; com a permissão do site, ele injeta na aba
+  `pauseTabMedia`/`resumeTabMedia`: pausa os `<audio>`/`<video>` que tocam com som, lembra quais, e retoma
+  exatamente esses (se a pessoa deu play numa delas, sai da lista). No Spotify Web, sem mídia no DOM, clica no
+  `[data-testid="control-button-playpause"]` se está tocando. Sem permissão ou com falha: **plano B**, ganho 0
+  enquanto pausado. `pause()` devolve `'tab' | 'mute' | 'none'`. Pedidos repetidos ou fora de ordem
+  terminam no último pedido; o mudo é função do pedido mais recente, então nunca fica preso.
+- **Fim**: `disconnect()` para as trilhas (o som volta para a aba) e o background retoma o que a pausa segurou.
+  Trilha encerrada (aba fechada, captura encerrada) vira `disconnected`. A aba da música indo para outro site
+  (visível com a permissão do site) e fechar o leitor também encerram; fechar o leitor mata a captura com o
+  documento, e o background retoma a mídia pausada no `tabs.onRemoved`.
+- **Estado para a tela**: `onState(state)` com `idle | connecting | connected | disconnected | error` e
+  `{ title, origin }`.
+
 ## Preferências (`core/settings.ts`)
 
 `chrome.storage.local`, chave `settings`. Padrões: tema `sepia`, fonte `literata`, tamanho 22 px,
 entrelinha 1,7, largura 720 px, foco ligado, velocidade 0,9, voz `kitten-bella` com `browserVoiceURI` nulo (migração da voz neural no P0), **volume da voz 100**
-(`voiceVolume`), **sem som** (`sound: null`) e **som ambiente 57** (`soundVolume`). `loadSettings()` mescla o
+(`voiceVolume`), **sem som** (`sound: null`), **som ambiente 57** (`soundVolume`) e, desde a M1, **música 57**
+(`musicVolume`, o mesmo padrão e a mesma curva do som ambiente; preferência de antes ganha o padrão, sem herdar o
+`soundVolume`). `loadSettings()` mescla o
 salvo com os padrões (campo novo não quebra preferência velha; número fora da faixa entra nela, os volumes
 inteiros de 0 a 100); `saveSettings(s)` com debounce de 300 ms.
 
@@ -504,18 +556,37 @@ Fontes de leitura: `'Undertone Literata', Georgia, serif` · `'Undertone Atkinso
 
 - O conteúdo do artigo é **não confiável**: só texto (`textContent`) e `src` de imagem http(s). Nada de
   `innerHTML` com dado do artigo. Os SVG de ícone são constantes do código e podem usar `innerHTML`.
-- Permissões mínimas: `activeTab`, `scripting`, `storage`. **Sem host permissions** e, desde a F7, sem
-  `web_accessible_resources`: a `reader.html` carrega fontes (`fonts.css`) e sons (`fetch` de
-  `chrome.runtime.getURL`) da própria origem. `src/manifest.test.ts` confere permissões e comandos.
+- Permissões: `activeTab`, `scripting`, `storage` e, desde a M1, `tabCapture`. **Nenhuma host permission
+  fixa** e, desde a F7, sem `web_accessible_resources`: a `reader.html` carrega fontes (`fonts.css`) e sons
+  (`fetch` de `chrome.runtime.getURL`) da própria origem. `src/manifest.test.ts` confere permissões e comandos.
+  O porquê de cada uma:
+  - `activeTab`: ler o artigo da aba (injetar o `extract.js`) e, desde a M1, ser a aba que o `tabCapture`
+    pode capturar — o clique no ícone é o gesto que o Chrome exige para as duas coisas.
+  - `scripting`: a injeção do `extract.js` e, na música, a pausa e a retomada da mídia (`core/tab-media.ts`).
+  - `storage`: artigos, preferências e posição (`local`); o estado da música (`session`, some ao fechar o navegador).
+  - `tabCapture` (M1): `getMediaStreamId` da aba da música para a `reader.html` abrir com `getUserMedia`.
+    Sem aviso extra na instalação além do de `activeTab`; só captura a aba em que a pessoa clicou no ícone.
+  - `optional_host_permissions: ["https://*/*", "http://*/*"]` (M1): **opcional**, nada é concedido na
+    instalação. No clique de "Usar esta aba como música", o popup pede (`chrome.permissions.request`, dentro
+    do gesto) só a origem daquela aba (`https://open.spotify.com/*`). Serve para pausar e retomar a mídia
+    na aba junto com a leitura. Negada, a música toca igual, e a pausa cai no plano B (ganho 0 no leitor).
+- CSP e isolamento com a música: o `getUserMedia` de aba não passa pela CSP (não é rede nem `media-src`; o
+  stream vai direto para o Web Audio) nem pelo COOP/COEP (`credentialless` só afeta subrecursos de outra
+  origem). A CSP e o isolamento continuam os mesmos.
 - CSP das páginas da extensão com `connect-src 'self'` (desde a F6, era `'none'`): `'self'` ali é só o
   próprio pacote, `chrome-extension://<id>/`, para a `reader.html` buscar os sons. Continua sem rede:
   `fetch` para qualquer outro endereço é recusado.
-- Mensagens no background: aceitar só de `sender.id === chrome.runtime.id`; validar o formato.
+- Mensagens no background: aceitar só de `sender.id === chrome.runtime.id`; validar o formato. Desde a M1,
+  cada mensagem da música tem remetente certo (`core/music-protocol.ts`): conectar, desconectar e consultar
+  só do popup (página da extensão sem aba); avisar uso, pausar/retomar e encerrar só da `reader.html` numa
+  aba, no quadro principal. O leitor só aceita comandos do `background.js`. A injeção de pausa vai **só na
+  aba conectada**, só no quadro principal, só se a permissão do site estiver concedida e a aba ainda estiver
+  nele.
 - Nada sai da máquina: sem rede própria, sem telemetria. A voz é a do sistema/navegador.
 
 ## Fora do MVP
 
-Spotify Web (v0.2), voz paga com ducking pelo volume real (v0.2), biblioteca de artigos (v0.3),
+Voz paga com ducking pelo volume real (v0.2), biblioteca de artigos (v0.3),
 tradução por clique e vocabulário (v0.3), outros sons em arquivo como café e lo-fi.
 
 ## Decisões da integração (P0, 07/12/2026)

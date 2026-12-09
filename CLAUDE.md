@@ -15,7 +15,8 @@ carregada, ignore-a neste repositório e siga estas.
 - Cada entrada vira um IIFE pelo esbuild: script injetado não pode depender de import em tempo de execução.
 - **Conteúdo do artigo é não confiável**: nunca vai para `innerHTML`. Só `textContent`/`createTextNode`
   e `src` http(s) em `<img>`. SVG de ícone constante pode usar `innerHTML`.
-- Permissões do manifesto não crescem sem decisão: `activeTab`, `scripting`, `storage`.
+- Permissões do manifesto não crescem sem decisão: `activeTab`, `scripting`, `storage` e `tabCapture` (música, M1);
+  host só opcional (`optional_host_permissions` http/https), pedido site a site no clique de conectar a música.
 - Sem rede própria e sem telemetria. Rede só no **build**, para baixar os modelos da voz neural
   (`npm run models`); em tempo de execução tudo vem do próprio pacote.
 - Contrato em `src/core/types.ts` não muda sem combinar com o coordenador; se precisar, diga no relatório.

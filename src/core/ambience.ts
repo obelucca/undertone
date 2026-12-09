@@ -86,8 +86,8 @@ export const AMBIENT_MAX_RMS = FILE_RMS * Math.max(...Object.values(LOUDNESS_TRI
 
 // ---------------------------------------------------------------- tempos
 
-/** Constante de tempo (s) das mudanças de volume e do ducking: ~95% em 0,3 s. */
-const FAST_TC = 0.1;
+/** Constante de tempo (s) das mudanças de volume e do ducking: ~95% em 0,3 s. A música usa a mesma no volume. */
+export const FAST_TC = 0.1;
 /** Constante de tempo (s) do fade de entrada e de saída de um som (e da troca): ~98% em 0,8 s. */
 const FADE_TC = 0.2;
 

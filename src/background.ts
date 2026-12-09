@@ -1,6 +1,6 @@
 // Service worker (MV3). Listeners registrados síncronos no topo e nenhum estado em memória: o
-// Chrome derruba o worker quando ocioso. Só importa library.ts e tipos — nada de DOM, Readability
-// ou da tela, que inflariam este bundle.
+// Chrome derruba o worker quando ocioso. Só importa library.ts, a música (music-host.ts, que guarda o
+// estado no chrome.storage.session) e tipos — nada de DOM, Readability ou da tela, que inflariam este bundle.
 import {
   ALREADY_OPEN,
   REJECTED,
@@ -15,12 +15,57 @@ import {
   toExtractResult,
   MAX_CONTENT_CHARS,
 } from './core/library.ts';
+import { MusicHost, type HostTab } from './core/music-host.ts';
+import { MUSIC_FAILED, isReaderSender, parseMusicRequest, requestFrom } from './core/music-protocol.ts';
 import type { Article, Message, MessageResult } from './core/types.ts';
 
 const EXTRACT_GLOBAL = '__undertoneExtract';
 const BADGE_MS = 4_000;
 
+const music = new MusicHost({
+  session: {
+    get: (key) => chrome.storage.session.get(key),
+    set: (items) => chrome.storage.session.set(items),
+    remove: (key) => chrome.storage.session.remove(key),
+  },
+  getTab: async (tabId) => {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      return tab.id === undefined ? null : { id: tab.id, url: tab.url ?? tab.pendingUrl, title: tab.title };
+    } catch {
+      return null; // aba fechada
+    }
+  },
+  isReader: (tab: HostTab) => isReaderPage(tab.url, chrome.runtime.getURL('reader.html')),
+  getMediaStreamId: (opts) => chrome.tabCapture.getMediaStreamId(opts),
+  // Difusão: todo leitor aberto recebe, e só o da aba `readerTabId` responde (music-bridge.ts).
+  sendToReader: (cmd) => chrome.runtime.sendMessage(cmd),
+  hasHostPermission: (pattern) => chrome.permissions.contains({ origins: [pattern] }),
+  // Só na aba da música, só no quadro principal, e só a pausa ou a retomada de tab-media.ts.
+  runInTab: async (tabId, func) => {
+    const [first] = await chrome.scripting.executeScript({ target: { tabId }, func });
+    return first?.result ?? null;
+  },
+  now: () => Date.now(),
+});
+
 chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
+  const req = parseMusicRequest(raw);
+  if (req) {
+    // Cada pedido da música tem um remetente certo: o popup (sem aba) ou o leitor (reader.html numa aba).
+    const readerUrl = chrome.runtime.getURL('reader.html');
+    const fromPopup = requestFrom(req) === 'popup' && isTrustedSender(sender, chrome.runtime.id);
+    const fromReader = requestFrom(req) === 'reader' && isReaderSender(sender, chrome.runtime.id, readerUrl);
+    if (!fromPopup && !fromReader) {
+      sendResponse({ ok: false, error: REJECTED });
+      return false;
+    }
+    void music
+      .handle(req, fromReader ? sender.tab?.id : undefined)
+      .catch(() => ({ ok: false, error: MUSIC_FAILED }))
+      .then(sendResponse);
+    return true;
+  }
   const msg = parseMessage(raw);
   if (!msg || !isTrustedSender(sender, chrome.runtime.id)) {
     sendResponse({ ok: false, error: REJECTED } satisfies MessageResult);
@@ -28,6 +73,15 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
   }
   void handle(msg).then(sendResponse);
   return true; // resposta assíncrona: o canal fica aberto até o sendResponse
+});
+
+// A aba da música ou um leitor fechou; a aba da música foi para outro site (a URL só vem com a permissão
+// do site; sem ela, a captura segue até a trilha acabar).
+chrome.tabs.onRemoved.addListener((tabId) => {
+  void music.tabRemoved(tabId).catch(() => {});
+});
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (typeof info.url === 'string') void music.tabNavigated(tabId, info.url).catch(() => {});
 });
 
 chrome.commands.onCommand.addListener((command, tab) => {
