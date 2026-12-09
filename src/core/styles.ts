@@ -55,22 +55,11 @@ export const READER_CSS = `
 .ut-ico svg{width:100%;height:100%;display:block}
 .ut-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 
-/* ---------------------------------------------------------------- cabeçalho: marca, título e, com o cartão aberto, as pílulas e o × */
+/* ---------------------------------------------------------------- cabeçalho: só marca e título */
 .ut-header{height:56px;flex:none;display:flex;align-items:center;gap:16px;padding:0 20px}
 .ut-brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px;flex:none}
 .ut-brand .ut-ico{width:22px;height:22px;color:var(--accent)}
 .ut-doc-title{flex:1;min-width:0;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* Prancha P1: pílulas "Aparência" e "Som" (34 px, raio 17, padding 0 14, 13 px, pretas com o anel 1 px
-   --isl-line; a da aba aberta com o anel --isl-accent) e o × redondo de 34 px. Pretas em qualquer tema, como
-   o cartão. O foco fica no --accent do tema (o cabeçalho tem o fundo do tema). */
-.ut-head-ctl{flex:none;display:flex;align-items:center;gap:8px}
-.ut-head-pills{display:flex;gap:8px}
-.ut-head-pill{height:34px;padding:0 14px;border-radius:17px;background:var(--isl-bg);color:var(--isl-text);font-size:13px;white-space:nowrap;box-shadow:0 0 0 1px var(--isl-line)}
-.ut-head-pill:hover{background:var(--isl-raised)}
-.ut-head-pill.ut-tab-open{box-shadow:0 0 0 1px var(--isl-accent)}
-.ut-drawer-close{flex:none;width:34px;height:34px;border-radius:17px;display:grid;place-items:center;background:var(--isl-bg);color:var(--isl-text);box-shadow:0 0 0 1px var(--isl-line)}
-.ut-drawer-close .ut-ico{width:16px;height:16px}
-.ut-drawer-close:hover{background:var(--isl-raised)}
 
 /* ---------------------------------------------------------------- corpo: texto e cartão de ajustes */
 /* A área do texto (que rola sozinha) e, flutuando à direita, o cartão de ajustes (position absolute). */
@@ -106,7 +95,7 @@ export const READER_CSS = `
 /* ---------------------------------------------------------------- ilhas (opção C) */
 /* Sempre pretas, em qualquer tema: tokens próprios, não os do tema. */
 .ut-dock{
-  position:absolute;left:0;right:0;bottom:24px;z-index:3;padding:0 16px;transition:right .18s ease;
+  position:absolute;left:0;right:0;bottom:24px;z-index:3;padding:0 16px;
   display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:10px;
   pointer-events:none;color:var(--isl-text);color-scheme:dark;
 }
@@ -178,25 +167,27 @@ export const READER_CSS = `
 /* ---------------------------------------------------------------- cartão de ajustes (prancha P1) */
 /* "P1 · Cartão flutuante à direita": um cartão preto (o vocabulário das ilhas, em qualquer tema) solto das
    bordas, 16 px abaixo do cabeçalho e 16 px da direita, 360 px, raio 28, padding 16/20/20, tudo centralizado.
-   Termina no máximo 100 px acima da borda de baixo (24 + 64 da ilha do meio + 12 de respiro): passou disso,
-   os painéis rolam por dentro (.ut-drawer-scroll), com as abas fixas no topo e o raio intacto.
-   - Larga (.ut-wide, a partir de 936 px): o cartão fica AO LADO do texto. A área do texto e as ilhas perdem
-     os 392 px dele (16 + 360 + 16) e se centralizam no que sobra; a coluna fica mais estreita que a largura
-     escolhida se não couber (a preferência não muda).
-   - Estreita (.ut-narrow): flutua POR CIMA do texto, no máximo a tela menos 32 px. A .ut-dock (z 3) passa por
-     cima dele com o aviso e os painéis das ilhas. Cobre o texto: abaixo de 936 px não há como evitar.
+   SEMPRE por cima da página, em qualquer largura (pedido do Cleber, 09/12/2026): abrir e fechar não mexem na
+   coluna do texto nem nas ilhas, que seguem centralizadas na janela inteira. Na largura, no máximo a janela
+   menos 32 px. Na altura, termina no máximo 100 px acima da borda de baixo (24 + 64 da ilha do meio + 12 de
+   respiro), nunca por cima das ilhas: passou disso, os painéis rolam por dentro (.ut-drawer-scroll), com as
+   abas e o × fixos no topo e o raio intacto. A .ut-dock (z 3) fica acima dele, com o aviso e os painéis das
+   ilhas.
    --ut-under é a cor de baixo de um controle (o anel da bolinha do range): o preto do cartão, ou o #1E1F24
    dos cartões de dentro. */
-.ut-drawer{position:absolute;top:16px;right:16px;z-index:2;width:360px;max-width:calc(100% - 32px);max-height:calc(100% - 116px);display:flex;flex-direction:column;gap:24px;padding:16px 20px 20px;border-radius:28px;overflow:hidden;background:var(--isl-bg);color:var(--isl-text);box-shadow:0 14px 40px rgba(0,0,0,.55),0 0 0 1px var(--isl-line);text-align:center;color-scheme:dark;--ut-under:var(--isl-bg)}
+.ut-drawer{position:absolute;top:16px;right:16px;z-index:2;width:360px;max-width:calc(100vw - 32px);max-height:calc(100% - 116px);display:flex;flex-direction:column;gap:24px;padding:16px 20px 20px;border-radius:28px;overflow:hidden;background:var(--isl-bg);color:var(--isl-text);box-shadow:0 14px 40px rgba(0,0,0,.55),0 0 0 1px var(--isl-line);text-align:center;color-scheme:dark;--ut-under:var(--isl-bg)}
 .ut-drawer:focus{outline:none}
 .ut-drawer :focus-visible{outline-color:var(--isl-accent)}
-.ut-root.ut-wide.ut-drawer-open .ut-scroll{margin-right:392px}
-.ut-root.ut-wide.ut-drawer-open .ut-dock{right:392px}
 /* A rolagem de dentro sobra 6 px em cima e embaixo e 12 dos lados, para o anel do escolhido e o contorno do
    foco não serem cortados; o gap de 24 do cartão menos esses 6 dá os 18 da prancha. scrollbar-gutter stable
    both-edges: o lugar da barra fica reservado dos dois lados, e o conteúdo não pula nem descentraliza quando
    ela aparece (a aba Som rola, a Aparência quase nunca). */
-.ut-drawer-head{flex:none}
+/* Topo: o segmentado e, à direita dele, o × redondo de 32 px (pílula preta das ilhas, anel 1 px --isl-line). */
+.ut-drawer-head{flex:none;display:flex;align-items:center;gap:8px}
+.ut-drawer-head .ut-tabs{flex:1;min-width:0}
+.ut-drawer-close{flex:none;width:32px;height:32px;border-radius:16px;display:grid;place-items:center;background:var(--isl-raised);color:var(--isl-text);box-shadow:inset 0 0 0 1px var(--isl-line)}
+.ut-drawer-close .ut-ico{width:16px;height:16px}
+.ut-drawer-close:hover{background:var(--isl-line)}
 .ut-drawer-scroll{flex:1 1 auto;min-height:0;overflow:auto;scrollbar-gutter:stable both-edges;overscroll-behavior:contain;margin:-6px -12px;padding:6px 12px;scrollbar-width:thin;scrollbar-color:var(--isl-line) transparent}
 /* Abas: segmentado em pílula (grade de 2, gap 4, padding 4, raio 20, #1E1F24); cada aba 32 px, raio 16, 13 px;
    a selecionada clara (#E4E4E7, texto #0A0A0C, 600). */
@@ -295,8 +286,8 @@ export const READER_CSS = `
 .ut-root.ut-compact .ut-tbtn{width:0;opacity:0;pointer-events:none}
 .ut-root.ut-compact .ut-ring-big{opacity:1}
 
-/* Aviso (L10): logo acima das ilhas, centrado na coluna do texto (o cartão não cobre esse lugar: ao lado, a
-   dock encolhe com a coluna; por cima, a dock fica acima dele). */
+/* Aviso (L10): logo acima das ilhas, centrado na coluna do texto. Se o cartão de ajustes chegar até ali (janela
+   estreita), a dock (z 3) fica acima dele, e o aviso também. */
 .ut-notice{position:absolute;left:50%;bottom:calc(100% + 14px);transform:translateX(-50%);max-width:calc(100% - 48px);padding:6px 14px;border-radius:999px;background:var(--chip);color:var(--text);font-size:13px;text-align:center;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.18)}
 .ut-notice:empty{display:none}
 
@@ -311,25 +302,6 @@ export const READER_CSS = `
    continua com o resumo inteiro. */
 @media (max-width:743px){
   .ut-soundbtn-text{display:none}
-}
-/* A mesma conta com o cartão ao lado: a coluna das ilhas é a janela menos 392 px (16 + 360 + 16), e só a
-   partir de 936 px (abaixo disso o cartão vai por cima). 744 + 392 = 1136. */
-@media (max-width:1135px){
-  .ut-root.ut-wide.ut-drawer-open .ut-soundbtn-text{display:none}
-}
-/* E a conta do max-width:599px, com o cartão ao lado: a coluna 1fr ao lado do transporte (240) é
-   (largura − 392 − 32 − 240 − 20) / 2, e a ilha da direita (já sem o texto do som) pede 162 px: só a partir
-   de 1008 px. Entre 936 e 1007 o conjunto todo centraliza, sem as linhas de progresso: 56 + 240 + 162 + 20 =
-   478 ≤ 512 (936 − 392 − 32). */
-@media (max-width:1007px){
-  .ut-root.ut-wide.ut-drawer-open .ut-dock{grid-template-columns:auto auto auto;justify-content:center}
-  .ut-root.ut-wide.ut-drawer-open .ut-isl-lines{display:none}
-  .ut-root.ut-wide.ut-drawer-open .ut-jump{left:0;right:auto}
-}
-/* Pílulas do cabeçalho: com elas (≈ 197 px com o ×), o título do artigo ficaria com menos de ~260 px abaixo
-   de 640 px. Saem antes dele; o × fica (e as abas seguem no cartão). */
-@media (max-width:639px){
-  .ut-head-pills{display:none}
 }
 @media (max-width:699px){
   .ut-header{gap:10px;padding:0 12px}
@@ -377,7 +349,7 @@ export const READER_CSS = `
 }
 @media (prefers-reduced-motion:reduce){
   .ut-text .ut-b,.ut-text .ut-meta{transition:none}
-  .ut-isl-wrap,.ut-tbtn,.ut-ring-big,.ut-dock{transition:none}
+  .ut-isl-wrap,.ut-tbtn,.ut-ring-big{transition:none}
   .ut-drawer .ut-sound-toggle[aria-busy="true"]::after{animation:none}
   .ut-play[aria-busy="true"]::before{animation:none;opacity:.8}
 }
