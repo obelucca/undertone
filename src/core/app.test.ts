@@ -1504,15 +1504,46 @@ describe('gaveta de ajustes no linkedom', () => {
     }
   });
 
+  test('pílula do cabeçalho: o mousedown não a foca (aria-hidden); o foco ao abrir pelo mouse não rola a raiz', async () => {
+    const calls: unknown[] = [];
+    const undo = spyOn(dom.HTMLElement.prototype as unknown as { focus(o?: FocusOptions): void }, 'focus', (_o, self, args) => {
+      calls.push([(self as Element).id || (self as Element).className, args[0]]);
+    });
+    try {
+      const { q, done } = await mountTab();
+      mouseClick(q('.ut-lookbtn'));
+      assert.deepEqual(calls.at(-1), ['ut-drawer', { preventScroll: true }], 'pelo mouse: o cartão, sem rolar');
+      keyClick(q('.ut-soundbtn'));
+      assert.deepEqual(calls.at(-1), ['ut-sound-title', undefined], 'pelo teclado: a aba, como sempre');
+      for (const pill of q('.ut-head-ctl').querySelectorAll('.ut-head-pill')) {
+        const down = new dom.window.Event('mousedown', { bubbles: true, cancelable: true });
+        pill.dispatchEvent(down);
+        assert.equal(down.defaultPrevented, true, (pill as HTMLElement).dataset.tab);
+      }
+      const down = new dom.window.Event('mousedown', { bubbles: true, cancelable: true });
+      q('.ut-drawer-close').dispatchEvent(down);
+      assert.equal(down.defaultPrevented, false, 'o × foca normalmente: ele está na árvore de acessibilidade');
+      done();
+      await flushPending();
+      saved.delete('settings');
+    } finally {
+      undo();
+    }
+  });
+
   test('× do cabeçalho: fecha e devolve o foco a quem abriu, pelo mouse e pelo teclado; Espaço e setas nele não são da leitura', async () => {
     const f = trackFocus();
     try {
-      const { q, done } = await mountTab();
+      const { root, q, done } = await mountTab();
       const close = q('.ut-drawer-close');
       const soundBtn = q('.ut-soundbtn');
       keyClick(soundBtn);
       assert.equal(f.get(), q('#ut-sound-title'));
-      f.set(close); // Shift+Tab da aba até o ×
+      // O × está no cabeçalho: na ordem de Tab ele vem antes da área do texto (e das abas do cartão).
+      const order = [...root.querySelectorAll('button, [tabindex], main')];
+      assert.ok(order.indexOf(close) < order.indexOf(q('.ut-scroll')), 'o × antes da área do texto');
+      assert.ok(order.indexOf(close) < order.indexOf(q('#ut-sound-title')), 'e antes das abas');
+      f.set(close); // o foco chega nele pelo Tab (a partir do cabeçalho)
       assert.equal(keydown(' ', { target: close }).defaultPrevented, false, 'Espaço no × é do botão');
       assert.equal(keydown('ArrowLeft', { target: close }).defaultPrevented, false, 'a seta no × não volta a palavra');
       keyClick(close);
@@ -2074,7 +2105,7 @@ describe('CSS do cartão de ajustes (prancha P1)', () => {
     has(d, ['max-height:calc(100% - 116px)', 'overflow:hidden', 'display:flex', 'flex-direction:column']);
     // 16 de cima + 100 embaixo: margem de 24 + ilha do meio de 64 + 12 de respiro
     assert.equal(116 - 16, 24 + 64 + 12);
-    has(rule('.ut-drawer-scroll'), ['overflow:auto', 'min-height:0', 'overscroll-behavior:contain']);
+    has(rule('.ut-drawer-scroll'), ['overflow:auto', 'min-height:0', 'overscroll-behavior:contain', 'scrollbar-gutter:stable both-edges']);
     assert.match(rule('.ut-drawer-head'), /flex:none/);
     // A folga da rolagem (6 px) devolve ao gap do cartão os 18 da prancha.
     assert.match(d, /gap:24px/);
@@ -3317,11 +3348,18 @@ describe('música na aba Som (M1)', () => {
     m.music.emit({ state: 'disconnected', title: '', origin: 'https://open.spotify.com' });
     assert.equal(m.q('.ut-notice').textContent, MUSIC_GONE_TEXT);
     t.mock.timers.tick(MUSIC_GONE_MS * 3);
+    const group = m.q('.ut-music-text').parentElement as HTMLElement & { scrollIntoView?: (o?: ScrollIntoViewOptions) => void };
+    const reveals: unknown[] = [];
+    group.scrollIntoView = (o) => void reveals.push(o);
     click(m.q('.ut-soundbtn')); // abre a gaveta na aba Som: ainda não tinha sido visto
     assert.equal(m.q('.ut-music-text').textContent, MUSIC_GONE_TEXT);
+    assert.deepEqual(reveals, [{ block: 'nearest', inline: 'nearest', container: 'nearest' }],
+      'a seção MÚSICA rola para a vista, só dentro do cartão, enquanto os 6 s correm');
+    assert.ok(group.querySelector('#ut-sec-music'));
     click(m.q('.ut-soundbtn')); // fecha
     click(m.q('.ut-soundbtn')); // reabre: já foi visto, sai
     assert.equal(m.q('.ut-music-text').textContent, MUSIC_IDLE_TEXT);
+    assert.equal(reveals.length, 1, 'com a mensagem já vista, nada rola');
     t.mock.timers.reset();
     await m.done();
   });

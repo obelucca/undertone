@@ -98,6 +98,8 @@ describe('contraste do cartão de ajustes (P1)', () => {
       ['texto do escolhido/#2E3B5E', v['--isl-on-text'], v['--isl-on']],
       ['aba selecionada (#0A0A0C sobre #E4E4E7)', v['--isl-bg'], v['--isl-text']],
       ['texto/hover #2A2B30', v['--isl-text'], v['--isl-line']],
+      // ícone e "indisponível" (--isl-muted) num botão de som com o hover (#2A2B30)
+      ['secundário/hover #2A2B30', v['--isl-muted'], v['--isl-line']],
     ];
     for (const [name, fg, bg] of pairs) {
       const c = contrast(fg, bg);

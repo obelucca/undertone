@@ -368,8 +368,10 @@ Pretos em qualquer tema, como o cartão. Clicar numa pílula troca a aba (a da a
   já se chama "Aparência". Por isso ficam **fora do Tab (`tabindex="-1"`) e da árvore de acessibilidade
   (`aria-hidden="true"` no grupo)**: o leitor de tela não ouve dois botões "Aparência" nem um terceiro par de
   controles que fazem a mesma coisa. Teclado e leitor de tela usam as abas do cartão (`role=tab`) e os botões
-  da ilha. Como o clique numa pílula leva o foco ao cartão, ele nunca fica num elemento escondido. O **×** é
-  único: botão de verdade, no Tab (com o cartão aberto, um Shift+Tab a partir das abas chega nele).
+  da ilha. O `mousedown` nelas é cancelado (`preventDefault`) e o clique leva o foco ao cartão: ele nunca
+  passa por um elemento escondido. O **×** é único: botão de verdade, no Tab. Ele mora no cabeçalho, então
+  **vem antes da área do texto na ordem de Tab** (e, portanto, antes das abas do cartão); o **`Esc` fecha de
+  qualquer lugar**.
 - Abaixo de **640 px** de janela as pílulas saem (o × fica): com elas, ~197 px com o ×, o título ficaria com
   menos de ~260 px. O título encolhe com reticências; as pílulas e o × não encolhem.
 
@@ -467,7 +469,8 @@ destaque #8FA8E0, escolhido #2E3B5E com anel 1 px #8FA8E0 por dentro e texto bra
   rolam por dentro (`.ut-drawer-scroll`, `overflow: auto`, `overscroll-behavior: contain`, barra fina), com as
   abas fixas no topo e o raio intacto (o cartão é `overflow: hidden`; a barra não chega aos cantos). A área
   que rola sobra 6 px em cima e embaixo e 12 dos lados, para o anel do escolhido e o contorno do foco não
-  serem cortados.
+  serem cortados, e reserva o lugar da barra dos dois lados (`scrollbar-gutter: stable both-edges`): o
+  conteúdo não pula nem sai do centro quando a barra aparece.
 - **Janela larga** (largura útil da tela do leitor ≥ **936 px**, `DRAWER_WIDE_MIN_PX`; classe `ut-wide` na
   raiz): o cartão aberto fica **ao lado** do texto. A área do texto (`margin-right`) e as ilhas (`right` da
   `.ut-dock`) perdem **392 px** (`DRAWER_RESERVED_PX` = 16 + 360 + 16) e se centralizam no que sobra, **sem
@@ -538,8 +541,10 @@ destaque #8FA8E0, escolhido #2E3B5E com anel 1 px #8FA8E0 por dentro e texto bra
   - **fechada** (`disconnected`): "A aba da música foi fechada ou mudou de site.", uma vez pelo aviso
     (`role=status`, para quem está com a gaveta fechada) e no lugar do cartão. O texto volta ao de sem música
     6 s (`MUSIC_GONE_MS`) depois de ficar à vista na aba Som: se a aba Som estava fechada, os 6 s contam da
-    abertura dela; aberta de novo depois de visto, já volta. Se o foco estava no cartão, ele vai para a aba
-    Som;
+    abertura dela; aberta de novo depois de visto, já volta. Abrindo a aba Som nesse estado, a seção MÚSICA
+    (a última, que pode estar abaixo da dobra do cartão) rola para a vista (`scrollIntoView({ block:
+    'nearest', container: 'nearest' })`: só a rolagem do cartão anda), para a mensagem ficar à vista
+    enquanto os 6 s correm. Se o foco estava no cartão, ele vai para a aba Som;
   - **erro**: a mensagem legível do estado.
   - O botão do som na ilha soma a música: "Chuva + Música", ou só "Música" (ícone de nota) sem som de fundo.
 - **Select VOZ** (N4), com dois `optgroup`: **"Neste computador"**, as vozes neurais do pacote, "Bella"
@@ -586,7 +591,8 @@ destaque #8FA8E0, escolhido #2E3B5E com anel 1 px #8FA8E0 por dentro e texto bra
   e olha o texto. Abrir a gaveta (ou trocar a aba pelos botões) fecha o painel de ilha aberto; abrir um
   painel de ilha não fecha a gaveta.
 - **Foco**: aberta (ou trocada de aba) por um botão **pelo teclado**, o foco vai para a **aba aberta**;
-  **pelo mouse**, para a **própria gaveta** (`tabindex="-1"`), e o Espaço e as setas seguem comandando a
+  **pelo mouse**, para a **própria gaveta** (`tabindex="-1"`, com `preventScroll`: no primeiro quadro do
+  deslize ela está 24 px à direita, e o foco não pode rolar a raiz), e o Espaço e as setas seguem comandando a
   leitura (o mesmo dos painéis das ilhas). Clicar numa aba, ou as setas nela, leva o foco à aba. Ao fechar
   com o foco dentro da gaveta (nela, num controle, numa aba, ou no × do cabeçalho), ele volta ao botão que a abriu ("Aa" ou
   som; se o do som estiver escondido, abaixo de 420 px, ao "Aa"; aberta pela restauração, ao botão da aba);

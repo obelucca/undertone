@@ -193,9 +193,11 @@ export const READER_CSS = `
 .ut-root.ut-wide.ut-drawer-open .ut-scroll{margin-right:392px}
 .ut-root.ut-wide.ut-drawer-open .ut-dock{right:392px}
 /* A rolagem de dentro sobra 6 px em cima e embaixo e 12 dos lados, para o anel do escolhido e o contorno do
-   foco não serem cortados; o gap de 24 do cartão menos esses 6 dá os 18 da prancha. */
+   foco não serem cortados; o gap de 24 do cartão menos esses 6 dá os 18 da prancha. scrollbar-gutter stable
+   both-edges: o lugar da barra fica reservado dos dois lados, e o conteúdo não pula nem descentraliza quando
+   ela aparece (a aba Som rola, a Aparência quase nunca). */
 .ut-drawer-head{flex:none}
-.ut-drawer-scroll{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;margin:-6px -12px;padding:6px 12px;scrollbar-width:thin;scrollbar-color:var(--isl-line) transparent}
+.ut-drawer-scroll{flex:1 1 auto;min-height:0;overflow:auto;scrollbar-gutter:stable both-edges;overscroll-behavior:contain;margin:-6px -12px;padding:6px 12px;scrollbar-width:thin;scrollbar-color:var(--isl-line) transparent}
 /* Abas: segmentado em pílula (grade de 2, gap 4, padding 4, raio 20, #1E1F24); cada aba 32 px, raio 16, 13 px;
    a selecionada clara (#E4E4E7, texto #0A0A0C, 600). */
 .ut-drawer .ut-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;border-radius:20px;background:var(--isl-raised)}

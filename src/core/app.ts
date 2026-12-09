@@ -810,10 +810,11 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     musicVolumeRange.label,
     el(doc, 'div', { class: 'ut-music-actions' }, musicOffBtn));
   const musicText = el(doc, 'p', { class: 'ut-note ut-music-text' }, MUSIC_IDLE_TEXT);
-  soundPanel.append(el(doc, 'div', { class: 'ut-group', role: 'group', 'aria-labelledby': 'ut-sec-music' },
+  const musicGroup = el(doc, 'div', { class: 'ut-group', role: 'group', 'aria-labelledby': 'ut-sec-music' },
     el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-music' }, 'Música'),
     musicCard,
-    musicText));
+    musicText);
+  soundPanel.append(musicGroup);
 
   // Abas no topo do cartão, num segmentado em pílula (prancha P1): a selecionada é a única no Tab (tabindex
   // itinerante); ←/→, Home e End trocam.
@@ -1545,9 +1546,13 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     lookPanel.hidden = tab !== 'look';
     soundPanel.hidden = tab !== 'sound';
     // A aba Som abrindo: o "foi fechada" que já esteve à vista sai; o que ainda não foi visto aparece e arma os 6 s.
+    let revealMusic = false;
     if (tab === 'sound' && prev !== 'sound' && musicState.state === 'disconnected') {
       if (musicGoneSeen) forgetMusicGone();
-      else showMusicGone();
+      else {
+        showMusicGone();
+        revealMusic = true;
+      }
     }
     if (tab !== null) {
       for (const t of DRAWER_TABS) {
@@ -1570,8 +1575,15 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     }
     if (tab !== null) {
       if (prev === null) showDrawer(opts.slide !== false);
+      // O "foi fechada" fica à vista enquanto os 6 s correm: a seção MÚSICA é a última e pode estar abaixo da
+      // dobra do cartão. container 'nearest' (Chrome 140+): só a rolagem do cartão anda, nunca a raiz, que o
+      // primeiro quadro do deslize (translateX) empurraria para o lado.
+      if (revealMusic && typeof musicGroup.scrollIntoView === 'function') {
+        musicGroup.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' } as ScrollIntoViewOptions);
+      }
       const to = opts.by === 'pointer' ? drawer : tabBtns[tab];
-      if (opts.focus !== false && typeof to.focus === 'function') to.focus();
+      // Pelo mouse, o foco vai ao cartão sem rolar nada: no primeiro quadro do deslize ele está 24 px à direita.
+      if (opts.focus !== false && typeof to.focus === 'function') to.focus(opts.by === 'pointer' ? { preventScroll: true } : undefined);
     } else if (prev !== null) {
       const back = drawerOpener ?? openerFor(prev);
       drawerOpener = null;
@@ -1742,6 +1754,8 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     // Pílula do cabeçalho: troca a aba (a aberta não fecha: quem fecha é o ×). Só o mouse chega nela, e o
     // foco vai ao cartão, nunca fica na pílula escondida da árvore de acessibilidade.
     headPills[t].addEventListener('click', (e) => setDrawer(t, { by: openedBy(e) }));
+    // Sem isso o mousedown focaria a pílula (aria-hidden) até o clique levar o foco ao cartão.
+    headPills[t].addEventListener('mousedown', (e) => e.preventDefault());
   }
   tablist.addEventListener('keydown', onTabKey);
   closeBtn.addEventListener('click', () => setDrawer(null));
