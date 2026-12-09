@@ -51,3 +51,23 @@ export async function fetchPackaged(ctx: EngineContext, path: string): Promise<R
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return res;
 }
+
+/** Busca e lê um JSON do pacote; HTTP com erro ou JSON que não abre vira exceção com o nome do arquivo. */
+export async function fetchPackagedJson(ctx: EngineContext, path: string): Promise<unknown> {
+  const res = await fetchPackaged(ctx, path);
+  try {
+    return (await res.json()) as unknown;
+  } catch (err) {
+    throw new Error(`${path}: JSON inválido (${err instanceof Error ? err.message : String(err)})`);
+  }
+}
+
+/** Faixa de velocidade que os motores aceitam: fora dela, a velocidade vem para dentro. */
+export const TTS_RATE_MIN = 0.25;
+export const TTS_RATE_MAX = 4;
+
+/** A velocidade para o modelo: não finita ou ≤ 0 lança (`voice` no texto do erro); fora da faixa, vem para dentro. */
+export function clampRate(voice: string, rate: number): number {
+  if (!(rate > 0) || !Number.isFinite(rate)) throw new Error(`${voice}: velocidade inválida (${rate}).`);
+  return Math.min(TTS_RATE_MAX, Math.max(TTS_RATE_MIN, rate));
+}

@@ -60,6 +60,14 @@ describe('KittenEngine.load', () => {
     }
   });
 
+  test('config.json que não abre: lança com o nome dele, sem sessão do ORT', async () => {
+    const files = okFiles();
+    files[`models/${KITTEN_FILES.config}`] = '{';
+    const { ctx, created } = context(files);
+    await assert.rejects(new KittenEngine(ctx).load(), /config\.json: JSON inválido/);
+    assert.deepEqual(created, []);
+  });
+
   test('sessão que não cria: o erro sobe e o motor fica sem sessão', async () => {
     const { ctx } = context(okFiles());
     ctx.ort = { InferenceSession: { create: async () => { throw new Error('wasm recusado'); } } } as unknown as typeof ctx.ort;
@@ -148,6 +156,16 @@ describe('KittenEngine.synth', () => {
     assert.ok(audio.starts[1] > audio.ends[0] && audio.starts[2] > audio.ends[1]);
     assert.ok(audio.ends[2] <= audio.duration);
     assert.ok(outputs.every((t) => t.disposed), 'as saídas do ORT são soltas');
+  });
+
+  test('velocidade fora de [0,25, 4] vem para dentro', async () => {
+    const { ctx, feeds } = synthContext();
+    const k = new KittenEngine(ctx, lower);
+    await k.load();
+    await k.synth('ab', [{ start: 0, end: 2 }], 100);
+    await k.synth('ab', [{ start: 0, end: 2 }], 0.01);
+    const speeds = feeds.map((f) => (f.speed.data as Float32Array)[0]);
+    assert.ok(Math.abs(speeds[0] - 4 * KITTEN_SPEED_AT_1X) < 1e-6 && Math.abs(speeds[1] - 0.25 * KITTEN_SPEED_AT_1X) < 1e-6, String(speeds));
   });
 
   test('velocidade inválida ou trecho sem fonema: erro legível', async () => {
