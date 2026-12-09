@@ -520,6 +520,8 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   let musicMuteHinted = false;
   let readingPlaying = false;
   let musicGoneTimer: ReturnType<typeof setTimeout> | null = null;
+  /** O "foi fechada" já esteve à vista na aba Som (só então a próxima abertura dela o esquece). */
+  let musicGoneSeen = false;
   let pointerNear = false;
   let focusInDock = false;
   let compact = false;
@@ -772,7 +774,8 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   const musicSiteEl = el(doc, 'span', { class: 'ut-music-site' });
   const musicTitleEl = el(doc, 'span', { class: 'ut-music-title' });
   const musicStateEl = el(doc, 'span', { class: 'ut-music-state' });
-  const musicOffBtn = el(doc, 'button', { type: 'button', class: 'ut-music-off' }, 'Desconectar');
+  const musicSrcEl = el(doc, 'span', { class: 'ut-music-src' }, musicSiteEl, musicTitleEl);
+  const musicOffBtn = el(doc, 'button', { type: 'button', class: 'ut-music-off', 'aria-label': 'Desconectar a música' }, 'Desconectar');
   musicOffBtn.addEventListener('click', () => {
     // O botão some com o estado novo: o foco vai para a aba Som, que fica.
     const hadFocus = activeElement() === musicOffBtn;
@@ -781,7 +784,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   });
   const musicCard = el(doc, 'div', { class: 'ut-card ut-music', hidden: true },
     el(doc, 'div', { class: 'ut-music-head' },
-      el(doc, 'span', { class: 'ut-music-src' }, musicSiteEl, musicTitleEl), musicStateEl),
+      musicSrcEl, musicStateEl),
     musicVolumeRange.label,
     el(doc, 'div', { class: 'ut-music-actions' }, musicOffBtn));
   const musicText = el(doc, 'p', { class: 'ut-note ut-music-text' }, MUSIC_IDLE_TEXT);
@@ -1065,23 +1068,35 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     void music.resume().catch(() => {});
   }
 
-  function onMusicState(state: MusicState): void {
+  /** `initial`: o estado que a Music já tinha na montagem (sem aviso: não é uma mudança que a pessoa viu). */
+  function onMusicState(state: MusicState, initial = false): void {
     if (destroyed) return;
     // Conexão nova começa tocando (decisão de 09/12), mesmo com a leitura parada; e ganha a dica de novo.
     if (state.state === 'connecting') {
       musicHeld = false;
       musicMuteHinted = false;
     }
+    const wasGone = musicState.state === 'disconnected' && !initial;
     clearMusicGone();
-    if (state.state === 'disconnected') {
-      musicGoneTimer = setTimeout(() => {
-        musicGoneTimer = null;
-        forgetMusicGone();
-      }, MUSIC_GONE_MS);
-    }
+    musicGoneSeen = false;
     musicState = state;
     renderMusic();
     renderSounds();
+    if (state.state === 'disconnected') {
+      // Uma vez pelo aviso (role=status), para quem está com a gaveta fechada; na aba Som, o texto fica 6 s.
+      if (!initial && !wasGone) notice(MUSIC_GONE_TEXT);
+      if (drawerTab === 'sound') showMusicGone();
+    }
+  }
+
+  /** O "foi fechada" está à vista: some depois de MUSIC_GONE_MS. */
+  function showMusicGone(): void {
+    clearMusicGone();
+    musicGoneSeen = true;
+    musicGoneTimer = setTimeout(() => {
+      musicGoneTimer = null;
+      forgetMusicGone();
+    }, MUSIC_GONE_MS);
   }
 
   function clearMusicGone(): void {
@@ -1092,6 +1107,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   /** O "foi fechada ou mudou de site" já foi visto: volta ao texto de como conectar. */
   function forgetMusicGone(): void {
     clearMusicGone();
+    musicGoneSeen = false;
     if (musicState.state !== 'disconnected') return;
     musicState = { state: 'idle', title: musicState.title, origin: musicState.origin };
     renderMusic();
@@ -1101,6 +1117,11 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   function renderMusic(): void {
     const st = musicState.state;
     const live = st === 'connected' || st === 'connecting';
+    // O cartão some por um estado de fora (aba fechada, erro): o foco que estava nele vai para a aba Som.
+    const active = activeElement();
+    if (!live && !musicCard.hidden && active && musicCard.contains(active) && typeof tabBtns.sound.focus === 'function') {
+      tabBtns.sound.focus();
+    }
     musicCard.hidden = !live;
     musicText.hidden = live;
     if (live) {
@@ -1108,7 +1129,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       musicSiteEl.textContent = src.site;
       musicTitleEl.textContent = src.title;
       musicTitleEl.hidden = src.title === '';
-      musicCard.setAttribute('title', src.title ? `${src.site} — ${src.title}` : src.site);
+      musicSrcEl.setAttribute('title', src.title ? `${src.site} — ${src.title}` : src.site);
       musicStateEl.textContent = st === 'connecting' ? MUSIC_CONNECTING : musicHeld ? MUSIC_HELD : MUSIC_PLAYING;
     } else {
       musicText.textContent = st === 'disconnected' ? MUSIC_GONE_TEXT
@@ -1170,6 +1191,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     for (const { id, b } of soundToggles) b.setAttribute('aria-pressed', String(id === settings.sound));
     voiceVolumeRange.show(settings.voiceVolume);
     soundVolumeRange.show(settings.soundVolume);
+    musicVolumeRange.show(settings.musicVolume);
     sizeRange.show(settings.size);
     lhRange.show(settings.lineHeight);
     widthRange.show(settings.width);
@@ -1500,7 +1522,11 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     drawerTab = tab;
     lookPanel.hidden = tab !== 'look';
     soundPanel.hidden = tab !== 'sound';
-    if (tab === 'sound' && prev !== 'sound') forgetMusicGone(); // o aviso de fechada já foi lido antes
+    // A aba Som abrindo: o "foi fechada" que já esteve à vista sai; o que ainda não foi visto aparece e arma os 6 s.
+    if (tab === 'sound' && prev !== 'sound' && musicState.state === 'disconnected') {
+      if (musicGoneSeen) forgetMusicGone();
+      else showMusicGone();
+    }
     if (tab !== null) {
       for (const t of DRAWER_TABS) {
         tabBtns[t].setAttribute('aria-selected', String(t === tab));
@@ -1813,7 +1839,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
 
   applySettings();
   renderVoice();
-  renderMusic();
+  onMusicState(musicState, true); // desenha a seção e, se já veio "fechada", arma o tempo dela
   renderSounds();
   host.appendChild(root);
   // A gaveta volta como estava, só na janela larga (na estreita ela cobriria o texto logo ao abrir).

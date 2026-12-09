@@ -295,7 +295,10 @@ export interface MusicApi {
   setVolume(volume: number): void;
   /** Abaixa a música enquanto a voz fala (−6 dB, ataque ~80 ms, soltura ~400 ms). */
   setDucked(ducked: boolean): void;
-  /** Pausa a mídia na aba dela; sem como, zera o ganho (plano B). Cada conexão nova começa tocando. */
+  /**
+   * Pausa a mídia na aba dela; sem como, zera o ganho (plano B). Cada conexão nova começa tocando; a pausa
+   * pedida durante o "conectando…" vale para ela e responde depois que a conexão termina.
+   */
   pause(): Promise<MusicPausePath>;
   /** Retoma o que a pausa segurou: 'tab' se retomou na aba, 'mute' se só voltou o som, 'none' sem música. */
   resume(): Promise<MusicPausePath>;

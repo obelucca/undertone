@@ -3090,11 +3090,13 @@ describe('música na aba Som (M1)', () => {
     await m.done();
   });
 
-  test('fechada ou mudou de site: o aviso, que volta ao texto depois de alguns segundos', async (t: TestContext) => {
+  test('fechada com a aba Som aberta: o aviso uma vez, e o texto que volta ao de como conectar em 6 s', async (t: TestContext) => {
     const m = await mount();
     m.music.connectTo();
+    click(m.q('.ut-soundbtn')); // aba Som aberta
     t.mock.timers.enable({ apis: ['setTimeout'] });
     m.music.emit({ state: 'disconnected', title: 'Lo-fi para ler', origin: 'https://open.spotify.com' });
+    assert.equal(m.q('.ut-notice').textContent, MUSIC_GONE_TEXT, 'pelo role=status também');
     assert.equal(m.q('.ut-music').hidden, true);
     assert.equal(m.q('.ut-music-text').textContent, MUSIC_GONE_TEXT);
     t.mock.timers.tick(MUSIC_GONE_MS - 1);
@@ -3105,12 +3107,65 @@ describe('música na aba Som (M1)', () => {
     await m.done();
   });
 
-  test('fechada: ou volta ao texto na próxima abertura da aba Som', async () => {
+  test('fechada com a gaveta fechada: o aviso; na abertura da aba Som o texto aparece e só então conta os 6 s', async (t: TestContext) => {
     const m = await mount();
     m.music.connectTo();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     m.music.emit({ state: 'disconnected', title: '', origin: 'https://open.spotify.com' });
-    click(m.q('.ut-soundbtn')); // abre a gaveta na aba Som
+    assert.equal(m.q('.ut-notice').textContent, MUSIC_GONE_TEXT);
+    t.mock.timers.tick(MUSIC_GONE_MS * 3);
+    click(m.q('.ut-soundbtn')); // abre a gaveta na aba Som: ainda não tinha sido visto
+    assert.equal(m.q('.ut-music-text').textContent, MUSIC_GONE_TEXT);
+    click(m.q('.ut-soundbtn')); // fecha
+    click(m.q('.ut-soundbtn')); // reabre: já foi visto, sai
     assert.equal(m.q('.ut-music-text').textContent, MUSIC_IDLE_TEXT);
+    t.mock.timers.reset();
+    await m.done();
+  });
+
+  test('a Music já vem "fechada" na montagem: sem aviso, e a aba Som mostra e arma os 6 s', async (t: TestContext) => {
+    const music = new FakeMusic();
+    music.state = { state: 'disconnected', title: 'x', origin: 'https://open.spotify.com' };
+    const m = await mount({ music });
+    assert.notEqual(m.q('.ut-notice').textContent, MUSIC_GONE_TEXT);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    click(m.q('.ut-soundbtn'));
+    assert.equal(m.q('.ut-music-text').textContent, MUSIC_GONE_TEXT);
+    t.mock.timers.tick(MUSIC_GONE_MS);
+    assert.equal(m.q('.ut-music-text').textContent, MUSIC_IDLE_TEXT);
+    t.mock.timers.reset();
+    await m.done();
+  });
+
+  test('o cartão some por estado de fora com o foco nele: o foco vai para a aba Som', async () => {
+    const m = await mount();
+    m.music.connectTo();
+    click(m.q('.ut-soundbtn'));
+    const off = m.q('.ut-music-off');
+    let focused: Element | null = off;
+    const sound = m.q('#ut-sound-title');
+    const doc = m.host.ownerDocument as unknown as { activeElement: Element | null };
+    const desc = Object.getOwnPropertyDescriptor(doc, 'activeElement');
+    Object.defineProperty(doc, 'activeElement', { configurable: true, get: () => focused });
+    const oldFocus = (sound as unknown as { focus?: () => void }).focus;
+    (sound as unknown as { focus: () => void }).focus = () => { focused = sound; };
+    try {
+      m.music.emit({ state: 'disconnected', title: '', origin: 'https://open.spotify.com' });
+      assert.equal(focused, sound);
+    } finally {
+      if (desc) Object.defineProperty(doc, 'activeElement', desc);
+      else delete (doc as { activeElement?: unknown }).activeElement;
+      (sound as unknown as { focus?: () => void }).focus = oldFocus;
+    }
+    await m.done();
+  });
+
+  test('detalhes: o title só na fonte, o Desconectar com nome completo', async () => {
+    const m = await mount();
+    m.music.connectTo('https://open.spotify.com', 'Lo-fi para ler');
+    assert.equal(m.q('.ut-music-src').getAttribute('title'), 'open.spotify.com — Lo-fi para ler');
+    assert.equal(m.q('.ut-music').hasAttribute('title'), false);
+    assert.equal(m.q('.ut-music-off').getAttribute('aria-label'), 'Desconectar a música');
     await m.done();
   });
 

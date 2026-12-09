@@ -190,6 +190,8 @@ export class Music implements MusicApi {
   private lastResume: 'tab' | 'mute' = 'mute';
   /** As sincronizações da pausa com a aba, uma depois da outra. */
   private chain: Promise<void> = Promise.resolve();
+  /** A conexão em andamento (resolve quando o `connect` termina, dê no que der): a pausa pedida nela espera. */
+  private connecting: Promise<void> | null = null;
 
   constructor(opts: MusicOptions) {
     this.out = opts.out;
@@ -212,7 +214,17 @@ export class Music implements MusicApi {
     return () => this.listeners.delete(listener);
   }
 
-  async connect(streamId: string, source: MusicSource): Promise<boolean> {
+  connect(streamId: string, source: MusicSource): Promise<boolean> {
+    const run = this.connectNow(streamId, source);
+    const wait = run.then(() => undefined, () => undefined);
+    this.connecting = wait;
+    void wait.then(() => {
+      if (this.connecting === wait) this.connecting = null;
+    });
+    return run;
+  }
+
+  private async connectNow(streamId: string, source: MusicSource): Promise<boolean> {
     if (this.destroyed) return false;
     // Troca: a anterior sai sem avisar o background (foi ele quem mandou a nova e já cuidou da velha).
     this.teardown(false);
@@ -289,6 +301,12 @@ export class Music implements MusicApi {
       this.trackEnded(gen);
       return false;
     }
+    // A leitura pausou DURANTE o "conectando…" (o pedido de antes dele foi zerado acima): a pausa vale para
+    // esta conexão, pelo caminho de sempre (aba ou mudo).
+    if (this.wantPaused) {
+      this.applyMute();
+      void this.sync();
+    }
     this.emit({ state: 'connected', title: src.title, origin: src.origin });
     return true;
   }
@@ -313,7 +331,15 @@ export class Music implements MusicApi {
   pause(): Promise<MusicPausePath> {
     this.wantPaused = true;
     this.pauseAttempted = false;
-    if (!this.link) return Promise.resolve('none');
+    if (!this.link) {
+      // Conectando: o fim do connect aplica a pausa; a resposta (aba ou mudo) espera por ele.
+      const wait = this.current.state === 'connecting' ? this.connecting : null;
+      if (!wait) return Promise.resolve('none');
+      return wait.then(() => this.chain).then(() => {
+        if (!this.link || !this.wantPaused) return 'none';
+        return this.tabPaused ? 'tab' : 'mute';
+      });
+    }
     this.applyMute(); // silêncio já, sem esperar a volta do background
     return this.sync().then(() => {
       if (!this.link || !this.wantPaused) return 'none';

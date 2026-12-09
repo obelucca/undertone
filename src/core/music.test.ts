@@ -610,6 +610,47 @@ describe('Music: pausa e retomada', () => {
     assert.equal(await t.music.pause(), 'tab', 'a transição seguinte da leitura pausa');
   });
 
+  test('a leitura pausa DURANTE o "conectando…": a conexão já entra pausada na aba, e a pausa diz o caminho', async () => {
+    let give!: (s: MediaStream) => void;
+    const t = setup({ gum: () => new Promise<MediaStream>((r) => { give = r; }) });
+    const connecting = t.music.connect('s', SRC);
+    assert.equal(t.music.state.state, 'connecting');
+    const path = t.music.pause();
+    give(new FakeStream() as unknown as MediaStream);
+    assert.equal(await connecting, true);
+    assert.equal(await path, 'tab', 'espera a conexão e devolve o caminho de verdade');
+    assert.deepEqual(t.bridge.calls, ['pause']);
+    assert.equal(t.chain().mute.gain.value, 1, 'a aba pausou: o ganho volta (a pessoa pode dar play nela)');
+    assert.equal(await t.music.resume(), 'tab');
+    assert.deepEqual(t.bridge.calls, ['pause', 'resume']);
+  });
+
+  test('pausa durante o "conectando…" sem permissão: mudo e "mute" (a tela avisa o plano B)', async () => {
+    let give!: (s: MediaStream) => void;
+    const t = setup({ gum: () => new Promise<MediaStream>((r) => { give = r; }) });
+    t.bridge.reply = () => ({ ok: false, reason: 'no-permission' });
+    const connecting = t.music.connect('s', SRC);
+    const path = t.music.pause();
+    give(new FakeStream() as unknown as MediaStream);
+    await connecting;
+    assert.equal(await path, 'mute');
+    assert.equal(t.chain().mute.gain.value, 0);
+  });
+
+  test('pausa e retomada durante o "conectando…": entra tocando, sem pedido à aba', async () => {
+    let give!: (s: MediaStream) => void;
+    const t = setup({ gum: () => new Promise<MediaStream>((r) => { give = r; }) });
+    const connecting = t.music.connect('s', SRC);
+    const path = t.music.pause();
+    void t.music.resume();
+    give(new FakeStream() as unknown as MediaStream);
+    await connecting;
+    assert.equal(await path, 'none');
+    await flush();
+    assert.deepEqual(t.bridge.calls, []);
+    assert.equal(t.chain().mute.gain.value, 1);
+  });
+
   test('trocar de aba com a música pausada: a nova começa tocando', async () => {
     const t = setup();
     await t.music.connect('a', SRC);

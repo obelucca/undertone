@@ -301,7 +301,8 @@ a aba. Nada sai da máquina.
   conta como pausa na aba a que achou o que pausar (`acted`); sem mídia tocando (`new Audio()` fora do DOM,
   iframe, botão do Spotify mudado), sem permissão ou com falha: **plano B**, ganho 0 enquanto pausado. `pause()` devolve `'tab' | 'mute' | 'none'`. Pedidos repetidos ou fora de ordem
   terminam no último pedido; o mudo é função do pedido mais recente, então nunca fica preso. **Cada conexão
-  nova começa tocando**: uma pausa pedida antes não vale para ela.
+  nova começa tocando**: uma pausa pedida antes não vale para ela. A pedida durante o "conectando…" vale: o
+  fim do `connect` a aplica (aba ou mudo) e o `pause()` responde o caminho depois disso.
 - **Pausa junto com a leitura** (a tela, `app.ts`, decisão do Cleber em 09/12/2026): a música segue as
   **transições** da leitura depois de conectada. A leitura parou (`onPlayState(false)`) → `pause()`; voltou
   (`onPlayState(true)`) → `resume()`; o fim do artigo (`onEnd`) pausa como uma pausa. **Conectar com a
@@ -510,9 +511,13 @@ e fundo **`--surface`** do tema. **Usa as cores do tema**, não as das ilhas: ne
     o site (origem sem protocolo nem `www.`, peso 600) e o título da aba em `--muted`, cortados com
     reticências; à direita o estado em 12 px `--muted` ("conectando…", "tocando" ou "pausada com a
     leitura"). Depois **"Volume da música"** (0–100, padrão 57%), o mesmo range dos outros volumes, que chama
-    `music.setVolume(v)` e grava `musicVolume`; e o botão "Desconectar" (o desenho do "Tentar de novo");
-  - **fechada** (`disconnected`): "A aba da música foi fechada ou mudou de site.", que volta ao texto de sem
-    música depois de 6 s (`MUSIC_GONE_MS`) ou na próxima abertura da aba Som;
+    `music.setVolume(v)` e grava `musicVolume`; e o botão "Desconectar" (o desenho do "Tentar de novo"; nome
+    acessível "Desconectar a música"). O `title` com site e título completos fica na linha da fonte;
+  - **fechada** (`disconnected`): "A aba da música foi fechada ou mudou de site.", uma vez pelo aviso
+    (`role=status`, para quem está com a gaveta fechada) e no lugar do cartão. O texto volta ao de sem música
+    6 s (`MUSIC_GONE_MS`) depois de ficar à vista na aba Som: se a aba Som estava fechada, os 6 s contam da
+    abertura dela; aberta de novo depois de visto, já volta. Se o foco estava no cartão, ele vai para a aba
+    Som;
   - **erro**: a mensagem legível do estado.
   - O botão do som na ilha soma a música: "Chuva + Música", ou só "Música" (ícone de nota) sem som de fundo.
 - **Select VOZ** (N4), com dois `optgroup`: **"Neste computador"**, as vozes neurais do pacote, "Bella"
