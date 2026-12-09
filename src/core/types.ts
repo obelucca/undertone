@@ -293,14 +293,17 @@ export interface MusicApi {
   connect(streamId: string, source: MusicSource): Promise<boolean>;
   /** 0–100, a mesma curva do som ambiente (soundVolumeGain). */
   setVolume(volume: number): void;
-  /** Abaixa a música enquanto a voz fala (ataque ~80 ms, soltura ~400 ms). */
+  /** Abaixa a música enquanto a voz fala (−6 dB, ataque ~80 ms, soltura ~400 ms). */
   setDucked(ducked: boolean): void;
-  /** Pausa a mídia na aba dela; sem como, zera o ganho (plano B). Guarda a intenção mesmo sem música. */
+  /** Pausa a mídia na aba dela; sem como, zera o ganho (plano B). Cada conexão nova começa tocando. */
   pause(): Promise<MusicPausePath>;
   /** Retoma o que a pausa segurou: 'tab' se retomou na aba, 'mute' se só voltou o som, 'none' sem música. */
   resume(): Promise<MusicPausePath>;
-  /** Para a captura: o som volta para a aba dela (e o que a pausa segurou é retomado). Estado idle. */
-  disconnect(): void;
+  /**
+   * Para a captura: o som volta para a aba dela (e o que a pausa segurou é retomado). Estado idle; com `gone`
+   * (a aba fechou ou foi para outro site), disconnected, como a trilha que acaba sozinha.
+   */
+  disconnect(gone?: boolean): void;
   destroy(): void;
 }
 
@@ -323,7 +326,8 @@ export type MusicRequest = MusicPopupMessage | MusicReaderMessage;
 /** Background → leitores (difusão pelo runtime; só o leitor da aba `readerTabId` responde). */
 export type MusicCommand =
   | { type: 'music-stream'; readerTabId: number; streamId: string; tabId: number; origin: string; title: string }
-  | { type: 'music-stop'; readerTabId: number };
+  /** `gone`: a aba da música fechou ou foi para outro site (a tela diz isso); sem ele, foi desconectada. */
+  | { type: 'music-stop'; readerTabId: number; gone?: true };
 
 /** Resposta do background ao `music-status`. */
 export interface MusicStatus {

@@ -4,7 +4,7 @@ import { AMBIENT_MAX_RMS, DUCK_FACTOR, FAST_TC, LIMITER, LIMITER_MAKEUP } from '
 import { FakeContext, FakeOut, type FakeNode } from './audio-test-helpers.ts';
 import {
   BURST_HEADROOM, DUCK_ATTACK_TC, DUCK_RELEASE_TC, INITIAL_LEVEL, LEVEL_DOWN_TC, LEVEL_MAX_DB, LEVEL_MIN_DB, LEVEL_UP_TC,
-  MEASURE_FFT, MEASURE_MS, MEASURE_WINDOW_MS, MIN_READINGS, MUSIC_TARGET_RMS, Music, SILENCE_DBFS, levelFor, musicVolumeGain,
+  MEASURE_FFT, MEASURE_MS, MEASURE_WINDOW_MS, MIN_READINGS, MUSIC_DUCK_DB, MUSIC_DUCK_FACTOR, MUSIC_TARGET_RMS, Music, SILENCE_DBFS, levelFor, musicVolumeGain,
   tabConstraints, timeConstant,
 } from './music.ts';
 import type { MusicBridge } from './music.ts';
@@ -252,6 +252,23 @@ describe('Music: fim', () => {
     assert.deepEqual(t.bridge.endedTabs, [SRC.tabId]);
   });
 
+  test('disconnect(gone): a aba sumiu, disconnected; o fim da trilha antes ou depois não muda nada', async () => {
+    const t = setup();
+    await t.music.connect('s', SRC);
+    t.music.disconnect(true);
+    assert.deepEqual(t.music.state, { state: 'disconnected', title: SRC.title, origin: SRC.origin });
+    assert.deepEqual(t.bridge.endedTabs, [SRC.tabId]);
+    t.streams[0].tracks[0].end();
+    assert.equal(t.states.filter((s) => s.state === 'disconnected').length, 1);
+    // A ordem inversa: a trilha acabou primeiro, o "pare" chega depois e não troca para idle.
+    const u = setup();
+    await u.music.connect('s', SRC);
+    u.streams[0].tracks[0].end();
+    u.music.disconnect(true);
+    assert.equal(u.music.state.state, 'disconnected');
+    assert.equal(u.states.filter((s) => s.state === 'disconnected').length, 1);
+  });
+
   test('a trilha acaba sozinha (aba fechada, navegou, captura encerrada): disconnected, com evento', async () => {
     const t = setup();
     await t.music.connect('s', SRC);
@@ -420,7 +437,10 @@ describe('Music: nivelamento', () => {
 });
 
 describe('Music: abaixamento', () => {
-  test('ataque de ~80 ms e soltura de ~400 ms (95% no tempo), no fator do ambiente', async () => {
+  test('ataque de ~80 ms e soltura de ~400 ms (95% no tempo), −6 dB: o dobro do ambiente', async () => {
+    assert.equal(MUSIC_DUCK_DB, -6);
+    close(db(MUSIC_DUCK_FACTOR), -6);
+    assert.ok(MUSIC_DUCK_FACTOR < DUCK_FACTOR, 'a música abaixa mais que o ambiente');
     close(DUCK_ATTACK_TC, 0.08 / 3);
     close(DUCK_RELEASE_TC, 0.4 / 3);
     close(timeConstant(300), 0.1);
@@ -429,7 +449,7 @@ describe('Music: abaixamento', () => {
     t.ctx.currentTime = 2;
     t.music.setDucked(true);
     const d = t.chain().duck.gain;
-    assert.equal(d.events.at(-1), `target ${DUCK_FACTOR} @2 tc=${DUCK_ATTACK_TC}`);
+    assert.equal(d.events.at(-1), `target ${MUSIC_DUCK_FACTOR} @2 tc=${DUCK_ATTACK_TC}`);
     t.music.setDucked(true);
     assert.equal(d.events.length, 1, 'repetido não reprograma');
     t.ctx.currentTime = 3;
@@ -441,7 +461,7 @@ describe('Music: abaixamento', () => {
     const t = setup();
     t.music.setDucked(true);
     await t.music.connect('s', SRC);
-    assert.equal(t.chain().duck.gain.value, DUCK_FACTOR);
+    assert.equal(t.chain().duck.gain.value, MUSIC_DUCK_FACTOR);
   });
 });
 
@@ -569,15 +589,24 @@ describe('Music: pausa e retomada', () => {
     }
   });
 
-  test('pausa pedida antes de conectar: a captura nasce muda e a aba é pausada', async () => {
+  test('conectar com a leitura parada não pausa: cada conexão começa tocando (decisão de 09/12)', async () => {
     const t = setup();
     assert.equal(await t.music.pause(), 'none');
     await t.music.connect('s', SRC);
-    assert.equal(t.chain().mute.gain.value, 0);
     await flush();
+    assert.equal(t.chain().mute.gain.value, 1);
+    assert.deepEqual(t.bridge.calls, []);
+    assert.equal(await t.music.pause(), 'tab', 'a transição seguinte da leitura pausa');
+  });
+
+  test('trocar de aba com a música pausada: a nova começa tocando', async () => {
+    const t = setup();
+    await t.music.connect('a', SRC);
+    await t.music.pause();
+    await t.music.connect('b', { ...SRC, tabId: 9 });
+    await flush();
+    assert.equal(t.chain().mute.gain.value, 1);
     assert.deepEqual(t.bridge.calls, ['pause']);
-    assert.equal(t.chain().mute.gain.value, 1, 'a aba confirmou: o ganho volta');
-    assert.equal(await t.music.resume(), 'tab');
   });
 
   test('resposta da aba que chega depois de desconectar é ignorada', async () => {

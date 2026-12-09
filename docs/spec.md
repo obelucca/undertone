@@ -16,7 +16,7 @@ lateral direita**, na prancha **"Coluna e gaveta"** do canvas "Undertone — tel
 | tema | decisão |
 |---|---|
 | voz | Web Speech API do navegador (grátis). Voz paga fica para a v0.2, atrás da mesma interface |
-| música | **o som de uma aba do Chrome** (Spotify Web, YouTube Music, Deezer, SoundCloud, qualquer site), capturado com `chrome.tabCapture` (M1, ver "Música"). Sem login nem API de terceiros |
+| música | **aba do Chrome por `tabCapture`**, decidido pelo Cleber em 09/12/2026: o som de uma aba (Spotify Web, YouTube Music, Deezer, SoundCloud, qualquer site), tocado pelo leitor (M1, ver "Música"). Sem login nem API de terceiros |
 | empacotamento | TypeScript + esbuild (IIFE por entrada), sem framework de UI |
 | testes | `node --test` com type stripping do Node 24 e `linkedom` para DOM |
 
@@ -285,19 +285,30 @@ a aba. Nada sai da máquina.
   reprogramado em passos de 0,5 dB. Leitura curta 6 dB acima do alvo desce já (intro baixa e refrão).
   Antes da primeira medida, −3,7 dB (música típica a −14 dBFS). Resultado: no volume 100 a música fica onde
   o ambiente máximo fica, e a voz neural, normalizada contra o mesmo teto, por cima.
-- **Abaixamento**: `setDucked(on)`, fator `DUCK_FACTOR` (−3,1 dB) do ambiente, ataque ~80 ms e soltura
-  ~400 ms (95% no tempo, `setTargetAtTime`).
+- **Abaixamento**: `setDucked(on)`, fator próprio `MUSIC_DUCK_DB` (**−6 dB**; o ambiente segue no
+  `DUCK_FACTOR`, −3,1 dB): música tem letra e melodia que disputam com a voz lida, chuva não. Ataque ~80 ms e
+  soltura ~400 ms (95% no tempo, `setTargetAtTime`). A tela chama com a **mesma condição do ambiente**:
+  tocando, fora da espera da voz e com o volume da voz acima de 0.
 - **Pausa**: `pause()`/`resume()` pedem ao background `music-media`; com a permissão do site, ele injeta na aba
   `pauseTabMedia`/`resumeTabMedia`: pausa os `<audio>`/`<video>` que tocam com som, lembra quais, e retoma
   exatamente esses (se a pessoa deu play numa delas, sai da lista). No Spotify Web, sem mídia no DOM, clica no
   `[data-testid="control-button-playpause"]` se está tocando. Sem permissão ou com falha: **plano B**, ganho 0
   enquanto pausado. `pause()` devolve `'tab' | 'mute' | 'none'`. Pedidos repetidos ou fora de ordem
-  terminam no último pedido; o mudo é função do pedido mais recente, então nunca fica preso.
+  terminam no último pedido; o mudo é função do pedido mais recente, então nunca fica preso. **Cada conexão
+  nova começa tocando**: uma pausa pedida antes não vale para ela.
+- **Pausa junto com a leitura** (a tela, `app.ts`, decisão do Cleber em 09/12/2026): a música segue as
+  **transições** da leitura depois de conectada. A leitura parou (`onPlayState(false)`) → `pause()`; voltou
+  (`onPlayState(true)`) → `resume()`; o fim do artigo (`onEnd`) pausa como uma pausa. **Conectar com a
+  leitura parada não pausa** (quem conecta quer ouvir), e esperar a voz (`onWaiting`) não é transição. Se a
+  pausa cair no plano B (`'mute'`), o aviso "Não consegui pausar a música nesse site; ela fica sem som
+  enquanto a leitura está parada." sai **uma vez por conexão**.
 - **Fim**: `disconnect()` para as trilhas (o som volta para a aba) e o background retoma o que a pausa segurou.
   Trilha encerrada vira `disconnected`. Medido no Chromium 151: fechar a aba da música e navegar para outro
   site encerram a trilha pelo próprio Chrome (navegar no mesmo site, não); com a permissão do site o
   background também vê a URL nova e manda o leitor parar. Fechar ou recarregar o leitor mata a captura com o
-  documento, e o background retoma a mídia pausada (`tabs.onRemoved`/`onUpdated`).
+  documento, e o background retoma a mídia pausada (`tabs.onRemoved`/`onUpdated`). O "pare" do background
+  por aba fechada ou outro site vai com `gone: true` (`disconnect(true)`): o estado é `disconnected`, chegue
+  ele antes ou depois do fim da trilha; o "Desconectar" (popup ou gaveta) dá `idle`.
 - **Estado para a tela**: `onState(state)` com `idle | connecting | connected | disconnected | error` e
   `{ title, origin }`.
 
@@ -485,8 +496,19 @@ e fundo **`--surface`** do tema. **Usa as cores do tema**, não as das ilhas: ne
 - **Som**, uma coluna de seções (`.ut-group`), nesta ordem: SOM DE FUNDO em grade 3×2 (64 px, raio 10,
   borda `--line`, ícone de traço `--muted` em cima do nome; o que toca com o ícone em `--accent`); VOZ
   (select de 40 px, raio 8, borda `--line`, fundo `--surface`) com a dica embaixo; e um cartão com
-  **"Volume da voz"** (0–100, padrão 100%), **"Som ambiente"** (0–100, padrão 57%) e a nota. Uma seção
-  nova (a "Música", que vem depois) entra no fim, como mais um `.ut-group` filho do painel.
+  **"Volume da voz"** (0–100, padrão 100%), **"Som ambiente"** (0–100, padrão 57%) e a nota; por último,
+  MÚSICA (M1), mais um `.ut-group` filho do painel:
+  - **sem música** (`idle`): só o texto "Toque música numa aba do Chrome (Spotify, YouTube Music…), clique no
+    ícone do Undertone nela e escolha Usar esta aba como música." (`.ut-note`), sem controle de volume;
+  - **conectando/conectada**: um cartão (`.ut-card`: borda `--line`, raio 10, padding 12). Primeira linha:
+    o site (origem sem protocolo nem `www.`, peso 600) e o título da aba em `--muted`, cortados com
+    reticências; à direita o estado em 12 px `--muted` ("conectando…", "tocando" ou "pausada com a
+    leitura"). Depois **"Volume da música"** (0–100, padrão 57%), o mesmo range dos outros volumes, que chama
+    `music.setVolume(v)` e grava `musicVolume`; e o botão "Desconectar" (o desenho do "Tentar de novo");
+  - **fechada** (`disconnected`): "A aba da música foi fechada ou mudou de site.", que volta ao texto de sem
+    música depois de 6 s (`MUSIC_GONE_MS`) ou na próxima abertura da aba Som;
+  - **erro**: a mensagem legível do estado.
+  - O botão do som na ilha soma a música: "Chuva + Música", ou só "Música" (ícone de nota) sem som de fundo.
 - **Select VOZ** (N4), com dois `optgroup`: **"Neste computador"**, as vozes neurais do pacote, "Bella"
   (`kitten-bella`, a padrão) e "Kristin" (`piper-kristin`); e **"Do navegador"**, as vozes do idioma na
   ordem do `sortVoices`, as online marcadas "(online)", com value `browser:<voiceURI>`. Até o `loadVoices`

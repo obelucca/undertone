@@ -136,7 +136,7 @@ export class MusicHost {
         await this.release(music);
       } else if (music.tabId === tabId) {
         await this.clearMusic();
-        await this.tell({ type: 'music-stop', readerTabId: music.readerTabId });
+        await this.tell({ type: 'music-stop', readerTabId: music.readerTabId, gone: true });
       }
     });
   }
@@ -163,7 +163,7 @@ export class MusicHost {
       }
       if (music.tabId !== tabId || url === undefined || originOf(url) === music.origin) return;
       await this.clearMusic();
-      await this.tell({ type: 'music-stop', readerTabId: music.readerTabId });
+      await this.tell({ type: 'music-stop', readerTabId: music.readerTabId, gone: true });
     });
   }
 

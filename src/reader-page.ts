@@ -1,7 +1,7 @@
 // reader.html#<id>: carrega o artigo guardado e monta o leitor na aba.
 // Desde a M1, também recebe a música: a saída de áudio nasce aqui e é dividida entre a tela (voz e
-// ambiente, pelo `deps.audioOut`) e a Music, que escuta os comandos do background. A tela ainda não mostra
-// a música nem a liga à pausa do narrador: isso entra no app.ts no passo seguinte (deps.music).
+// ambiente, pelo `deps.audioOut`) e a Music, que escuta os comandos do background. A tela recebe a Music
+// pelo `deps.music`: mostra a seção Música da aba Som, pausa junto com a leitura e abaixa na fala.
 import { mountReader } from './core/app.ts';
 import { AudioOut } from './core/audio-out.ts';
 import { ARTICLE_GONE, loadArticle } from './core/library.ts';
@@ -27,8 +27,8 @@ async function start(app: HTMLElement): Promise<void> {
   // O título vem do artigo (não confiável), mas document.title é texto puro.
   document.title = `${article.title || 'Artigo'} · Undertone`;
   const out = new AudioOut();
-  await startMusic(out);
-  await mountReader(app, article, { audioOut: out });
+  const music = await startMusic(out);
+  await mountReader(app, article, { audioOut: out, music: music ?? undefined });
 }
 
 /**

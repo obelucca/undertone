@@ -66,6 +66,8 @@ describe('música: comandos ao leitor e respostas', () => {
   test('music-stream e music-stop válidos', () => {
     assert.deepEqual(parseMusicCommand({ ...stream, extra: 1 }), stream);
     assert.deepEqual(parseMusicCommand({ type: 'music-stop', readerTabId: 2 }), { type: 'music-stop', readerTabId: 2 });
+    assert.deepEqual(parseMusicCommand({ type: 'music-stop', readerTabId: 2, gone: true }), { type: 'music-stop', readerTabId: 2, gone: true });
+    assert.deepEqual(parseMusicCommand({ type: 'music-stop', readerTabId: 2, gone: 'sim' }), { type: 'music-stop', readerTabId: 2 });
     const long = parseMusicCommand({ ...stream, title: 'x'.repeat(MAX_MUSIC_TITLE_CHARS + 50) });
     assert.equal(long?.type === 'music-stream' && long.title.length, MAX_MUSIC_TITLE_CHARS);
   });

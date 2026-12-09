@@ -39,6 +39,7 @@ function fakeRuntime(reply: (msg: unknown) => Promise<unknown> = async () => ({ 
 class FakeMusic implements MusicApi {
   connects: [string, MusicSource][] = [];
   disconnects = 0;
+  gone: boolean[] = [];
   ok = true;
   state: MusicState = { state: 'idle', title: '', origin: '' };
   onState(): () => void {
@@ -57,7 +58,8 @@ class FakeMusic implements MusicApi {
   async resume(): Promise<'none'> {
     return 'none';
   }
-  disconnect(): void {
+  disconnect(gone = false): void {
+    this.gone.push(gone);
     this.disconnects++;
   }
   destroy(): void {}
@@ -117,6 +119,8 @@ describe('leitor: escuta dos comandos do background', () => {
     const r = await f.deliver({ type: 'music-stop', readerTabId: 4 });
     assert.deepEqual(r.response, { ok: true });
     assert.equal(music.disconnects, 1);
+    await f.deliver({ type: 'music-stop', readerTabId: 4, gone: true });
+    assert.deepEqual(music.gone, [false, true], 'aba sumida: a tela mostra "foi fechada"');
     off();
     assert.equal(f.listeners.size, 0);
   });

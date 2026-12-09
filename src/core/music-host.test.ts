@@ -287,7 +287,7 @@ describe('MusicHost: fim', () => {
     await t.host.handle({ type: 'music-connect', tabId: 7 });
     t.tabs.delete(7);
     await t.host.tabRemoved(7);
-    assert.deepEqual(t.sent.at(-1), { type: 'music-stop', readerTabId: 11 });
+    assert.deepEqual(t.sent.at(-1), { type: 'music-stop', readerTabId: 11, gone: true }, 'a tela diz "foi fechada"');
     assert.equal(record(t), undefined);
   });
 
@@ -301,7 +301,7 @@ describe('MusicHost: fim', () => {
     assert.ok(record(t));
     await t.host.tabUpdated(7, 'https://news.example.com/');
     assert.equal(record(t), undefined);
-    assert.deepEqual(t.sent.at(-1), { type: 'music-stop', readerTabId: 11 });
+    assert.deepEqual(t.sent.at(-1), { type: 'music-stop', readerTabId: 11, gone: true });
   });
 
   test('leitor que recarrega ou sai da reader.html: perde a captura; retoma a mídia e sai da lista', async () => {

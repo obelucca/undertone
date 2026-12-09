@@ -7,6 +7,7 @@ import { AudioOut } from './audio-out.ts';
 import { el, icon, setIcon, svgEl } from './dom.ts';
 import type { IconName } from './icons.ts';
 import { buildModel } from './model.ts';
+import { siteName } from './music-protocol.ts';
 import { loadVoices, sortVoices } from './narrator.ts';
 import { renderArticle } from './render.ts';
 import {
@@ -18,8 +19,8 @@ import type { SoundStatus } from './sounds.ts';
 import { ISLAND_CLEARANCE_PX, READER_CSS } from './styles.ts';
 import { FONTS, FONT_IDS, THEMES, THEME_IDS, THEME_VARS } from './themes.ts';
 import type {
-  Article, AudioOutApi, DrawerTab, NarratorApi, NarratorEvents, NeuralVoiceId, ReadingModel, Settings, SoundId, VoiceChoice,
-  VoiceSelection, VoiceStatus,
+  Article, AudioOutApi, DrawerTab, MusicApi, MusicState, NarratorApi, NarratorEvents, NeuralVoiceId, ReadingModel, Settings,
+  SoundId, VoiceChoice, VoiceSelection, VoiceStatus,
 } from './types.ts';
 import { VOICE_NAMES, VoiceNarrator, fallbackNotice } from './voice-narrator.ts';
 
@@ -37,6 +38,11 @@ export interface ReaderDeps {
   createNarrator?: (model: ReadingModel, events: NarratorEvents, selection: VoiceSelection, out: AudioOutApi) => ReaderNarrator;
   /** A saída de áudio do leitor, uma só para a voz neural e o som ambiente (padrão: `new AudioOut()`). */
   audioOut?: AudioOutApi;
+  /**
+   * A música da aba do Chrome (M1), criada pelo reader-page no mesmo `audioOut` e dona da captura (ela a
+   * encerra no pagehide). Sem ela, a seção "Música" só explica como conectar.
+   */
+  music?: MusicApi;
 }
 
 export { nearestRate };
@@ -170,9 +176,32 @@ function soundName(id: SoundId): string {
  * Botão do som na ilha: o nome do som escolhido ("Chuva"), "Chuva indisponível" se ele não carregou, ou
  * "Sem som". Carregando conta como tocando (o botão do som na aba Som mostra o carregando).
  */
-export function soundShort(sound: SoundId | null, statuses: SoundStatuses = {}): string {
-  if (!sound) return 'Sem som';
-  return statuses[sound] === 'error' ? `${soundName(sound)} indisponível` : soundName(sound);
+export function soundShort(sound: SoundId | null, statuses: SoundStatuses = {}, music = false): string {
+  if (!sound) return music ? MUSIC_LABEL : 'Sem som';
+  const name = statuses[sound] === 'error' ? `${soundName(sound)} indisponível` : soundName(sound);
+  return music ? `${name} + ${MUSIC_LABEL}` : name;
+}
+
+// ---------------------------------------------------------------- música (M1)
+
+/** Como a música aparece no botão do som da ilha: "Chuva + Música", ou só "Música". */
+export const MUSIC_LABEL = 'Música';
+export const MUSIC_IDLE_TEXT =
+  'Toque música numa aba do Chrome (Spotify, YouTube Music…), clique no ícone do Undertone nela e escolha Usar esta aba como música.';
+export const MUSIC_GONE_TEXT = 'A aba da música foi fechada ou mudou de site.';
+/** O plano B (sem permissão do site, ou a pausa na aba falhou), avisado uma vez por conexão. */
+export const MUSIC_MUTE_HINT = 'Não consegui pausar a música nesse site; ela fica sem som enquanto a leitura está parada.';
+export const MUSIC_PLAYING = 'tocando';
+export const MUSIC_HELD = 'pausada com a leitura';
+export const MUSIC_CONNECTING = 'conectando…';
+/** Quanto o "foi fechada ou mudou de site" fica antes de voltar ao texto de como conectar. */
+export const MUSIC_GONE_MS = 6000;
+
+/** A fonte da música numa linha: o site (origem sem protocolo) e, se houver, o título da aba. */
+export function musicSource(state: Pick<MusicState, 'origin' | 'title'>): { site: string; title: string } {
+  const site = siteName(state.origin) || state.origin.replace(/^[a-z]+:\/\//i, '');
+  const title = state.title.trim();
+  return { site, title: title === site ? '' : title };
 }
 
 /** Texto da palavra i como está no bloco (sem a pontuação que o render gruda nela). */
@@ -237,8 +266,8 @@ export function isPointerNear(clientY: number, bottom: number): boolean {
 }
 
 /** Resumo do som para o nome acessível do botão da ilha: como o rótulo, mas "Sem som de fundo". */
-export function soundSummary(sound: SoundId | null, statuses: SoundStatuses = {}): string {
-  return sound ? soundShort(sound, statuses) : 'Sem som de fundo';
+export function soundSummary(sound: SoundId | null, statuses: SoundStatuses = {}, music = false): string {
+  return sound || music ? soundShort(sound, statuses, music) : 'Sem som de fundo';
 }
 
 /** A voz neural está (ou vai estar) falando: carregando ou pronta. Na reserva e na voz escolhida do navegador, não. */
@@ -483,6 +512,14 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   /** Tocando, mas sem áudio ainda (carga da voz neural ou trecho atrasado). */
   let waiting = false;
   let waitNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+  // Música (M1): o estado que a Music avisa, se a leitura a segurou, a dica do plano B (uma por conexão),
+  // a última transição da leitura que a música seguiu, e o "foi fechada" que volta ao texto de como conectar.
+  const music: MusicApi | null = deps.music ?? null;
+  let musicState: MusicState = music ? music.state : { state: 'idle', title: '', origin: '' };
+  let musicHeld = false;
+  let musicMuteHinted = false;
+  let readingPlaying = false;
+  let musicGoneTimer: ReturnType<typeof setTimeout> | null = null;
   let pointerNear = false;
   let focusInDock = false;
   let compact = false;
@@ -725,6 +762,34 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       el(doc, 'div', { class: 'ut-ranges' }, voiceVolumeRange.label, soundVolumeRange.label),
       soundNoteEl));
 
+  // MÚSICA (M1), no fim da aba Som: o cartão da prancha (fonte e estado na primeira linha, o volume, e o
+  // "Desconectar"), ou uma linha de texto sem música conectada.
+  const musicVolumeRange = rangeInput('Volume da música', { min: 0, max: 100, step: 1 }, settings.musicVolume, percent, (v) => {
+    music?.setVolume(v);
+    update({ musicVolume: v });
+  }, 'nota');
+  musicVolumeRange.label.classList.add('ut-music-volume');
+  const musicSiteEl = el(doc, 'span', { class: 'ut-music-site' });
+  const musicTitleEl = el(doc, 'span', { class: 'ut-music-title' });
+  const musicStateEl = el(doc, 'span', { class: 'ut-music-state' });
+  const musicOffBtn = el(doc, 'button', { type: 'button', class: 'ut-music-off' }, 'Desconectar');
+  musicOffBtn.addEventListener('click', () => {
+    // O botão some com o estado novo: o foco vai para a aba Som, que fica.
+    const hadFocus = activeElement() === musicOffBtn;
+    music?.disconnect();
+    if (hadFocus && typeof tabBtns.sound.focus === 'function') tabBtns.sound.focus();
+  });
+  const musicCard = el(doc, 'div', { class: 'ut-card ut-music', hidden: true },
+    el(doc, 'div', { class: 'ut-music-head' },
+      el(doc, 'span', { class: 'ut-music-src' }, musicSiteEl, musicTitleEl), musicStateEl),
+    musicVolumeRange.label,
+    el(doc, 'div', { class: 'ut-music-actions' }, musicOffBtn));
+  const musicText = el(doc, 'p', { class: 'ut-note ut-music-text' }, MUSIC_IDLE_TEXT);
+  soundPanel.append(el(doc, 'div', { class: 'ut-group', role: 'group', 'aria-labelledby': 'ut-sec-music' },
+    el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-music' }, 'Música'),
+    musicCard,
+    musicText));
+
   // Abas no topo da gaveta, no desenho dos botões "Aparência" e "Som" da prancha (ícone e nome): a selecionada
   // é a única no Tab (tabindex itinerante); ←/→, Home e End trocam.
   const tabBtns: Record<DrawerTab, HTMLButtonElement> = {
@@ -855,9 +920,16 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       updatePlay(isPlaying);
       if (!isPlaying) showWaiting(false); // pausado não espera áudio
       applyDuck();
+      // A música segue as TRANSIÇÕES da leitura (a espera da voz não conta: ela não muda o playing).
+      if (isPlaying !== readingPlaying) {
+        readingPlaying = isPlaying;
+        if (isPlaying) releaseMusic();
+        else holdMusic();
+      }
     },
     onEnd() {
       if (destroyed) return;
+      holdMusic(); // o fim do artigo pausa a música, como uma pausa
       ended = true;
       updateProgress();
       // Terminou: a próxima abertura começa do início.
@@ -887,6 +959,8 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   narrator.setVolume(settings.voiceVolume / 100);
 
   const ambience = new Ambience({ onStatus: (id, status) => showSoundStatus(id, status), out });
+  music?.setVolume(settings.musicVolume);
+  const offMusic = music?.onState(onMusicState) ?? null;
   ambience.setVolume(settings.soundVolume);
   ambience.setSound(settings.sound);
 
@@ -962,9 +1036,85 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     waitNoticeTimer = null;
   }
 
-  /** O fundo só abaixa com a voz soando: tocando, sem espera de áudio e com o volume dela acima de 0. */
+  /** O fundo e a música só abaixam com a voz soando: tocando, sem espera de áudio e com o volume dela acima de 0. */
   function applyDuck(): void {
-    ambience.duck(playing && !waiting && settings.voiceVolume > 0);
+    const speaking = playing && !waiting && settings.voiceVolume > 0;
+    ambience.duck(speaking);
+    music?.setDucked(speaking);
+  }
+
+  // ---------------------------------------------------------------- música (M1)
+
+  /** A leitura parou (pausa ou fim): a música pausa na aba dela, ou fica muda (plano B, avisado uma vez). */
+  function holdMusic(): void {
+    if (!music || musicHeld) return;
+    musicHeld = true;
+    renderMusic();
+    void music.pause().then((path) => {
+      if (destroyed || path !== 'mute' || musicMuteHinted || !musicHeld) return;
+      musicMuteHinted = true;
+      notice(MUSIC_MUTE_HINT);
+    }).catch(() => {});
+  }
+
+  /** A leitura voltou: a música volta com ela. */
+  function releaseMusic(): void {
+    if (!music || !musicHeld) return;
+    musicHeld = false;
+    renderMusic();
+    void music.resume().catch(() => {});
+  }
+
+  function onMusicState(state: MusicState): void {
+    if (destroyed) return;
+    // Conexão nova começa tocando (decisão de 09/12), mesmo com a leitura parada; e ganha a dica de novo.
+    if (state.state === 'connecting') {
+      musicHeld = false;
+      musicMuteHinted = false;
+    }
+    clearMusicGone();
+    if (state.state === 'disconnected') {
+      musicGoneTimer = setTimeout(() => {
+        musicGoneTimer = null;
+        forgetMusicGone();
+      }, MUSIC_GONE_MS);
+    }
+    musicState = state;
+    renderMusic();
+    renderSounds();
+  }
+
+  function clearMusicGone(): void {
+    if (musicGoneTimer !== null) clearTimeout(musicGoneTimer);
+    musicGoneTimer = null;
+  }
+
+  /** O "foi fechada ou mudou de site" já foi visto: volta ao texto de como conectar. */
+  function forgetMusicGone(): void {
+    clearMusicGone();
+    if (musicState.state !== 'disconnected') return;
+    musicState = { state: 'idle', title: musicState.title, origin: musicState.origin };
+    renderMusic();
+  }
+
+  /** O cartão (conectando, conectada) ou a linha de texto (sem música, fechada, erro). */
+  function renderMusic(): void {
+    const st = musicState.state;
+    const live = st === 'connected' || st === 'connecting';
+    musicCard.hidden = !live;
+    musicText.hidden = live;
+    if (live) {
+      const src = musicSource(musicState);
+      musicSiteEl.textContent = src.site;
+      musicTitleEl.textContent = src.title;
+      musicTitleEl.hidden = src.title === '';
+      musicCard.setAttribute('title', src.title ? `${src.site} — ${src.title}` : src.site);
+      musicStateEl.textContent = st === 'connecting' ? MUSIC_CONNECTING : musicHeld ? MUSIC_HELD : MUSIC_PLAYING;
+    } else {
+      musicText.textContent = st === 'disconnected' ? MUSIC_GONE_TEXT
+        : st === 'error' ? musicState.message || MUSIC_IDLE_TEXT
+        : MUSIC_IDLE_TEXT;
+    }
   }
 
   /** O Ambience mudou o estado de carga de um som: guarda, redesenha e, se não carregou, avisa. */
@@ -983,11 +1133,12 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       else t.b.removeAttribute('aria-busy');
       t.state.textContent = soundStatus[t.id] === 'error' ? 'indisponível' : '';
     }
-    soundText.textContent = soundShort(settings.sound, soundStatus);
-    soundBtn.setAttribute('aria-label', `Som de fundo: ${soundSummary(settings.sound, soundStatus)}`);
+    const withMusic = musicState.state === 'connected';
+    soundText.textContent = soundShort(settings.sound, soundStatus, withMusic);
+    soundBtn.setAttribute('aria-label', `Som de fundo: ${soundSummary(settings.sound, soundStatus, withMusic)}`);
     const playingId = settings.sound && soundStatus[settings.sound] !== 'error' ? settings.sound : null;
-    setIcon(soundIcon, playingId ?? 'som');
-    soundBtn.classList.toggle('on', playingId !== null);
+    setIcon(soundIcon, playingId ?? (withMusic ? 'nota' : 'som'));
+    soundBtn.classList.toggle('on', playingId !== null || withMusic);
   }
 
   // ---------------------------------------------------------------- aparência e preferências
@@ -1349,6 +1500,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     drawerTab = tab;
     lookPanel.hidden = tab !== 'look';
     soundPanel.hidden = tab !== 'sound';
+    if (tab === 'sound' && prev !== 'sound') forgetMusicGone(); // o aviso de fechada já foi lido antes
     if (tab !== null) {
       for (const t of DRAWER_TABS) {
         tabBtns[t].setAttribute('aria-selected', String(t === tab));
@@ -1614,6 +1766,8 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       drawerAnim?.cancel();
       drawerAnim = null;
       doc.removeEventListener('visibilitychange', onVisibility);
+      clearMusicGone();
+      offMusic?.(); // a captura é do reader-page (ele a encerra no pagehide); a tela só para de ouvir
       narrator.destroy(); // encerra o Worker da voz neural e para o som já agendado
       ambience.destroy();
       out.destroy(); // fecha o AudioContext (o do fundo e o da voz são o mesmo)
@@ -1659,6 +1813,8 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
 
   applySettings();
   renderVoice();
+  renderMusic();
+  renderSounds();
   host.appendChild(root);
   // A gaveta volta como estava, só na janela larga (na estreita ela cobriria o texto logo ao abrir).
   if (measureLayout() === 'wide' && settings.drawer !== null) setDrawer(settings.drawer, { focus: false, persist: false, slide: false });

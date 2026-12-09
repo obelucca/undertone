@@ -7,7 +7,7 @@
 //                 └─► medidor (Analyser: RMS de ~2,5 s, antes dos ganhos)
 //
 // Sem DOM de interface: a tela assina onState e chama setVolume, setDucked, pause e resume.
-import { AMBIENT_MAX_RMS, DUCK_FACTOR, FAST_TC, LIMITER, LIMITER_MAKEUP } from './ambience.ts';
+import { AMBIENT_MAX_RMS, FAST_TC, LIMITER, LIMITER_MAKEUP } from './ambience.ts';
 import { MUSIC_CAPTURE_FAILED } from './music-protocol.ts';
 import { DEFAULT_MUSIC_VOLUME } from './settings.ts';
 import { soundVolumeGain } from './sounds.ts';
@@ -20,9 +20,9 @@ import type { AudioOutApi, MusicApi, MusicMediaResult, MusicPausePath, MusicSour
 // e ajusta um ganho lento para que, no volume 100 e sem abaixar, ela saia no teto do som ambiente
 // (AMBIENT_MAX_RMS, ≈ −17,7 dBFS). Daí para baixo vale a mesma conta do ambiente:
 //
-//   saída = AMBIENT_MAX_RMS × (v/100)² × (voz falando ? DUCK_FACTOR : 1)
+//   saída = AMBIENT_MAX_RMS × (v/100)² × (voz falando ? MUSIC_DUCK_FACTOR : 1)
 //
-// Então a música fica onde o ambiente fica (padrão 57: ≈ −27,5 dBFS parada, ≈ −30,6 com a voz) e a voz
+// Então a música fica onde o ambiente fica (padrão 57: ≈ −27,5 dBFS parada, ≈ −33,5 com a voz) e a voz
 // neural, que se normaliza contra o mesmo AMBIENT_MAX_RMS, continua por cima.
 
 /** O alvo do nivelamento, no volume 100 sem abaixar: o teto do som ambiente. */
@@ -62,6 +62,14 @@ export const LEVEL_DOWN_TC = 0.3;
 export const LEVEL_UP_TC = 2;
 /** Só reprograma o ganho se o alvo mudou mais que isto (dB): o medidor não enche a automação de eventos. */
 export const LEVEL_STEP_DB = 0.5;
+
+/**
+ * Quanto a música abaixa enquanto a voz fala: −6 dB, o dobro do ambiente (DUCK_FACTOR, −3,1 dB). Música com
+ * letra disputa com a fala mais que chuva ou vento: a voz cantada cai na mesma faixa de frequência da voz
+ * lida, e o ouvido segue a letra. O ambiente continua com o fator dele.
+ */
+export const MUSIC_DUCK_DB = -6;
+export const MUSIC_DUCK_FACTOR = 10 ** (MUSIC_DUCK_DB / 20);
 
 /** Abaixamento enquanto a voz fala: ~95% em 80 ms para abaixar e em 400 ms para voltar. */
 export const DUCK_ATTACK_MS = 80;
@@ -172,7 +180,7 @@ export class Music implements MusicApi {
   private destroyed = false;
   private volume: number;
   private ducked = false;
-  /** A pausa que a tela pediu (vale também antes de conectar: a captura nasce pausada). */
+  /** A pausa que a tela pediu. Cada conexão começa tocando: conectar com a leitura parada não pausa. */
   private wantPaused = false;
   /** A mídia da aba está pausada por nós (o background confirmou). */
   private tabPaused = false;
@@ -209,6 +217,7 @@ export class Music implements MusicApi {
     // Troca: a anterior sai sem avisar o background (foi ele quem mandou a nova e já cuidou da velha).
     this.teardown(false);
     const gen = ++this.gen;
+    this.wantPaused = false; // decisão do Cleber (09/12): a música conectada toca até a leitura pausar
     const src: MusicSource = { tabId: source.tabId, origin: source.origin, title: source.title };
     this.emit({ state: 'connecting', title: src.title, origin: src.origin });
 
@@ -253,9 +262,8 @@ export class Music implements MusicApi {
     limiter.release.value = LIMITER.release;
     level.gain.value = INITIAL_LEVEL;
     volume.gain.value = musicVolumeGain(this.volume);
-    duck.gain.value = this.ducked ? DUCK_FACTOR : 1;
-    // Pausa pedida antes da conexão: nasce em silêncio até a aba confirmar a pausa.
-    const muteTarget = this.wantPaused ? 0 : 1;
+    duck.gain.value = this.ducked ? MUSIC_DUCK_FACTOR : 1;
+    const muteTarget = 1;
     mute.gain.value = muteTarget;
     input.connect(analyser);
     input.connect(level);
@@ -282,7 +290,6 @@ export class Music implements MusicApi {
       return false;
     }
     this.emit({ state: 'connected', title: src.title, origin: src.origin });
-    if (this.wantPaused) void this.sync();
     return true;
   }
 
@@ -300,7 +307,7 @@ export class Music implements MusicApi {
     const link = this.link;
     const ctx = this.out.context;
     if (!link || !ctx) return;
-    link.duck.gain.setTargetAtTime(ducked ? DUCK_FACTOR : 1, ctx.currentTime, ducked ? DUCK_ATTACK_TC : DUCK_RELEASE_TC);
+    link.duck.gain.setTargetAtTime(ducked ? MUSIC_DUCK_FACTOR : 1, ctx.currentTime, ducked ? DUCK_ATTACK_TC : DUCK_RELEASE_TC);
   }
 
   pause(): Promise<MusicPausePath> {
@@ -322,11 +329,17 @@ export class Music implements MusicApi {
     return this.sync().then(() => (this.link ? this.lastResume : 'none'));
   }
 
-  disconnect(): void {
+  disconnect(gone = false): void {
     if (this.destroyed) return;
     const had = this.link !== null || this.current.state === 'connecting';
+    const source = this.link?.source ?? this.current;
     this.teardown(true);
     this.gen++; // conexão em andamento: a resposta dela chega velha e é largada
+    if (gone) {
+      // A aba sumiu: o "pare" do background e o fim da trilha chegam em qualquer ordem; os dois dão disconnected.
+      if (had) this.emit({ state: 'disconnected', title: source.title, origin: source.origin });
+      return;
+    }
     if (had || this.current.state !== 'idle') {
       this.emit({ state: 'idle', title: this.current.title, origin: this.current.origin });
     }

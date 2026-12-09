@@ -104,7 +104,9 @@ export function isBackgroundSender(sender: chrome.runtime.MessageSender, runtime
 /** Background → leitor. Formato estranho: null. */
 export function parseMusicCommand(x: unknown): MusicCommand | null {
   if (!isRecord(x) || !isTabId(x.readerTabId)) return null;
-  if (x.type === 'music-stop') return { type: 'music-stop', readerTabId: x.readerTabId };
+  if (x.type === 'music-stop') {
+    return x.gone === true ? { type: 'music-stop', readerTabId: x.readerTabId, gone: true } : { type: 'music-stop', readerTabId: x.readerTabId };
+  }
   if (x.type !== 'music-stream') return null;
   const ok =
     typeof x.streamId === 'string' && x.streamId !== '' && x.streamId.length <= MAX_STREAM_ID_CHARS &&

@@ -54,7 +54,7 @@ export function listenMusicCommands({ music, runtime, tabId }: ListenOptions): (
     const cmd = parseMusicCommand(raw);
     if (!cmd || cmd.readerTabId !== tabId || !isBackgroundSender(sender, runtime.id, backgroundUrl)) return false;
     if (cmd.type === 'music-stop') {
-      music.disconnect();
+      music.disconnect(cmd.gone === true);
       sendResponse({ ok: true });
       return false;
     }
