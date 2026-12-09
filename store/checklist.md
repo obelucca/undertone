@@ -5,10 +5,10 @@ Requisitos conferidos em 09/12/2026 nas páginas listadas em "Fontes", no fim.
 
 ## Antes de abrir o painel
 
-- [ ] **Repositório público** `obelucca/undertone` criado, com a `main` no ar. A política de privacidade aponta
+- [x] **Repositório público** `obelucca/undertone` criado, com a `main` no ar. A política de privacidade aponta
       para `https://github.com/obelucca/undertone/blob/main/PRIVACY.md`, e a GPL pede o código-fonte acessível.
-- [ ] **Link de apoio**: trocar o marcador `UNDERTONE_BMC_USER` pelo usuário do Buy Me a Coffee no `SUPPORT_URL`
-      de `src/core/links.ts` e no `.github/FUNDING.yml`. Enquanto o marcador estiver lá, o `npm run package` recusa.
+- [x] **Link de apoio**: o `SUPPORT_URL` de `src/core/links.ts` e o `.github/FUNDING.yml` apontam para
+      https://www.buymeacoffee.com/coffeetoundertone.
 - [ ] **Idioma e descrição curta** (decisão pendente, ver abaixo).
 - [ ] `npm run package` → `release/undertone-<versão>.zip` (0.2.0: ~115 MB). Ele confere que a versão do
       `manifest.json` é a do `package.json` e põe o `manifest.json` na raiz do ZIP. Limite da loja: 2 GB.

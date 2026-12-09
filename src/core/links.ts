@@ -5,10 +5,10 @@
 export const REPO_URL = 'https://github.com/obelucca/undertone';
 
 /**
- * Apoio pelo Buy Me a Coffee, no rodapé do popup. ENQUANTO a conta não existe, o usuário é o marcador
- * UNDERTONE_BMC_USER: troque só aqui (e no .github/FUNDING.yml). O `npm run package` recusa o marcador.
+ * Apoio pelo Buy Me a Coffee, no rodapé do popup. Para trocar o usuário, mude aqui e no .github/FUNDING.yml.
+ * O `npm run package` recusa a URL se ela voltar a ter o marcador UNDERTONE_BMC_USER.
  */
-export const SUPPORT_URL = 'https://www.buymeacoffee.com/UNDERTONE_BMC_USER';
+export const SUPPORT_URL = 'https://www.buymeacoffee.com/coffeetoundertone';
 
 /** Marcador ainda não trocado (`UNDERTONE_<ALGO>` em caixa alta), para o pacote não sair com link quebrado. */
 export function hasPlaceholder(url: string): boolean {
