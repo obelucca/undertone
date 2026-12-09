@@ -2,7 +2,7 @@
 // O storage se lê na chamada (nunca no import); os testes trocam por um falso com setStorage().
 import { SOUNDS, soundVolumeForGain } from './sounds.ts';
 import { FONT_IDS, THEME_IDS } from './themes.ts';
-import type { FontId, Settings, SoundId, ThemeId, VoiceChoice } from './types.ts';
+import type { DrawerTab, FontId, Settings, SoundId, ThemeId, VoiceChoice } from './types.ts';
 
 export const RATES: readonly number[] = [0.7, 0.8, 0.9, 1, 1.2];
 
@@ -52,6 +52,7 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   sound: null,
   soundVolume: DEFAULT_SOUND_VOLUME,
   musicVolume: DEFAULT_MUSIC_VOLUME,
+  drawer: null,
 }) as Settings;
 
 /** A velocidade de RATES mais próxima (empate: a menor). Valor não finito → padrão. */
@@ -63,6 +64,7 @@ export function nearestRate(rate: number): number {
 }
 
 export const VOICE_CHOICES: readonly VoiceChoice[] = ['kitten-bella', 'piper-kristin', 'browser'];
+export const DRAWER_TABS: readonly DrawerTab[] = ['look', 'sound'];
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -120,6 +122,8 @@ function mergeSound(s: Record<string, unknown>): { sound: SoundId | null; soundV
  *
  * Música (M1): `musicVolume` ausente (preferência de antes da música) ou inválido entra com o padrão, que é o
  * do som ambiente; não herda o `soundVolume` salvo, que é de outro controle.
+ *
+ * Gaveta: `drawer` é 'look', 'sound' ou null (fechada); qualquer outra coisa, ou nada salvo, é fechada.
  */
 export function mergeSettings(saved: unknown): Settings {
   const d = DEFAULT_SETTINGS;
@@ -137,6 +141,7 @@ export function mergeSettings(saved: unknown): Settings {
     voiceVolume: Math.round(num(s.voiceVolume, d.voiceVolume, 0, 100)),
     ...mergeSound(s),
     musicVolume: Math.round(num(s.musicVolume, d.musicVolume, 0, 100)),
+    drawer: DRAWER_TABS.includes(s.drawer as DrawerTab) ? (s.drawer as DrawerTab) : d.drawer,
   };
 }
 
@@ -214,6 +219,34 @@ function writeSettings(): Promise<void> {
   const s = pendingSettings;
   pendingSettings = null;
   return s ? write({ [SETTINGS_KEY]: s }) : Promise.resolve();
+}
+
+let drawerWrites: Promise<void> = Promise.resolve();
+
+/**
+ * Grava só a aba da gaveta (ou null, fechada): lê o que está salvo, troca o campo `drawer` e grava o resto
+ * como estava. Abrir ou fechar a gaveta num leitor não desfaz o tema ou o volume que outra aba do leitor
+ * acabou de mudar. Com preferências desta aba ainda no debounce, a aba vai junto com elas.
+ */
+export function saveDrawer(tab: DrawerTab | null): void {
+  if (pendingSettings) {
+    pendingSettings = { ...pendingSettings, drawer: tab };
+    return;
+  }
+  drawerWrites = drawerWrites.then(() => persistDrawer(tab));
+}
+
+/** Nunca rejeita (a fila seguiria travada). */
+async function persistDrawer(tab: DrawerTab | null): Promise<void> {
+  const st = storage();
+  if (!st) return;
+  let stored: unknown;
+  try {
+    stored = (await st.get(SETTINGS_KEY))[SETTINGS_KEY];
+  } catch {
+    return;
+  }
+  await write({ [SETTINGS_KEY]: { ...(isRecord(stored) ? stored : {}), drawer: tab } });
 }
 
 // ---------------------------------------------------------------- posição
@@ -347,5 +380,5 @@ export async function flushPending(): Promise<void> {
     clearTimeout(positionTimer);
     positionTimer = null;
   }
-  await Promise.all([writeSettings(), writePositions()]);
+  await Promise.all([writeSettings(), writePositions(), drawerWrites]);
 }

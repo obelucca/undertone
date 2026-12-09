@@ -4,6 +4,8 @@
 // sinuosas) e floresta (dois pinheiros) entraram na F6 e foram desenhados aqui, no mesmo traço.
 // "voltou" vem da prancha de estados da ilha C; "pulou" é o espelho dele.
 // "alto-falante" e "voz" (microfone) marcam os dois volumes da aba Som (F9), no mesmo traço.
+// "linhas" (aba Aparência) vem da prancha "Coluna e gaveta", que usa o "som" (fone) na aba Som; "fechar" é o
+// × do topo da gaveta, no mesmo traço.
 
 const stroke = (d: string): string =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="${d}"></path></svg>`;
@@ -31,6 +33,8 @@ export const ICONS = {
   voltou: strokeRound('M9 14l-4-4 4-4M5 10h9a5 5 0 0 1 0 10h-2'),
   pulou: strokeRound('M15 14l4-4-4-4M19 10h-9a5 5 0 0 0 0 10h2'),
   altoFalante: strokeRound('M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13'),
+  linhas: stroke('M4 7h16M4 12h10M4 17h7'),
+  fechar: stroke('M6 6l12 12M18 6L6 18'),
   voz: strokeRound('M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3'),
 } as const;
 
