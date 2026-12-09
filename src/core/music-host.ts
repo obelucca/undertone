@@ -6,15 +6,24 @@
 // chrome.storage.session (some ao fechar o navegador, não vai para o disco):
 //   musicReaders  { [tabId do leitor]: quando foi usado por último (ms) }
 //   music         a aba conectada { tabId, origin, title, readerTabId, paused }
+//
+// A lista de leitores é um atalho, não a verdade: quando ela não acha nenhum, o background pergunta aos
+// leitores vivos (o ping de music-protocol.ts) e a refaz. E um leitor descartado pelo Chrome (Economia de
+// memória) continua na barra de abas com outro id e sem documento: o tabs.onReplaced leva o carimbo para o
+// id novo, e conectar a música a ele o recarrega antes.
 import {
   MUSIC_BAD_TAB,
   MUSIC_CAPTURE_FAILED,
   MUSIC_NO_READER,
+  MUSIC_READER_ASLEEP,
   MUSIC_READER_FAILED,
   originOf,
   originPattern,
+  parseMusicPong,
   parseMusicSource,
   pickReader,
+  type MusicPing,
+  type MusicPong,
 } from './music-protocol.ts';
 import { parseTabMediaResult, pauseTabMedia, resumeTabMedia } from './tab-media.ts';
 import type { MusicCommand, MusicMediaResult, MusicRequest, MusicSource, MusicStatus } from './types.ts';
@@ -23,6 +32,11 @@ export const READERS_KEY = 'musicReaders';
 export const MUSIC_KEY = 'music';
 /** Quanto o background espera o leitor abrir a captura antes de desistir. */
 export const READER_REPLY_MS = 10_000;
+/** Quanto o background espera a resposta ao ping (um leitor congelado pelo Chrome não responde). */
+export const PING_MS = 1_500;
+/** Quanto o background espera um leitor descartado voltar depois de recarregado, e de quanto em quanto pergunta. */
+export const READER_WAKE_MS = 10_000;
+export const WAKE_POLL_MS = 300;
 
 /** A aba conectada, como o background a guarda. `paused`: a mídia da aba está pausada por nós. */
 export interface MusicRecord extends MusicSource {
@@ -34,6 +48,8 @@ export interface HostTab {
   id: number;
   url?: string;
   title?: string;
+  /** Descartada pelo Chrome (Economia de memória): fica na barra, sem documento, até ser recarregada. */
+  discarded?: boolean;
 }
 
 export interface MusicHostDeps {
@@ -50,7 +66,11 @@ export interface MusicHostDeps {
   /** chrome.tabCapture.getMediaStreamId. */
   getMediaStreamId(opts: { targetTabId: number; consumerTabId: number }): Promise<string>;
   /** Manda ao leitor (difusão pelo runtime); devolve a resposta dele. */
-  sendToReader(cmd: MusicCommand): Promise<unknown>;
+  sendToReader(cmd: MusicCommand | MusicPing): Promise<unknown>;
+  /** chrome.tabs.reload: acorda um leitor descartado. */
+  reloadTab(tabId: number): Promise<void>;
+  /** Espera (padrão: setTimeout). */
+  sleep?(ms: number): Promise<void>;
   /** chrome.permissions.contains({ origins: [padrão] }). */
   hasHostPermission(pattern: string): Promise<boolean>;
   /**
@@ -62,6 +82,12 @@ export interface MusicHostDeps {
 }
 
 export type ConnectResult = { ok: true; music: MusicSource } | { ok: false; error: string };
+
+/** O leitor escolhido; `asleep`: descartado, precisa ser recarregado antes de receber a música. */
+interface ReaderPick {
+  id: number;
+  asleep: boolean;
+}
 
 function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -150,6 +176,9 @@ export class MusicHost {
    * carregar) e o que a pausa segurou volta a tocar. A aba da música indo para outro site encerra a música;
    * mesmo site (outra faixa, outro vídeo) continua. A URL só vem com a permissão do site: sem ela, a captura
    * segue até a trilha acabar.
+   * Antes de soltar a música do leitor, confere com ele: um 'loading' sem documento novo (troca de fragmento) ou
+   * o de um leitor acordado e conectado depois da recarga (`wake`) chega com a captura viva, e o leitor diz
+   * que está com ela.
    */
   tabUpdated(tabId: number, url?: string): Promise<void> {
     return this.serial(async () => {
@@ -161,12 +190,38 @@ export class MusicHost {
       const music = await this.music();
       if (!music) return;
       if (music.readerTabId === tabId) {
+        if ((await this.ping(tabId))?.music === music.origin) return;
         await this.release(music);
         return;
       }
       if (music.tabId !== tabId || url === undefined || originOf(url) === music.origin) return;
       await this.clearMusic();
       await this.tell({ type: 'music-stop', readerTabId: music.readerTabId, gone: true });
+    });
+  }
+
+  /**
+   * chrome.tabs.onReplaced: o Chrome trocou o id da aba (descarte pela Economia de memória, pré-renderização).
+   * Um leitor descartado continua na barra, com o id novo: o carimbo vai junto e ele segue sendo destino (é
+   * acordado ao conectar). O documento antigo morreu com a troca: se era o leitor da música, a captura acabou
+   * (retoma o que a pausa segurou); se era a aba da música, o leitor recebe o "pare".
+   */
+  tabReplaced(addedTabId: number, removedTabId: number): Promise<void> {
+    return this.serial(async () => {
+      const readers = await this.readers();
+      if (removedTabId in readers) {
+        readers[addedTabId] = Math.max(readers[addedTabId] ?? 0, readers[removedTabId]);
+        delete readers[removedTabId];
+        await this.d.session.set({ [READERS_KEY]: readers });
+      }
+      const music = await this.music();
+      if (!music) return;
+      if (music.readerTabId === removedTabId) {
+        await this.release(music);
+      } else if (music.tabId === removedTabId) {
+        await this.clearMusic();
+        await this.tell({ type: 'music-stop', readerTabId: music.readerTabId, gone: true });
+      }
     });
   }
 
@@ -179,7 +234,7 @@ export class MusicHost {
   }
 
   private async status(): Promise<MusicStatus> {
-    const reader = await this.reader();
+    const reader = await this.findReader();
     let music = await this.music();
     if (music && !(await this.d.getTab(music.tabId))) {
       await this.clearMusic();
@@ -198,8 +253,11 @@ export class MusicHost {
     const tab = await this.d.getTab(tabId);
     const origin = tab ? originOf(tab.url) : null;
     if (!tab || !origin || this.d.isReader(tab)) return { ok: false, error: MUSIC_BAD_TAB };
-    const readerTabId = await this.reader();
-    if (readerTabId === null) return { ok: false, error: MUSIC_NO_READER };
+    const pick = await this.findReader();
+    if (pick === null) return { ok: false, error: MUSIC_NO_READER };
+    // Descartado: sem documento não há quem receba a captura. Recarrega e espera ele voltar a escutar.
+    if (pick.asleep && !(await this.wake(pick.id))) return { ok: false, error: MUSIC_READER_ASLEEP };
+    const readerTabId = pick.id;
 
     const old = await this.music();
     // A mesma aba no mesmo leitor: já está conectada (o tabCapture recusaria uma segunda captura).
@@ -316,24 +374,76 @@ export class MusicHost {
     }
   }
 
-  /** O leitor de destino: o usado por último entre os que ainda estão abertos. */
-  private async reader(): Promise<number | null> {
+  /** O leitor de destino; a lista não acha nenhum: pergunta aos leitores vivos e tenta de novo. */
+  private async findReader(): Promise<ReaderPick | null> {
+    return (await this.reader()) ?? ((await this.rediscover()) ? this.reader() : null);
+  }
+
+  /** O leitor de destino pela lista guardada: o usado por último entre os que ainda estão abertos. */
+  private async reader(): Promise<ReaderPick | null> {
     const readers = await this.readers();
     const alive = new Set<number>();
+    const asleep = new Set<number>();
     let dropped = false;
     for (const key of Object.keys(readers)) {
       const id = Number(key);
       const tab = Number.isInteger(id) ? await this.d.getTab(id) : null;
       // Sem a permissão "tabs", o Chrome não dá a URL de outra aba, nem da reader.html: a aba que avisou
       // (remetente conferido) e ainda existe conta como leitor; navegar a tira da lista (tabUpdated).
-      if (tab && (tab.url === undefined || this.d.isReader(tab))) alive.add(id);
-      else {
+      if (tab && (tab.url === undefined || this.d.isReader(tab))) {
+        alive.add(id);
+        if (tab.discarded === true) asleep.add(id);
+      } else {
         delete readers[key];
         dropped = true;
       }
     }
     if (dropped) await this.d.session.set({ [READERS_KEY]: readers });
-    return pickReader(readers, (id) => alive.has(id));
+    const id = pickReader(readers, (i) => alive.has(i));
+    return id === null ? null : { id, asleep: asleep.has(id) };
+  }
+
+  /**
+   * Pergunta em difusão quem está aí e põe na lista o leitor que respondeu, com o carimbo dele. Só a primeira
+   * resposta chega (o runtime.sendMessage entrega uma); os outros leitores voltam à lista quando forem usados.
+   * A aba precisa existir e, se o Chrome der a URL, ser a reader.html. Devolve se achou alguém.
+   */
+  private async rediscover(): Promise<boolean> {
+    const pong = await this.ping();
+    if (!pong) return false;
+    const tab = await this.d.getTab(pong.tabId);
+    if (!tab || (tab.url !== undefined && !this.d.isReader(tab))) return false;
+    const readers = await this.readers();
+    readers[pong.tabId] = Math.max(readers[pong.tabId] ?? 0, pong.usedAt);
+    await this.d.session.set({ [READERS_KEY]: readers });
+    return true;
+  }
+
+  /** O ping, com prazo. `readerTabId`: só aquele leitor responde (e a resposta precisa ser dele). */
+  private async ping(readerTabId?: number): Promise<MusicPong | null> {
+    const msg: MusicPing = readerTabId === undefined ? { type: 'music-ping' } : { type: 'music-ping', readerTabId };
+    try {
+      const pong = parseMusicPong(await withTimeout(this.d.sendToReader(msg), PING_MS), this.d.now());
+      return pong && (readerTabId === undefined || pong.tabId === readerTabId) ? pong : null;
+    } catch {
+      return null; // ninguém escutando (canal sem destino), ou só leitores que não são o pedido
+    }
+  }
+
+  /** Recarrega o leitor descartado e espera ele voltar a escutar. */
+  private async wake(tabId: number): Promise<boolean> {
+    try {
+      await this.d.reloadTab(tabId);
+    } catch {
+      return false;
+    }
+    const sleep = this.d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    const until = this.d.now() + READER_WAKE_MS;
+    while (this.d.now() < until) {
+      await sleep(WAKE_POLL_MS);
+      if (await this.ping(tabId)) return true;
+    }
+    return false;
   }
 
   private async readers(): Promise<Record<string, number>> {

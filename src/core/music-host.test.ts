@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test, type TestContext } from 'node:test';
-import { MUSIC_KEY, MusicHost, READERS_KEY, READER_REPLY_MS, type HostTab, type MusicRecord } from './music-host.ts';
-import { MUSIC_BAD_TAB, MUSIC_CAPTURE_FAILED, MUSIC_NO_READER, MUSIC_READER_FAILED } from './music-protocol.ts';
+import { MUSIC_KEY, MusicHost, PING_MS, READERS_KEY, READER_REPLY_MS, READER_WAKE_MS, type HostTab, type MusicRecord } from './music-host.ts';
+import { MUSIC_BAD_TAB, MUSIC_CAPTURE_FAILED, MUSIC_NO_READER, MUSIC_READER_ASLEEP, MUSIC_READER_FAILED, type MusicPing } from './music-protocol.ts';
 import { pauseTabMedia, resumeTabMedia } from './tab-media.ts';
 import type { MusicCommand } from './types.ts';
 
@@ -16,6 +16,8 @@ function setup() {
   const sent: MusicCommand[] = [];
   const injected: { tabId: number; func: (origin: string) => unknown; origin: string }[] = [];
   const streamRequests: { targetTabId: number; consumerTabId: number }[] = [];
+  const pings: MusicPing[] = [];
+  const reloads: number[] = [];
   let clock = 1000;
   const env = {
     session,
@@ -24,6 +26,12 @@ function setup() {
     sent,
     injected,
     streamRequests,
+    pings,
+    reloads,
+    /** Resposta dos leitores ao ping (padrão: ninguém escutando, o canal não tem destino). */
+    pingReply: (_ping: MusicPing): Promise<unknown> => Promise.reject(new Error('Receiving end does not exist.')),
+    /** O que a recarga de uma aba faz (padrão: nada). */
+    onReload: (_tabId: number): void => {},
     /** Resposta do leitor ao music-stream (padrão: conectou). */
     readerReply: (_cmd: MusicCommand): unknown => ({ ok: true }),
     streamId: async (): Promise<string> => 'stream-1',
@@ -49,8 +57,19 @@ function setup() {
       return env.streamId();
     },
     sendToReader: async (cmd) => {
+      if (cmd.type === 'music-ping') {
+        pings.push(cmd);
+        return env.pingReply(cmd);
+      }
       sent.push(cmd);
       return env.readerReply(cmd);
+    },
+    reloadTab: async (tabId) => {
+      reloads.push(tabId);
+      env.onReload(tabId);
+    },
+    sleep: async (ms) => {
+      clock += ms;
     },
     hasHostPermission: async (pattern) => granted.has(pattern),
     runInTab: async (tabId, func, origin) => {
@@ -383,5 +402,198 @@ describe('MusicHost: fim', () => {
     t.session.set(MUSIC_KEY, { tabId: 'x' });
     assert.deepEqual(await t.host.handle({ type: 'music-status' }), { ok: true, reader: true, music: null });
     assert.deepEqual(await t.host.handle({ type: 'music-media', action: 'pause' }, 11), { ok: false, reason: 'no-music' });
+  });
+});
+
+/** Um leitor vivo que responde ao ping (em difusão, ou só ao ping para ele) com a aba, o carimbo e a música. */
+function answering(tabId: number, usedAt: number, music: string | null = null) {
+  return async (ping: MusicPing): Promise<unknown> => {
+    if (ping.readerTabId !== undefined && ping.readerTabId !== tabId) throw new Error('The message port closed before a response was received.');
+    return { ok: true, tabId, usedAt, music };
+  };
+}
+
+describe('MusicHost: o leitor some da lista, mas está aberto', () => {
+  test('lista com leitor: não pergunta nada (o ping é só para quando a lista falha)', async () => {
+    const t = setup();
+    await withReaders(t);
+    assert.deepEqual(await t.host.handle({ type: 'music-status' }), { ok: true, reader: true, music: null });
+    assert.equal(t.pings.length, 0);
+  });
+
+  test('sessão limpa (ou aviso perdido): o ping acha o leitor vivo, refaz a lista e a música vai para ele', async () => {
+    const t = setup();
+    t.tabs.set(10, { id: 10 }); // sem a URL: não temos a permissão "tabs"
+    t.tabs.set(7, { id: 7, url: SPOTIFY, title: 'S' });
+    t.env.pingReply = answering(10, 900);
+    assert.deepEqual(await t.host.handle({ type: 'music-status' }), { ok: true, reader: true, music: null });
+    assert.deepEqual(t.pings, [{ type: 'music-ping' }]);
+    assert.deepEqual(t.session.get(READERS_KEY), { 10: 900 });
+    const res = await t.host.handle({ type: 'music-connect', tabId: 7 });
+    assert.equal((res as { ok: boolean }).ok, true);
+    assert.equal(t.streamRequests[0]?.consumerTabId, 10);
+  });
+
+  test('o mesmo pelo "Usar esta aba como música", sem status antes', async () => {
+    const t = setup();
+    t.tabs.set(10, { id: 10 });
+    t.tabs.set(7, { id: 7, url: SPOTIFY, title: 'S' });
+    t.env.pingReply = answering(10, 900);
+    await t.host.handle({ type: 'music-connect', tabId: 7 });
+    assert.equal(t.streamRequests[0]?.consumerTabId, 10);
+  });
+
+  test('troca de fragmento (status loading sem documento novo) tira da lista; o ping o devolve', async () => {
+    const t = setup();
+    await withReaders(t);
+    await t.host.tabUpdated(10);
+    await t.host.tabUpdated(11);
+    assert.deepEqual(t.session.get(READERS_KEY), {});
+    t.env.pingReply = answering(11, 1010);
+    assert.deepEqual(await t.host.handle({ type: 'music-status' }), { ok: true, reader: true, music: null });
+  });
+
+  test('resposta ao ping é validada: lixo, aba inexistente, aba que não é leitor, carimbo do futuro', async () => {
+    const t = setup();
+    t.tabs.set(7, { id: 7, url: SPOTIFY, title: 'S' });
+    t.tabs.set(12, { id: 12 });
+    const replies: unknown[] = [
+      undefined, null, 'ok', { ok: true }, { ok: true, tabId: -1, usedAt: 1 }, { ok: true, tabId: 12, usedAt: Number.NaN },
+      { ok: true, tabId: 12, usedAt: '5' }, { ok: false, tabId: 12, usedAt: 5 },
+      { ok: true, tabId: 99, usedAt: 5 }, // aba que não existe
+      { ok: true, tabId: 7, usedAt: 5 }, // aba do Spotify: o Chrome dá a URL, e não é a reader.html
+    ];
+    for (const r of replies) {
+      t.env.pingReply = async () => r;
+      assert.deepEqual(await t.host.handle({ type: 'music-status' }), { ok: true, reader: false, music: null }, JSON.stringify(r));
+    }
+    t.env.pingReply = async () => ({ ok: true, tabId: 12, usedAt: 9e15, extra: '<x>' });
+    assert.deepEqual(await t.host.handle({ type: 'music-status' }), { ok: true, reader: true, music: null });
+    assert.deepEqual(t.session.get(READERS_KEY), { 12: 1000 }, 'carimbo do futuro vira agora');
+  });
+
+  test('leitor que não responde (congelado): o status não espera mais que o prazo do ping', async (tc: TestContext) => {
+    const t = setup();
+    tc.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      t.env.pingReply = () => new Promise(() => {});
+      const pending = t.host.handle({ type: 'music-status' });
+      for (let i = 0; i < 50 && t.pings.length === 0; i++) await new Promise((r) => setImmediate(r));
+      tc.mock.timers.tick(PING_MS);
+      assert.deepEqual(await pending, { ok: true, reader: false, music: null });
+    } finally {
+      tc.mock.timers.reset();
+    }
+  });
+
+  test('extensão recarregada: sessão vazia e nenhum leitor responde (aba fechada ou morta): sem leitor', async () => {
+    const t = setup();
+    t.tabs.set(10, { id: 10 }); // a aba ainda na barra, sem ninguém escutando nela
+    t.tabs.set(7, { id: 7, url: SPOTIFY, title: 'S' });
+    assert.deepEqual(await t.host.handle({ type: 'music-status' }), { ok: true, reader: false, music: null });
+    assert.deepEqual(await t.host.handle({ type: 'music-connect', tabId: 7 }), { ok: false, error: MUSIC_NO_READER });
+    assert.equal(t.streamRequests.length, 0);
+  });
+
+  test('o leitor da música recebe um "loading" mas diz que está com ela (fragmento): a música continua', async () => {
+    const t = setup();
+    await withReaders(t);
+    await t.host.handle({ type: 'music-connect', tabId: 7 });
+    t.env.pingReply = answering(11, 1010, SPOTIFY);
+    await t.host.tabUpdated(11);
+    assert.ok(record(t));
+    assert.deepEqual(t.pings, [{ type: 'music-ping', readerTabId: 11 }]);
+    t.env.pingReply = answering(11, 1010, null); // documento novo, sem a captura
+    await t.host.tabUpdated(11);
+    assert.equal(record(t), undefined);
+  });
+});
+
+describe('MusicHost: leitor descartado pelo Chrome (Economia de memória)', () => {
+  test('o descarte troca o id (tabs.onReplaced): o carimbo vai para o id novo e o leitor segue no status', async () => {
+    const t = setup();
+    await withReaders(t);
+    t.tabs.delete(11);
+    t.tabs.set(12, { id: 12, discarded: true });
+    await t.host.tabReplaced(12, 11);
+    assert.deepEqual(t.session.get(READERS_KEY), { 10: 1000, 12: 1010 });
+    assert.deepEqual(await t.host.handle({ type: 'music-status' }), { ok: true, reader: true, music: null });
+    assert.equal(t.pings.length, 0);
+  });
+
+  test('conectar a um leitor descartado: recarrega, espera ele escutar e entrega a música a ele', async () => {
+    const t = setup();
+    await withReaders(t);
+    t.tabs.delete(11);
+    t.tabs.set(12, { id: 12, discarded: true });
+    await t.host.tabReplaced(12, 11);
+    let pingsUntilUp = 3;
+    t.env.onReload = (id) => t.tabs.set(id, { id });
+    t.env.pingReply = async (ping) => {
+      if (--pingsUntilUp > 0) throw new Error('Receiving end does not exist.');
+      return answering(12, 5)(ping);
+    };
+    const res = await t.host.handle({ type: 'music-connect', tabId: 7 });
+    assert.equal((res as { ok: boolean }).ok, true);
+    assert.deepEqual(t.reloads, [12]);
+    assert.ok(t.pings.every((p) => p.readerTabId === 12), 'pergunta só ao acordado');
+    assert.deepEqual(t.streamRequests, [{ targetTabId: 7, consumerTabId: 12 }]);
+    assert.equal(record(t)?.readerTabId, 12);
+    // o "loading" da recarga chega depois da conexão: o leitor novo diz que está com a música, e ela fica
+    t.env.pingReply = answering(12, 5, SPOTIFY);
+    await t.host.tabUpdated(12);
+    assert.equal(record(t)?.readerTabId, 12);
+  });
+
+  test('o descartado não volta no prazo: frase própria, sem pedir captura', async () => {
+    const t = setup();
+    t.tabs.set(12, { id: 12, discarded: true });
+    t.tabs.set(7, { id: 7, url: SPOTIFY, title: 'S' });
+    await t.host.handle({ type: 'music-reader' }, 12);
+    const started = Date.now();
+    assert.deepEqual(await t.host.handle({ type: 'music-connect', tabId: 7 }), { ok: false, error: MUSIC_READER_ASLEEP });
+    assert.ok(Date.now() - started < 1000, 'o prazo corre no relógio falso');
+    assert.equal(t.streamRequests.length, 0);
+    assert.ok(t.pings.length >= READER_WAKE_MS / 1000, 'perguntou várias vezes');
+  });
+
+  test('a recarga do descartado falha: mesma frase', async () => {
+    const t = setup();
+    t.tabs.set(12, { id: 12, discarded: true });
+    t.tabs.set(7, { id: 7, url: SPOTIFY, title: 'S' });
+    await t.host.handle({ type: 'music-reader' }, 12);
+    t.env.onReload = () => {
+      throw new Error('No tab with id: 12.');
+    };
+    assert.deepEqual(await t.host.handle({ type: 'music-connect', tabId: 7 }), { ok: false, error: MUSIC_READER_ASLEEP });
+  });
+
+  test('o leitor da música é descartado: a captura morreu com ele; retoma a mídia e esquece', async () => {
+    const t = setup();
+    await withReaders(t);
+    t.granted.add(`${SPOTIFY}/*`);
+    await t.host.handle({ type: 'music-connect', tabId: 7 });
+    await t.host.handle({ type: 'music-media', action: 'pause' }, 11);
+    await t.host.tabReplaced(12, 11);
+    assert.equal(record(t), undefined);
+    assert.equal(t.injected.at(-1)?.func, resumeTabMedia);
+  });
+
+  test('a aba da música troca de id: o leitor recebe o "pare"', async () => {
+    const t = setup();
+    await withReaders(t);
+    await t.host.handle({ type: 'music-connect', tabId: 7 });
+    await t.host.tabReplaced(8, 7);
+    assert.equal(record(t), undefined);
+    assert.deepEqual(t.sent.at(-1), { type: 'music-stop', readerTabId: 11, gone: true });
+  });
+
+  test('troca de id de outra aba qualquer: nada muda', async () => {
+    const t = setup();
+    await withReaders(t);
+    await t.host.handle({ type: 'music-connect', tabId: 7 });
+    await t.host.tabReplaced(51, 50);
+    assert.ok(record(t));
+    assert.deepEqual(t.session.get(READERS_KEY), { 10: 1000, 11: 1010 });
   });
 });

@@ -56,7 +56,7 @@ quando a aba ativa não serve (o próprio leitor, `chrome://`) e nada está cone
   `#2A2B30`), ícone de nota; embaixo, o nome do site (host sem `www.`) em 11 px `#A0A0A8`. No clique, pede a
   permissão daquele site (dentro do gesto) e manda `music-connect` sem esperar a resposta do pedido.
   Conectando: `disabled`, `aria-busy`, "Conectando…".
-- Sem leitor aberto, a ação fica desabilitada e a dica diz "Abra um artigo no Undertone primeiro".
+- Sem leitor aberto, a ação segue habilitada: o clique é que avisa, numa linha, "Abra um artigo no Undertone e clique aqui de novo". Antes de dizer que não há leitor, o background pergunta aos leitores vivos (ping), e um leitor descartado pela Economia de memória é recarregado ao conectar.
 - Com uma aba conectada: um cartão `#1E1F24` com o site, o título da aba e "Desconectar" (`#8FA8E0`). Se a
   conectada é a aba ativa, a ação some; se é outra, a ativa pode tomar o lugar.
 - Erro da música: na dica da seção, em `#F4C7C3`. Títulos e erros só por `textContent`.
