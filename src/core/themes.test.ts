@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { ISLAND_VARS } from './styles.ts';
 import { FONTS, FONT_IDS, THEMES, THEME_IDS, THEME_VARS } from './themes.ts';
 
 function luminance(hex: string): number {
@@ -24,8 +25,9 @@ describe('temas', () => {
     assert.deepEqual(THEME_IDS.map((id) => THEMES[id].name), ['Papel', 'Sépia', 'Cinza', 'Noite']);
   });
 
-  test('todo tema tem as 12 variáveis (13 até a F6; --on-accent saiu e --surface voltou com a gaveta lateral), e só elas', () => {
-    assert.equal(THEME_VARS.length, 12);
+  test('todo tema tem as 11 variáveis (a --surface saiu com a gaveta da M2: o cartão P1 usa os tokens das ilhas), e só elas', () => {
+    assert.equal(THEME_VARS.length, 11);
+    assert.ok(!(THEME_VARS as readonly string[]).includes('--surface'));
     for (const id of THEME_IDS) {
       const keys = Object.keys(THEMES[id].vars).sort();
       assert.deepEqual(keys, [...THEME_VARS].sort(), id);
@@ -42,12 +44,10 @@ describe('temas', () => {
     assert.equal(THEMES.cinza.vars['--word'], '#9EC1E8');
     assert.equal(THEMES.noite.vars['--word-line'], '#8FA8E0');
     assert.equal(THEMES.noite.scheme, 'dark');
-    // fundo da gaveta (prancha "Coluna e gaveta")
-    assert.deepEqual(THEME_IDS.map((id) => THEMES[id].vars['--surface']), ['#FFFFFF', '#FBF6EA', '#F4F4F2', '#26262A']);
   });
 
-  // L20: --muted e --text contra --bg, a palavra atual e o texto sobre --chip (aviso e código), ≥ 4,5:1.
-  // A gaveta de ajustes (fundo --surface, aba aberta e escolhidos em --sentence) também entra.
+  // L20: --muted e --text contra --bg, a palavra atual, o texto sobre --chip (aviso e código) e a frase em
+  // leitura (--sentence, modo foco desligado), ≥ 4,5:1.
   // --upcoming é exceção registrada (só aparece grande, no bloco atual do modo foco).
   for (const id of THEME_IDS) {
     test(`contraste 4,5:1 no tema ${id}`, () => {
@@ -58,9 +58,6 @@ describe('temas', () => {
         ['--word-text/--word', v['--word-text'], v['--word']],
         // aviso (L10, 13 px) e bloco de código: --text sobre --chip
         ['--text/--chip', v['--text'], v['--chip']],
-        // gaveta: rótulos de seção, valores, notas e dica (12 px) em --muted; texto dos controles; escolhido
-        ['--muted/--surface', v['--muted'], v['--surface']],
-        ['--text/--surface', v['--text'], v['--surface']],
         ['--text/--sentence', v['--text'], v['--sentence']],
       ];
       for (const [name, fg, bg] of pairs) {
@@ -70,21 +67,71 @@ describe('temas', () => {
     });
   }
 
-  // Componentes de interface na gaveta (3:1): o preenchimento e a bolinha dos ranges e o Modo foco ligado
-  // em --accent; o interruptor desligado em --muted; os dois contra o fundo da gaveta.
+  // O foco (outline --accent, 2 px) dos controles que moram no fundo do tema: o texto e o × do cabeçalho.
   for (const id of THEME_IDS) {
-    test(`gaveta: --accent e --muted ≥ 3:1 sobre a --surface (e o --accent sobre a --sentence e a --line) no tema ${id}`, () => {
+    test(`foco: --accent ≥ 3:1 sobre o --bg no tema ${id}`, () => {
       const v = THEMES[id].vars;
-      assert.ok(contrast(v['--accent'], v['--surface']) >= 3, `${id} --accent/--surface`);
-      assert.ok(contrast(v['--muted'], v['--surface']) >= 3, `${id} --muted/--surface`);
-      assert.ok(contrast(v['--accent'], v['--sentence']) >= 3, `${id} --accent/--sentence (anel do escolhido)`);
-      assert.ok(contrast(v['--accent'], v['--line']) >= 3, `${id} --accent/--line (borda da aba aberta ao lado da borda das outras)`);
+      assert.ok(contrast(v['--accent'], v['--bg']) >= 3, `${id} --accent/--bg`);
     });
   }
 
   test('a conta de contraste confere com um par conhecido', () => {
     assert.equal(contrast('#000000', '#FFFFFF').toFixed(1), '21.0');
     assert.equal(contrast('#777777', '#FFFFFF').toFixed(2), '4.48');
+  });
+});
+
+// Cartão de ajustes (prancha P1) e os controles dele no cabeçalho: pretos em qualquer tema, nos tokens das ilhas.
+describe('contraste do cartão de ajustes (P1)', () => {
+  const v = ISLAND_VARS;
+  test('texto ≥ 4,5:1 sobre o preto do cartão (#0A0A0C) e sobre os cartões e botões de dentro (#1E1F24)', () => {
+    assert.equal(v['--isl-bg'], '#0A0A0C');
+    assert.equal(v['--isl-raised'], '#1E1F24');
+    const pairs: [string, string, string][] = [
+      // rótulos de seção, valores dos ranges, notas e dicas (11–12 px) em --isl-muted
+      ['texto/cartão', v['--isl-text'], v['--isl-bg']],
+      ['secundário/cartão', v['--isl-muted'], v['--isl-bg']],
+      // fontes, sons, select, modo foco, música, segmentado
+      ['texto/#1E1F24', v['--isl-text'], v['--isl-raised']],
+      ['secundário/#1E1F24 (dica do modo foco, estado da música, "indisponível")', v['--isl-muted'], v['--isl-raised']],
+      // escolhido (#2E3B5E), aba selecionada (clara) e hover (#2A2B30)
+      ['texto do escolhido/#2E3B5E', v['--isl-on-text'], v['--isl-on']],
+      ['aba selecionada (#0A0A0C sobre #E4E4E7)', v['--isl-bg'], v['--isl-text']],
+      ['texto/hover #2A2B30', v['--isl-text'], v['--isl-line']],
+      // ícone e "indisponível" (--isl-muted) num botão de som com o hover (#2A2B30)
+      ['secundário/hover #2A2B30', v['--isl-muted'], v['--isl-line']],
+    ];
+    for (const [name, fg, bg] of pairs) {
+      const c = contrast(fg, bg);
+      assert.ok(c >= 4.5, `${name}: ${c.toFixed(2)}:1`);
+    }
+  });
+
+  test('destaque e contornos ≥ 3:1: anel do escolhido, pílula aberta, preenchimento e bolinha dos ranges, interruptor', () => {
+    const pairs: [string, string, string][] = [
+      ['acento/cartão (anel do tema escolhido, foco, bolinha do range)', v['--isl-accent'], v['--isl-bg']],
+      ['acento/#1E1F24 (bolinha e preenchimento nos cartões, Modo foco ligado)', v['--isl-accent'], v['--isl-raised']],
+      ['acento/#2E3B5E (anel de dentro do escolhido, ícone do som que toca)', v['--isl-accent'], v['--isl-on']],
+      ['acento/trilho (o preenchimento contra o resto do trilho)', v['--isl-accent'], v['--isl-line']],
+      ['interruptor desligado/#1E1F24', v['--isl-muted'], v['--isl-raised']],
+      ['bolinha do interruptor/trilho desligado', v['--isl-bg'], v['--isl-muted']],
+      ['bolinha do interruptor/trilho ligado', v['--isl-bg'], v['--isl-accent']],
+      ['aba selecionada/segmentado', v['--isl-text'], v['--isl-raised']],
+      ['contorno de foco do tile (--isl-text)/cartão', v['--isl-text'], v['--isl-bg']],
+    ];
+    for (const [name, fg, bg] of pairs) {
+      const c = contrast(fg, bg);
+      assert.ok(c >= 3, `${name}: ${c.toFixed(2)}:1`);
+    }
+  });
+
+  test('pílula da aba aberta no cabeçalho: o anel --isl-accent se distingue do anel normal (--isl-line) e da pílula', () => {
+    assert.ok(contrast(v['--isl-accent'], v['--isl-bg']) >= 3);
+    assert.ok(contrast(v['--isl-accent'], v['--isl-line']) >= 3);
+  });
+
+  test('a medida morde: o secundário sobre o escolhido (#2E3B5E) não passa de 4,5:1 (por isso o "indisponível" vai em currentColor)', () => {
+    assert.ok(contrast(v['--isl-muted'], v['--isl-on']) < 4.5);
   });
 });
 

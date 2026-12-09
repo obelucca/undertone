@@ -8,7 +8,6 @@ export type ThemeVar =
   | '--muted'
   | '--upcoming'
   | '--line'
-  | '--surface'
   | '--chip'
   | '--sentence'
   | '--word'
@@ -16,8 +15,8 @@ export type ThemeVar =
   | '--word-line'
   | '--accent';
 
-// --surface é o fundo da gaveta de ajustes (prancha "Coluna e gaveta"); a borda dela é a --line e a aba
-// aberta usa a --sentence. Saiu na F6 com a gaveta antiga e voltou com esta.
+// O cartão de ajustes (prancha P1) é preto em qualquer tema, com os tokens das ilhas: a --surface, que era o
+// fundo da gaveta da M2, saiu com ela (já tinha saído na F6 e voltado na M2).
 export interface Theme {
   name: string;
   /** Esquema de cor do que é nativo fora das ilhas (a barra de rolagem do texto) neste tema. */
@@ -26,7 +25,7 @@ export interface Theme {
 }
 
 export const THEME_VARS: readonly ThemeVar[] = [
-  '--bg', '--text', '--muted', '--upcoming', '--line', '--surface', '--chip',
+  '--bg', '--text', '--muted', '--upcoming', '--line', '--chip',
   '--sentence', '--word', '--word-text', '--word-line', '--accent',
 ];
 
@@ -38,7 +37,7 @@ export const THEMES: Record<ThemeId, Theme> = {
     scheme: 'light',
     vars: {
       '--bg': '#FAF8F3', '--text': '#2B2B2B', '--muted': '#66625B',
-      '--upcoming': '#8A857C', '--line': '#E6E1D6', '--surface': '#FFFFFF', '--chip': '#F1EEE6', '--sentence': '#F5ECCF',
+      '--upcoming': '#8A857C', '--line': '#E6E1D6', '--chip': '#F1EEE6', '--sentence': '#F5ECCF',
       '--word': '#F2C14E', '--word-text': '#2B2B2B', '--word-line': 'transparent',
       '--accent': '#2F4B7C',
     },
@@ -48,7 +47,7 @@ export const THEMES: Record<ThemeId, Theme> = {
     scheme: 'light',
     vars: {
       '--bg': '#F4ECD8', '--text': '#3B3024', '--muted': '#6A5C48',
-      '--upcoming': '#8F7E64', '--line': '#E2D5B8', '--surface': '#FBF6EA', '--chip': '#EFE5CD', '--sentence': '#EADBB3',
+      '--upcoming': '#8F7E64', '--line': '#E2D5B8', '--chip': '#EFE5CD', '--sentence': '#EADBB3',
       '--word': '#E3AE45', '--word-text': '#2A2118', '--word-line': 'transparent',
       '--accent': '#7A4E2D',
     },
@@ -58,7 +57,7 @@ export const THEMES: Record<ThemeId, Theme> = {
     scheme: 'light',
     vars: {
       '--bg': '#E8E8E6', '--text': '#222222', '--muted': '#56564F',
-      '--upcoming': '#737370', '--line': '#D2D2CE', '--surface': '#F4F4F2', '--chip': '#E0E0DD', '--sentence': '#D6DEE8',
+      '--upcoming': '#737370', '--line': '#D2D2CE', '--chip': '#E0E0DD', '--sentence': '#D6DEE8',
       '--word': '#9EC1E8', '--word-text': '#14202E', '--word-line': 'transparent',
       '--accent': '#2F4B7C',
     },
@@ -68,7 +67,7 @@ export const THEMES: Record<ThemeId, Theme> = {
     scheme: 'dark',
     vars: {
       '--bg': '#16171A', '--text': '#E4E4E7', '--muted': '#A0A0A8',
-      '--upcoming': '#7D7D86', '--line': '#34353B', '--surface': '#26262A', '--chip': '#2A2B30', '--sentence': '#2C3242',
+      '--upcoming': '#7D7D86', '--line': '#34353B', '--chip': '#2A2B30', '--sentence': '#2C3242',
       '--word': '#2E3B5E', '--word-text': '#FFFFFF', '--word-line': '#8FA8E0',
       '--accent': '#8FA8E0',
     },

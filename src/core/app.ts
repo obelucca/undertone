@@ -1,6 +1,6 @@
 // A tela do leitor (reader.html, aba própria): monta cabeçalho, texto (opção B), o controlador em três
-// ilhas (opção C, "ilha partida") e a gaveta de ajustes na lateral direita (prancha "Coluna e gaveta"), e
-// liga texto, voz e som.
+// ilhas (opção C, "ilha partida") e o cartão de ajustes flutuando à direita (prancha "P1 · Cartão flutuante
+// à direita"; no código ele segue sendo a "gaveta", nome que vem da M2), e liga texto, voz e som.
 // Nada do artigo entra por innerHTML: o texto vem do render (textContent) e dos rótulos via dom.ts.
 import { Ambience } from './ambience.ts';
 import { AudioOut } from './audio-out.ts';
@@ -78,15 +78,20 @@ export const COMPACT_DELAY_MS = 2500;
 export const POINTER_NEAR_PX = 160;
 /** Quanto tempo a ilha da esquerda mostra "Voltou para …" depois do duplo clique. */
 export const JUMP_MESSAGE_MS = 2000;
-/** Largura da gaveta de ajustes (px), a mesma do CSS. */
-export const DRAWER_WIDTH_PX = 340;
-/** Texto que precisa sobrar (px) ao lado da gaveta aberta para ela ficar ao lado; com menos, ela abre por cima. */
+/** Largura do cartão de ajustes (px; prancha P1 · Cartão flutuante à direita), a mesma do CSS. */
+export const DRAWER_WIDTH_PX = 360;
+/** Folga (px) do cartão até a borda direita da janela, e dele até a área do texto ao lado. */
+export const DRAWER_GAP_PX = 16;
+/** O que o cartão aberto ao lado tira da área do texto e das ilhas: 16 + 360 + 16 = 392 px. */
+export const DRAWER_RESERVED_PX = DRAWER_WIDTH_PX + 2 * DRAWER_GAP_PX;
+/** Texto que precisa sobrar (px) ao lado do cartão aberto para ele ficar ao lado; com menos, ele flutua por cima. */
 export const DRAWER_MIN_TEXT_PX = 480;
 /**
- * Largura útil (px) a partir da qual a gaveta aberta fica ao lado do texto: 340 da gaveta + 480 de texto + as
- * margens da área do texto (32 + 32) dão 884; arredonda para 880. Abaixo, ela abre por cima do texto.
+ * Largura útil (px) a partir da qual o cartão aberto fica ao lado do texto: 392 reservados + 480 de texto + as
+ * margens da área do texto (32 + 32) = 936. Abaixo, ele flutua por cima do texto. (Era 880 com a gaveta de
+ * 340 px da M2.)
  */
-export const DRAWER_WIDE_MIN_PX = 880;
+export const DRAWER_WIDE_MIN_PX = 936;
 /** Duração do deslize da gaveta ao abrir e ao fechar (nenhum com prefers-reduced-motion). */
 export const DRAWER_SLIDE_MS = 180;
 
@@ -543,9 +548,24 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
 
   const root = el(doc, 'div', { class: 'ut-root', lang: 'pt-BR', tabindex: '-1' });
 
+  // Com o cartão aberto, o cabeçalho ganha à direita as pílulas "Aparência" e "Som" e o × (prancha P1).
+  // As pílulas repetem, para o mouse, as abas do cartão logo abaixo: ficam fora do Tab e da árvore de
+  // acessibilidade (aria-hidden), para o leitor de tela não ouvir um segundo "Aparência" (o "Aa" já se chama
+  // assim) nem um terceiro par de controles que fazem a mesma coisa. Quem usa teclado tem as abas e os botões
+  // das ilhas. O ×, que só existe aqui, é um botão de verdade.
+  const headPills: Record<DrawerTab, HTMLButtonElement> = {
+    look: el(doc, 'button', { type: 'button', class: 'ut-head-pill', tabindex: '-1', 'data-tab': 'look' }, 'Aparência'),
+    sound: el(doc, 'button', { type: 'button', class: 'ut-head-pill', tabindex: '-1', 'data-tab': 'sound' }, 'Som'),
+  };
+  const closeBtn = el(doc, 'button',
+    { type: 'button', class: 'ut-drawer-close', 'aria-label': 'Fechar ajustes', 'aria-controls': 'ut-drawer', title: 'Fechar ajustes (Esc)' },
+    icon(doc, 'fechar'));
+  const headCtl = el(doc, 'div', { class: 'ut-head-ctl', hidden: true },
+    el(doc, 'div', { class: 'ut-head-pills', 'aria-hidden': 'true' }, headPills.look, headPills.sound), closeBtn);
   const header = el(doc, 'header', { class: 'ut-header' },
     el(doc, 'div', { class: 'ut-brand' }, icon(doc, 'logo'), 'Undertone'),
-    el(doc, 'div', { class: 'ut-doc-title', title: article.title }, article.title));
+    el(doc, 'div', { class: 'ut-doc-title', title: article.title }, article.title),
+    headCtl);
 
   // Texto
   const articleEl = el(doc, 'article', { class: 'ut-text', lang: model.lang });
@@ -569,8 +589,9 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
 
   const highlight = createHighlighter(model, blockEls, sentenceEls, wordEls);
 
-  // Gaveta de ajustes ("Coluna e gaveta"): aba Aparência
-  // O tile é a própria amostra (F9): fundo e texto do tema, "Aa" em Literata e o nome embaixo.
+  // Cartão de ajustes (P1): aba Aparência
+  // O tile é a própria amostra (F9): fundo e texto do tema, "Aa" em Literata e o nome embaixo. A prancha P1
+  // desenha uma amostra redonda dentro de um botão cinza; aqui fica o tile quadrado sem círculo (pedido do Cleber).
   const themeBtns = THEME_IDS.map((id) => {
     const t = THEMES[id];
     const b = el(doc, 'button', { type: 'button', class: 'ut-theme', 'aria-label': `Tema ${t.name}`, 'aria-pressed': 'false', 'data-id': id },
@@ -588,7 +609,8 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   });
 
   /**
-   * Range com o cabeçalho numa linha: ícone (opcional) e rótulo à esquerda, valor à direita ("22 px").
+   * Range com o rótulo centralizado em cima: ícone (opcional), rótulo e valor ("Tamanho do texto · 22 px"; o
+   * "·" é do CSS).
    * O valor é aria-hidden: o nome acessível fica só o rótulo, e o valor vai no aria-valuetext. O trecho
    * preenchido do trilho vem da variável --fill (0–1), posta a cada mudança.
    */
@@ -644,16 +666,17 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   const lhRange = rangeInput('Entrelinha', LINE_HEIGHT_RANGE, settings.lineHeight, decimal, (v) => update({ lineHeight: v }, true));
   const widthRange = rangeInput('Largura da coluna', WIDTH_RANGE, settings.width, px, (v) => update({ width: v }, true));
 
-  // Cartão do modo foco: o cartão inteiro é o switch. A descrição não aparece, mas é lida (aria-describedby).
+  // Cartão do modo foco: o cartão inteiro é o switch. Título e dica à esquerda (a dica é a descrição,
+  // aria-describedby), o interruptor à direita.
   const focusSwitch = el(doc, 'button',
     { type: 'button', class: 'ut-switch', role: 'switch', 'aria-checked': 'false', 'aria-labelledby': 'ut-focus-title', 'aria-describedby': 'ut-focus-desc' },
     el(doc, 'span', { class: 'ut-switch-text' },
       el(doc, 'span', { class: 'ut-switch-title', id: 'ut-focus-title' }, 'Modo foco'),
-      el(doc, 'span', { class: 'ut-sr', id: 'ut-focus-desc' }, 'Apaga os parágrafos fora da leitura')),
+      el(doc, 'span', { class: 'ut-switch-hint', id: 'ut-focus-desc' }, 'Apaga os parágrafos fora da leitura')),
     el(doc, 'span', { class: 'ut-track', 'aria-hidden': 'true' }, el(doc, 'span', { class: 'ut-knob' })));
   focusSwitch.addEventListener('click', () => update({ focus: !settings.focus }, true));
 
-  // Uma coluna, de cima para baixo: tema, fonte e, num cartão com borda, os ranges e o modo foco.
+  // Uma coluna centralizada, de cima para baixo (prancha P1): tema, fonte, os ranges e o cartão do modo foco.
   const lookPanel = el(doc, 'section', { class: 'ut-panel', id: 'ut-panel-look', role: 'tabpanel', 'aria-labelledby': 'ut-look-title', hidden: true },
     el(doc, 'div', { class: 'ut-group' },
       el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-theme' }, 'Tema'),
@@ -661,11 +684,10 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     el(doc, 'div', { class: 'ut-group' },
       el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-font' }, 'Fonte'),
       el(doc, 'div', { class: 'ut-fonts', role: 'group', 'aria-labelledby': 'ut-sec-font' }, ...fontBtns)),
-    el(doc, 'div', { class: 'ut-card' },
-      el(doc, 'div', { class: 'ut-ranges' }, sizeRange.label, lhRange.label, widthRange.label),
-      focusSwitch));
+    el(doc, 'div', { class: 'ut-ranges' }, sizeRange.label, lhRange.label, widthRange.label),
+    focusSwitch);
 
-  // Gaveta de ajustes: aba Som
+  // Cartão de ajustes: aba Som
   // VOZ: as neurais do pacote ("Neste computador") e as do navegador ("Do navegador", value browser:<uri>).
   // As do navegador chegam depois (loadVoices); até lá o grupo diz "Carregando vozes…".
   const voiceByURI = new Map<string, SpeechSynthesisVoice>();
@@ -788,29 +810,30 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     musicVolumeRange.label,
     el(doc, 'div', { class: 'ut-music-actions' }, musicOffBtn));
   const musicText = el(doc, 'p', { class: 'ut-note ut-music-text' }, MUSIC_IDLE_TEXT);
-  soundPanel.append(el(doc, 'div', { class: 'ut-group', role: 'group', 'aria-labelledby': 'ut-sec-music' },
+  const musicGroup = el(doc, 'div', { class: 'ut-group', role: 'group', 'aria-labelledby': 'ut-sec-music' },
     el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-music' }, 'Música'),
     musicCard,
-    musicText));
+    musicText);
+  soundPanel.append(musicGroup);
 
-  // Abas no topo da gaveta, no desenho dos botões "Aparência" e "Som" da prancha (ícone e nome): a selecionada
-  // é a única no Tab (tabindex itinerante); ←/→, Home e End trocam.
+  // Abas no topo do cartão, num segmentado em pílula (prancha P1): a selecionada é a única no Tab (tabindex
+  // itinerante); ←/→, Home e End trocam.
   const tabBtns: Record<DrawerTab, HTMLButtonElement> = {
     look: el(doc, 'button', { type: 'button', class: 'ut-tab', role: 'tab', id: 'ut-look-title', 'aria-selected': 'true', 'aria-controls': 'ut-panel-look', tabindex: '0' },
-      icon(doc, 'linhas'), 'Aparência'),
+      'Aparência'),
     sound: el(doc, 'button', { type: 'button', class: 'ut-tab', role: 'tab', id: 'ut-sound-title', 'aria-selected': 'false', 'aria-controls': 'ut-panel-sound', tabindex: '-1' },
-      icon(doc, 'som'), 'Som'),
+      'Som'),
   };
   // Sem aria-label: o nome "Ajustes" já é do aside que contém a lista.
   const tablist = el(doc, 'div', { class: 'ut-tabs', role: 'tablist' }, tabBtns.look, tabBtns.sound);
-  const closeBtn = el(doc, 'button', { type: 'button', class: 'ut-drawer-close', 'aria-label': 'Fechar ajustes', title: 'Fechar ajustes (Esc)' },
-    icon(doc, 'fechar'));
 
-  // A gaveta é irmã da área do texto, à direita, com as cores do tema. Não é modal: o foco não fica preso
-  // nela e a leitura segue com ela aberta. tabindex -1: um clique no fundo dela a foca, e aí o Espaço e as
-  // setas continuam sendo da leitura.
+  // O cartão é irmão da área do texto e flutua à direita, preto em qualquer tema (o vocabulário das ilhas).
+  // As abas ficam fixas no topo e os painéis rolam por dentro (.ut-drawer-scroll), sem a barra cortar o raio.
+  // Não é modal: o foco não fica preso nele e a leitura segue com ele aberto. tabindex -1: um clique no fundo
+  // dele o foca, e aí o Espaço e as setas continuam sendo da leitura.
   const drawer = el(doc, 'aside', { class: 'ut-drawer', id: 'ut-drawer', 'aria-label': 'Ajustes', tabindex: '-1', hidden: true },
-    el(doc, 'div', { class: 'ut-drawer-head' }, tablist, closeBtn), lookPanel, soundPanel);
+    el(doc, 'div', { class: 'ut-drawer-head' }, tablist),
+    el(doc, 'div', { class: 'ut-drawer-scroll' }, lookPanel, soundPanel));
   const body = el(doc, 'div', { class: 'ut-body' }, scroller, drawer);
 
   // ---------------------------------------------------------------- ilhas (opção C)
@@ -1517,15 +1540,19 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     const prev = drawerTab;
     if (tab !== null) setPop(null); // o Esc fecha um por vez, e o painel da ilha some com o foco indo para a aba
     const active = activeElement();
-    const hadFocusInside = !!active && drawer.contains(active);
+    const hadFocusInside = !!active && inDrawer(active);
     if (opts.opener) drawerOpener = opts.opener;
     drawerTab = tab;
     lookPanel.hidden = tab !== 'look';
     soundPanel.hidden = tab !== 'sound';
     // A aba Som abrindo: o "foi fechada" que já esteve à vista sai; o que ainda não foi visto aparece e arma os 6 s.
+    let revealMusic = false;
     if (tab === 'sound' && prev !== 'sound' && musicState.state === 'disconnected') {
       if (musicGoneSeen) forgetMusicGone();
-      else showMusicGone();
+      else {
+        showMusicGone();
+        revealMusic = true;
+      }
     }
     if (tab !== null) {
       for (const t of DRAWER_TABS) {
@@ -1539,14 +1566,24 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     soundBtn.setAttribute('aria-expanded', String(tab !== null));
     lookBtn.classList.toggle('ut-tab-open', tab === 'look');
     soundBtn.classList.toggle('ut-tab-open', tab === 'sound');
+    // As pílulas e o × do cabeçalho só existem com o cartão aberto; a pílula da aba aberta acende.
+    headCtl.hidden = tab === null;
+    for (const t of DRAWER_TABS) headPills[t].classList.toggle('ut-tab-open', t === tab);
     if (opts.persist !== false && settings.drawer !== tab) {
       settings.drawer = tab;
       saveDrawer(tab); // só o campo da gaveta: o resto do que está salvo pode ser de outra aba do leitor
     }
     if (tab !== null) {
       if (prev === null) showDrawer(opts.slide !== false);
+      // O "foi fechada" fica à vista enquanto os 6 s correm: a seção MÚSICA é a última e pode estar abaixo da
+      // dobra do cartão. container 'nearest' (Chrome 140+): só a rolagem do cartão anda, nunca a raiz, que o
+      // primeiro quadro do deslize (translateX) empurraria para o lado.
+      if (revealMusic && typeof musicGroup.scrollIntoView === 'function') {
+        musicGroup.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' } as ScrollIntoViewOptions);
+      }
       const to = opts.by === 'pointer' ? drawer : tabBtns[tab];
-      if (opts.focus !== false && typeof to.focus === 'function') to.focus();
+      // Pelo mouse, o foco vai ao cartão sem rolar nada: no primeiro quadro do deslize ele está 24 px à direita.
+      if (opts.focus !== false && typeof to.focus === 'function') to.focus(opts.by === 'pointer' ? { preventScroll: true } : undefined);
     } else if (prev !== null) {
       const back = drawerOpener ?? openerFor(prev);
       drawerOpener = null;
@@ -1562,6 +1599,11 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
         }
       }
     }
+  }
+
+  /** O cartão, ou os controles dele no cabeçalho (pílulas e ×). */
+  function inDrawer(node: Node): boolean {
+    return drawer.contains(node) || headCtl.contains(node);
   }
 
   /** Deslize curto (DRAWER_SLIDE_MS) da gaveta; null sem animação (prefers-reduced-motion, ou sem Web Animations). */
@@ -1669,7 +1711,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     return keyAction(e, t
       ? {
         tag: t.tagName, type: t.getAttribute('type'), role: t.getAttribute('role'), editable: (t as HTMLElement).isContentEditable === true,
-        inPanel: t !== drawer && drawer.contains(t),
+        inPanel: t !== drawer && inDrawer(t),
       }
       : null);
   }
@@ -1707,7 +1749,14 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
 
   lookBtn.addEventListener('click', onLookBtn);
   soundBtn.addEventListener('click', onSoundBtn);
-  for (const t of DRAWER_TABS) tabBtns[t].addEventListener('click', () => setDrawer(t));
+  for (const t of DRAWER_TABS) {
+    tabBtns[t].addEventListener('click', () => setDrawer(t));
+    // Pílula do cabeçalho: troca a aba (a aberta não fecha: quem fecha é o ×). Só o mouse chega nela, e o
+    // foco vai ao cartão, nunca fica na pílula escondida da árvore de acessibilidade.
+    headPills[t].addEventListener('click', (e) => setDrawer(t, { by: openedBy(e) }));
+    // Sem isso o mousedown focaria a pílula (aria-hidden) até o clique levar o foco ao cartão.
+    headPills[t].addEventListener('mousedown', (e) => e.preventDefault());
+  }
   tablist.addEventListener('keydown', onTabKey);
   closeBtn.addEventListener('click', () => setDrawer(null));
   progressBtn.addEventListener('click', (e) => togglePop('progress', e));
