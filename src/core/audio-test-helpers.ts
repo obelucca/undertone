@@ -87,6 +87,29 @@ export class FakeSource extends FakeNode {
   }
 }
 
+/** Analyser falso: devolve um sinal constante de amplitude `level` (RMS = |level|). */
+export class FakeAnalyser extends FakeNode {
+  fftSize = 2048;
+  level = 0;
+  reads = 0;
+  constructor() {
+    super('analyser');
+  }
+  getFloatTimeDomainData(buf: Float32Array): void {
+    this.reads++;
+    buf.fill(this.level);
+  }
+}
+
+/** Fonte de MediaStream falsa: guarda o stream de onde veio. */
+export class FakeStreamSource extends FakeNode {
+  stream: unknown;
+  constructor(stream: unknown) {
+    super('mediaStream');
+    this.stream = stream;
+  }
+}
+
 export class FakeContext {
   currentTime = 0;
   /** Atraso da saída: o que se ouve agora é currentTime − isto (getOutputTimestamp devolve isso). */
@@ -115,6 +138,18 @@ export class FakeContext {
   }
   createDynamicsCompressor(): FakeNode {
     return new FakeNode('compressor');
+  }
+  analysers: FakeAnalyser[] = [];
+  streamSources: FakeStreamSource[] = [];
+  createAnalyser(): FakeAnalyser {
+    const a = new FakeAnalyser();
+    this.analysers.push(a);
+    return a;
+  }
+  createMediaStreamSource(stream: unknown): FakeStreamSource {
+    const s = new FakeStreamSource(stream);
+    this.streamSources.push(s);
+    return s;
   }
   createWaveShaper(): FakeNode {
     return new FakeNode('shaper');

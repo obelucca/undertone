@@ -245,6 +245,16 @@ export const READER_CSS = `
 /* Ligado, o fundo é --sentence: o "indisponível" vai na cor do texto, como o nome. */
 .ut-drawer .ut-sound-toggle[aria-pressed="true"] .ut-sound-state{color:currentColor}
 .ut-drawer .ut-note{margin:0;font-size:12px;color:var(--muted);line-height:1.45}
+/* Música (M1): a primeira linha do cartão é a fonte (site em 600 e título, cortados com reticências) e, à
+   direita, o estado em 12 px --muted; depois o volume e o "Desconectar", no desenho do "Tentar de novo". */
+.ut-drawer .ut-music-head{display:flex;align-items:baseline;gap:10px;min-width:0}
+.ut-drawer .ut-music-src{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.ut-drawer .ut-music-site{font-weight:600}
+.ut-drawer .ut-music-title{color:var(--muted);margin-left:6px}
+.ut-drawer .ut-music-state{flex:none;font-size:12px;color:var(--muted)}
+.ut-drawer .ut-music-actions{display:flex;justify-content:flex-end}
+.ut-drawer .ut-music-off{height:28px;padding:0 12px;border-radius:8px;border:1px solid var(--line);color:var(--text);font-size:12px;font-weight:600;white-space:nowrap}
+.ut-drawer .ut-music-off:hover{border-color:var(--accent);background:var(--chip)}
 /* Hover antes do escolhido: o escolhido vale por cima. Escolhido (fonte, som que toca): fundo --sentence e
    contorno --accent. O tema tem regra própria. */
 .ut-drawer .ut-font:hover,.ut-drawer .ut-sound-toggle:hover,.ut-drawer .ut-voice-retry:hover{background:var(--chip)}

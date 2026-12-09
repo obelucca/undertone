@@ -237,6 +237,8 @@ export interface Settings {
   sound: SoundId | null;
   /** 0–100, volume do som ambiente (posição do controle; a curva de ganho está em sounds.ts). */
   soundVolume: number;
+  /** 0–100, volume da música da aba capturada (a mesma curva do som ambiente). */
+  musicVolume: number;
   /**
    * A gaveta de ajustes ao fechar o leitor: a aba aberta, ou null se estava fechada. Ao abrir de novo, ela
    * volta assim só em janela larga; em janela estreita começa fechada.
@@ -249,3 +251,96 @@ export interface Settings {
 export type Message = { type: 'open-reader'; tabId: number };
 
 export type MessageResult = { ok: true } | { ok: false; error: string };
+
+// ---------------------------------------------------------------- música (o som de uma aba do Chrome)
+
+/** A aba que toca a música: id, origem http(s) (`https://open.spotify.com`) e título na hora de conectar. */
+export interface MusicSource {
+  tabId: number;
+  origin: string;
+  title: string;
+}
+
+/**
+ * idle: nada conectado (ou a pessoa desconectou) · connecting: abrindo a captura · connected: tocando pelo
+ * leitor · disconnected: a captura acabou sozinha (aba fechada, navegou para outro site, captura encerrada)
+ * · error: não deu para capturar (`message` diz por quê).
+ */
+export type MusicStateKind = 'idle' | 'connecting' | 'connected' | 'disconnected' | 'error';
+
+export interface MusicState {
+  state: MusicStateKind;
+  /** Da aba atual ou da última (vazios em idle sem nada antes). */
+  title: string;
+  origin: string;
+  /** Só em error. */
+  message?: string;
+}
+
+/**
+ * Como a pausa da leitura segurou a música. tab: a mídia foi pausada na aba dela · mute: plano B, a aba
+ * segue tocando e o leitor zera o ganho (sem permissão do site, ou a pausa na aba falhou) · none: sem
+ * música conectada.
+ */
+export type MusicPausePath = 'tab' | 'mute' | 'none';
+
+/** O que a tela usa da música (src/core/music.ts). */
+export interface MusicApi {
+  readonly state: MusicState;
+  /** Assina as mudanças de estado; devolve como cancelar. */
+  onState(listener: (state: MusicState) => void): () => void;
+  /** Captura a aba pelo streamId do chrome.tabCapture. Troca a anterior, se houver. true se conectou. */
+  connect(streamId: string, source: MusicSource): Promise<boolean>;
+  /** 0–100, a mesma curva do som ambiente (soundVolumeGain). */
+  setVolume(volume: number): void;
+  /** Abaixa a música enquanto a voz fala (−6 dB, ataque ~80 ms, soltura ~400 ms). */
+  setDucked(ducked: boolean): void;
+  /**
+   * Pausa a mídia na aba dela; sem como, zera o ganho (plano B). Cada conexão nova começa tocando; a pausa
+   * pedida durante o "conectando…" vale para ela e responde depois que a conexão termina.
+   */
+  pause(): Promise<MusicPausePath>;
+  /** Retoma o que a pausa segurou: 'tab' se retomou na aba, 'mute' se só voltou o som, 'none' sem música. */
+  resume(): Promise<MusicPausePath>;
+  /**
+   * Para a captura: o som volta para a aba dela (e o que a pausa segurou é retomado). Estado idle; com `gone`
+   * (a aba fechou ou foi para outro site), disconnected, como a trilha que acaba sozinha.
+   */
+  disconnect(gone?: boolean): void;
+  destroy(): void;
+}
+
+/** Popup → background. */
+export type MusicPopupMessage =
+  | { type: 'music-status' }
+  | { type: 'music-connect'; tabId: number }
+  | { type: 'music-disconnect' };
+
+/** Leitor (reader.html numa aba) → background. */
+export type MusicReaderMessage =
+  /** "Fui usado agora" (abriu, ganhou foco, ficou visível): o destino da música é o leitor usado por último. */
+  | { type: 'music-reader' }
+  | { type: 'music-media'; action: 'pause' | 'resume' }
+  /** A captura da aba `tabId` acabou deste lado (desconectou, trilha encerrada, leitor fechando). */
+  | { type: 'music-ended'; tabId: number };
+
+export type MusicRequest = MusicPopupMessage | MusicReaderMessage;
+
+/** Background → leitores (difusão pelo runtime; só o leitor da aba `readerTabId` responde). */
+export type MusicCommand =
+  | { type: 'music-stream'; readerTabId: number; streamId: string; tabId: number; origin: string; title: string }
+  /** `gone`: a aba da música fechou ou foi para outro site (a tela diz isso); sem ele, foi desconectada. */
+  | { type: 'music-stop'; readerTabId: number; gone?: true };
+
+/** Resposta do background ao `music-status`. */
+export interface MusicStatus {
+  /** Há leitor aberto para receber a música. */
+  reader: boolean;
+  /** A aba conectada, se houver. */
+  music: MusicSource | null;
+}
+
+/** Resposta do background ao `music-media`. `acted`: havia o que pausar ou retomar na aba. */
+export type MusicMediaResult =
+  | { ok: true; acted: boolean }
+  | { ok: false; reason: 'no-music' | 'no-permission' | 'failed' };

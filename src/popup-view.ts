@@ -1,6 +1,7 @@
 // Vista do popup: funções puras sobre o DOM de static/popup.html, testáveis no linkedom. Texto entra
 // só por textContent/createTextNode (o título da aba vem do site); nada de innerHTML aqui.
 import { NO_ARTICLE } from './core/library.ts';
+import { MUSIC_NO_READER } from './core/music-protocol.ts';
 
 export type PopupState = { kind: 'idle' } | { kind: 'busy' } | { kind: 'error'; message: string };
 
@@ -109,6 +110,73 @@ function syncChip(doc: Document): void {
   const hasTitle = (byId(doc, 'tab-title')?.textContent ?? '') !== '';
   const inError = doc.querySelector('main')?.getAttribute('data-state') === 'error';
   setHidden(chip, !hasTitle || inError);
+}
+
+// ---------------------------------------------------------------- música (M1)
+
+export const MUSIC_USE_LABEL = 'Usar esta aba como música';
+export const MUSIC_BUSY_LABEL = 'Conectando…';
+export const MUSIC_NO_READER_HINT = MUSIC_NO_READER;
+
+/** O que a seção "Música" mostra. */
+export interface MusicView {
+  /** O site da aba ativa, se ela pode virar a música (http/https e não é o leitor); senão null. */
+  here: string | null;
+  /** Há leitor do Undertone aberto para receber a música. */
+  reader: boolean;
+  /** A aba conectada: o site, o título dela e se é a aba ativa. */
+  connected: { site: string; title: string; isHere: boolean } | null;
+  /** Conectando. */
+  busy: boolean;
+  /** Frase do último erro (conectar, desconectar), ou null. */
+  error: string | null;
+}
+
+/**
+ * A seção "Música": some quando não há nada a mostrar (a aba não serve e nada está conectado). Com uma aba
+ * conectada, mostra qual é e o "Desconectar". "Usar esta aba como música" aparece quando a aba ativa serve
+ * e não é a que já toca; sem leitor aberto, fica desabilitada com a dica. Texto só por textContent.
+ */
+export function applyMusic(doc: Document, view: MusicView): void {
+  const section = byId(doc, 'music');
+  if (!section) return;
+  setHidden(section, view.here === null && view.connected === null);
+
+  const now = byId(doc, 'music-now');
+  setHidden(now, view.connected === null);
+  const site = byId(doc, 'music-now-site');
+  const title = byId(doc, 'music-now-title');
+  if (site) site.textContent = view.connected?.site ?? '';
+  if (title) {
+    const t = (view.connected?.title ?? '').trim();
+    title.textContent = t;
+    setHidden(title, t === '' || t === view.connected?.site);
+  }
+
+  const use = byId(doc, 'music-use') as HTMLButtonElement | null;
+  const offerHere = view.here !== null && !view.connected?.isHere;
+  if (use) {
+    setHidden(use, !offerHere);
+    use.disabled = !view.reader || view.busy;
+    if (view.busy) use.setAttribute('aria-busy', 'true');
+    else use.removeAttribute('aria-busy');
+    const label = use.querySelector('.label');
+    if (label) label.textContent = view.busy ? MUSIC_BUSY_LABEL : MUSIC_USE_LABEL;
+  }
+  const where = byId(doc, 'music-site');
+  if (where) {
+    where.textContent = offerHere ? (view.here ?? '') : '';
+    setHidden(where, !offerHere);
+  }
+
+  const hint = byId(doc, 'music-hint');
+  if (hint) {
+    const text = view.error ?? (offerHere && !view.reader ? MUSIC_NO_READER_HINT : '');
+    hint.textContent = text;
+    if (view.error) hint.setAttribute('data-tone', 'error');
+    else hint.removeAttribute('data-tone');
+    setHidden(hint, text === '');
+  }
 }
 
 function byId(doc: Document, id: string): Element | null {

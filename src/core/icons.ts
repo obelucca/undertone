@@ -36,6 +36,8 @@ export const ICONS = {
   linhas: stroke('M4 7h16M4 12h10M4 17h7'),
   fechar: stroke('M6 6l12 12M18 6L6 18'),
   voz: strokeRound('M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3'),
+  // Música (M1): a nota do popup, no mesmo traço.
+  nota: strokeRound('M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'),
 } as const;
 
 export type IconName = keyof typeof ICONS;

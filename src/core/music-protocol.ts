@@ -1,0 +1,161 @@
+// Fronteira das mensagens da música (M1): popup ↔ background ↔ leitor. Funções puras, sem DOM e sem
+// `chrome` no topo: o background, o popup e o leitor importam este arquivo, e os testes também.
+// Toda mensagem é validada campo a campo e copiada (propriedade a mais não atravessa a fronteira).
+import type { MusicCommand, MusicMediaResult, MusicRequest, MusicSource, MusicStatus } from './types.ts';
+
+/** Teto do título da aba que atravessa as mensagens (é texto do site). */
+export const MAX_MUSIC_TITLE_CHARS = 1_000;
+/** O streamId do tabCapture é um token curto; isto só barra lixo. */
+export const MAX_STREAM_ID_CHARS = 512;
+const MAX_ORIGIN_CHARS = 2_048;
+
+// Textos que a pessoa vê.
+export const MUSIC_NO_READER = 'Abra um artigo no Undertone primeiro';
+export const MUSIC_BAD_TAB = 'Esta aba não pode ser usada como música.';
+export const MUSIC_CAPTURE_FAILED = 'O Chrome não deixou capturar o som desta aba.';
+export const MUSIC_READER_FAILED = 'O leitor não conseguiu receber o som desta aba.';
+export const MUSIC_FAILED = 'Não consegui falar com o Undertone. Tente de novo.';
+
+function isRecord(x: unknown): x is Record<string, unknown> {
+  return typeof x === 'object' && x !== null && !Array.isArray(x);
+}
+
+function isTabId(x: unknown): x is number {
+  return typeof x === 'number' && Number.isInteger(x) && x >= 0;
+}
+
+/** Origem http(s) de uma URL (`https://open.spotify.com`), ou null para qualquer outra coisa. */
+export function originOf(url: unknown): string | null {
+  if (typeof url !== 'string' || url === '' || url.length > 8_192) return null;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    return u.origin;
+  } catch {
+    return null;
+  }
+}
+
+/** A string já é uma origem http(s) normalizada (o que `originOf` devolveria para ela mesma). */
+export function isOrigin(x: unknown): x is string {
+  return typeof x === 'string' && x.length <= MAX_ORIGIN_CHARS && originOf(x) === x;
+}
+
+/** Padrão da permissão de host pedida para pausar a aba: `https://open.spotify.com/*`. */
+export function originPattern(origin: string): string {
+  return `${origin}/*`;
+}
+
+/** Nome do site para a tela: o host sem o `www.` (`open.spotify.com`, `youtube.com`, `localhost:8080`). */
+export function siteName(origin: string): string {
+  try {
+    return new URL(origin).host.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+function title(x: unknown): string {
+  return typeof x === 'string' ? x.slice(0, MAX_MUSIC_TITLE_CHARS) : '';
+}
+
+/** Popup ou leitor → background. Formato estranho: null. */
+export function parseMusicRequest(x: unknown): MusicRequest | null {
+  if (!isRecord(x)) return null;
+  switch (x.type) {
+    case 'music-status':
+    case 'music-disconnect':
+    case 'music-reader':
+      return { type: x.type };
+    case 'music-connect':
+      return isTabId(x.tabId) ? { type: 'music-connect', tabId: x.tabId } : null;
+    case 'music-media':
+      return x.action === 'pause' || x.action === 'resume' ? { type: 'music-media', action: x.action } : null;
+    case 'music-ended':
+      return isTabId(x.tabId) ? { type: 'music-ended', tabId: x.tabId } : null;
+    default:
+      return null;
+  }
+}
+
+/** Quem pode mandar cada pedido: o popup (página da extensão sem aba) ou o leitor (reader.html numa aba). */
+export function requestFrom(req: MusicRequest): 'popup' | 'reader' {
+  return req.type === 'music-status' || req.type === 'music-connect' || req.type === 'music-disconnect' ? 'popup' : 'reader';
+}
+
+/**
+ * O leitor: a própria extensão, numa aba, no quadro principal, na reader.html. Página de site (script
+ * injetado, iframe) ou outra página da extensão não passa.
+ */
+export function isReaderSender(sender: chrome.runtime.MessageSender, runtimeId: string, readerUrl: string): boolean {
+  if (!runtimeId || sender.id !== runtimeId) return false;
+  if (!sender.tab || !isTabId(sender.tab.id)) return false;
+  if (sender.frameId !== undefined && sender.frameId !== 0) return false;
+  return typeof sender.url === 'string' && sender.url.startsWith(readerUrl);
+}
+
+/** O background (service worker): a própria extensão, sem aba, da URL do background.js. */
+export function isBackgroundSender(sender: chrome.runtime.MessageSender, runtimeId: string, backgroundUrl: string): boolean {
+  if (!runtimeId || sender.id !== runtimeId) return false;
+  if (sender.tab !== undefined) return false;
+  return sender.url === backgroundUrl;
+}
+
+/** Background → leitor. Formato estranho: null. */
+export function parseMusicCommand(x: unknown): MusicCommand | null {
+  if (!isRecord(x) || !isTabId(x.readerTabId)) return null;
+  if (x.type === 'music-stop') {
+    return x.gone === true ? { type: 'music-stop', readerTabId: x.readerTabId, gone: true } : { type: 'music-stop', readerTabId: x.readerTabId };
+  }
+  if (x.type !== 'music-stream') return null;
+  const ok =
+    typeof x.streamId === 'string' && x.streamId !== '' && x.streamId.length <= MAX_STREAM_ID_CHARS &&
+    isTabId(x.tabId) && isOrigin(x.origin) && typeof x.title === 'string';
+  if (!ok) return null;
+  return {
+    type: 'music-stream',
+    readerTabId: x.readerTabId,
+    streamId: x.streamId as string,
+    tabId: x.tabId as number,
+    origin: x.origin as string,
+    title: title(x.title),
+  };
+}
+
+/** A aba conectada, validada (o que o background guarda e devolve no status). */
+export function parseMusicSource(x: unknown): MusicSource | null {
+  if (!isRecord(x) || !isTabId(x.tabId) || !isOrigin(x.origin) || typeof x.title !== 'string') return null;
+  return { tabId: x.tabId, origin: x.origin, title: title(x.title) };
+}
+
+/** Resposta do `music-status`. Formato estranho: sem leitor e sem música. */
+export function parseMusicStatus(x: unknown): MusicStatus {
+  if (!isRecord(x) || x.ok !== true) return { reader: false, music: null };
+  return { reader: x.reader === true, music: x.music == null ? null : parseMusicSource(x.music) };
+}
+
+/** Resposta do `music-media`. Formato estranho ou canal caído vira falha (a tela cai no plano B). */
+export function parseMediaResult(x: unknown): MusicMediaResult {
+  if (isRecord(x)) {
+    if (x.ok === true && typeof x.acted === 'boolean') return { ok: true, acted: x.acted };
+    if (x.ok === false && (x.reason === 'no-music' || x.reason === 'no-permission' || x.reason === 'failed')) {
+      return { ok: false, reason: x.reason };
+    }
+  }
+  return { ok: false, reason: 'failed' };
+}
+
+/**
+ * Quem foi o leitor usado por último, entre os que ainda estão abertos. `seen` guarda quando cada aba de
+ * leitor avisou que foi usada (`music-reader`); `alive` diz se a aba ainda é um leitor. Empate: a de id
+ * maior (a aberta depois). Nenhum: null.
+ */
+export function pickReader(seen: Record<string, number>, alive: (tabId: number) => boolean): number | null {
+  let best: { id: number; at: number } | null = null;
+  for (const [key, at] of Object.entries(seen)) {
+    const id = Number(key);
+    if (!isTabId(id) || typeof at !== 'number' || !Number.isFinite(at) || !alive(id)) continue;
+    if (!best || at > best.at || (at === best.at && id > best.id)) best = { id, at };
+  }
+  return best ? best.id : null;
+}

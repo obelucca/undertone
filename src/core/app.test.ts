@@ -9,6 +9,8 @@ import {
   wordInView, wordText, type KeyTarget,
   BROWSER_VOICES_GROUP, LOCAL_VOICES_GROUP, RETRY_LABEL, SOUND_NOTE_NEURAL, VOICE_LOADING_HINT, parseVoiceValue, soundNote,
   voiceHint, voiceValue, WAIT_NOTICE_MS, type ReaderNarrator,
+  MUSIC_CONNECTING, MUSIC_GONE_MS, MUSIC_GONE_TEXT, MUSIC_HELD, MUSIC_IDLE_TEXT, MUSIC_LABEL, MUSIC_MUTE_HINT, MUSIC_PLAYING,
+  musicSource,
 } from './app.ts';
 import { Narrator } from './narrator.ts';
 import { VoiceNarrator, fallbackNotice } from './voice-narrator.ts';
@@ -16,7 +18,8 @@ import { LINE_HEIGHT_RANGE, SIZE_RANGE, WIDTH_RANGE, flushPending, setStorage, t
 import { ISLAND_CLEARANCE_PX, ISLAND_VARS, READER_CSS } from './styles.ts';
 import { THEMES, THEME_IDS } from './themes.ts';
 import type {
-  Article, AudioOutApi, Block, BlockKind, NarratorEvents, ReadingModel, Sentence, VoiceSelection, VoiceStatus, Word,
+  Article, AudioOutApi, Block, BlockKind, MusicApi, MusicPausePath, MusicState, NarratorEvents, ReadingModel, Sentence,
+  VoiceSelection, VoiceStatus, Word,
 } from './types.ts';
 
 // ---------------------------------------------------------------- modelo feito à mão (independe do P1)
@@ -916,10 +919,10 @@ describe('ilhas no linkedom', () => {
     assert.equal(q('.ut-range-value').getAttribute('aria-hidden'), 'true', 'o valor não entra no nome do controle');
     assert.equal(size.hasAttribute('aria-label'), false, 'o nome vem do <label> que envolve o range');
     assert.equal(size.closest('label')?.querySelector('.ut-range-label')?.textContent, 'Tamanho do texto');
-    // aba Som: volume da voz e som ambiente, com ícone, nesta ordem
+    // aba Som: volume da voz, som ambiente e (no cartão da música, escondido sem música) o da música, com ícone
     const sound = [...root.querySelectorAll('#ut-panel-sound .ut-range-head')];
     assert.deepEqual(sound.map((h) => [h.querySelector('.ut-range-label')?.textContent, h.querySelector('.ut-range-value')?.textContent]),
-      [['Volume da voz', '100%'], ['Som ambiente', '57%']]);
+      [['Volume da voz', '100%'], ['Som ambiente', '57%'], ['Volume da música', '57%']]);
     for (const h of sound) assert.ok(h.querySelector('.ut-ico svg'), 'ícone pequeno no cabeçalho');
     assert.equal(q('.ut-sound-volume input').getAttribute('aria-valuetext'), '57%');
     assert.equal(q('.ut-sound-volume input').style.getPropertyValue('--fill'), '0.57');
@@ -1345,9 +1348,11 @@ describe('gaveta de ajustes no linkedom', () => {
     assert.equal(desc.textContent, 'Apaga os parágrafos fora da leitura');
     assert.ok(desc.classList.contains('ut-sr'));
 
-    // Som: seções uma embaixo da outra, todas .ut-group (a próxima entra no fim): som de fundo, voz, volumes e nota.
+    // Som: seções uma embaixo da outra, todas .ut-group (a próxima entra no fim): som de fundo, voz, volumes e
+    // nota, e a música (M1).
     const sections = [...q('#ut-panel-sound').children] as HTMLElement[];
-    assert.equal(sections.length, 3);
+    assert.equal(sections.length, 4);
+    assert.ok(sections[3].querySelector('#ut-sec-music'));
     assert.ok(sections.every((c) => c.classList.contains('ut-group')));
     assert.ok(sections[0].querySelector('.ut-sounds'));
     assert.ok(sections[1].querySelector('#ut-voice'));
@@ -2933,5 +2938,357 @@ describe('voz neural na aba Som (N4)', () => {
     assert.match(css, /@keyframes ut-wait/);
     const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion:reduce)'));
     assert.match(reduced, /\.ut-play\[aria-busy="true"\]::before\{animation:none/);
+  });
+});
+
+// ---------------------------------------------------------------- música (M1)
+
+/** MusicApi falsa: o teste emite os estados e lê as chamadas; a pausa devolve o caminho que o teste mandar. */
+class FakeMusic implements MusicApi {
+  state: MusicState = { state: 'idle', title: '', origin: '' };
+  readonly log: string[] = [];
+  readonly volumes: number[] = [];
+  readonly ducks: boolean[] = [];
+  pausePath: MusicPausePath = 'tab';
+  private listeners = new Set<(s: MusicState) => void>();
+  onState(l: (s: MusicState) => void) { this.listeners.add(l); return () => void this.listeners.delete(l); }
+  emit(s: MusicState) { this.state = s; for (const l of [...this.listeners]) l(s); }
+  connectTo(origin = 'https://open.spotify.com', title = 'Lo-fi para ler') {
+    this.emit({ state: 'connecting', title, origin });
+    this.emit({ state: 'connected', title, origin });
+  }
+  connect() { return Promise.resolve(true); }
+  setVolume(v: number) { this.volumes.push(v); }
+  setDucked(d: boolean) { this.ducks.push(d); }
+  pause() { this.log.push('pause'); return Promise.resolve(this.pausePath); }
+  resume() { this.log.push('resume'); return Promise.resolve<MusicPausePath>('tab'); }
+  disconnect() { this.log.push('disconnect'); this.emit({ state: 'idle', title: '', origin: '' }); }
+  destroy() { this.log.push('destroy'); }
+  listening() { return this.listeners.size; }
+}
+
+describe('música: funções puras (M1)', () => {
+  test('o botão do som da ilha soma a música: "Chuva + Música", ou só "Música"', () => {
+    assert.equal(soundShort(null, {}, true), MUSIC_LABEL);
+    assert.equal(soundShort('chuva', {}, true), 'Chuva + Música');
+    assert.equal(soundShort('vento', { vento: 'error' }, true), 'Vento indisponível + Música');
+    assert.equal(soundSummary(null, {}, true), 'Música');
+    assert.equal(soundSummary('chuva', {}, true), 'Chuva + Música');
+    assert.equal(soundShort(null), 'Sem som', 'sem música, o de antes');
+  });
+
+  test('a fonte numa linha: a origem sem protocolo (sem www.) e o título, se não repetir o site', () => {
+    assert.deepEqual(musicSource({ origin: 'https://open.spotify.com', title: ' Lo-fi ' }), { site: 'open.spotify.com', title: 'Lo-fi' });
+    assert.deepEqual(musicSource({ origin: 'https://www.youtube.com', title: '' }), { site: 'youtube.com', title: '' });
+    assert.deepEqual(musicSource({ origin: 'http://localhost:8768', title: 'localhost:8768' }), { site: 'localhost:8768', title: '' });
+  });
+});
+
+describe('música na aba Som (M1)', () => {
+  async function mount(opts: { settings?: Record<string, unknown>; music?: FakeMusic | null } = {}) {
+    await flushPending();
+    saved.delete('settings');
+    saved.delete('positions');
+    if (opts.settings) saved.set('settings', opts.settings);
+    const log: string[] = [];
+    const out: AudioOutApi = {
+      ensure() { throw new Error('sem Web Audio no Node'); },
+      context: null,
+      ambientIn: null,
+      voiceIn: null,
+      destroy() {},
+    };
+    const music = opts.music === undefined ? new FakeMusic() : opts.music;
+    const made: FakeVoice[] = [];
+    const host = dom.document.createElement('div');
+    dom.document.body.appendChild(host);
+    const handle = await mountReader(host, article(['One two three four.', 'Five six seven.']), {
+      audioOut: out,
+      ...(music ? { music } : {}),
+      createNarrator: (_m, events, selection, o) => {
+        const f = new FakeVoice(log, events, selection, o, { state: 'ready', voice: 'kitten-bella' });
+        made.push(f);
+        return f;
+      },
+    });
+    const q = (sel: string) => host.querySelector(sel) as HTMLElement;
+    const section = () => q('[aria-labelledby=ut-sec-music]');
+    return {
+      host, q, section, music: music as FakeMusic, voice: made[0] as FakeVoice, handle,
+      async done() {
+        handle.destroy();
+        host.remove();
+        await flushPending();
+        saved.delete('settings');
+        saved.delete('positions');
+      },
+    };
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const visible = (node: HTMLElement) => !node.hidden;
+
+  test('é a última seção da aba Som, com o rótulo MÚSICA; sem música, o texto de como conectar e nenhum volume', async () => {
+    const m = await mount();
+    const panel = m.q('#ut-panel-sound');
+    assert.equal(panel.lastElementChild, m.section(), 'no fim da pilha de .ut-group');
+    assert.ok(m.section().classList.contains('ut-group'));
+    assert.equal(m.q('#ut-sec-music').textContent, 'Música', 'o CSS põe em caixa alta');
+    assert.equal(visible(m.q('.ut-music-text')), true);
+    assert.equal(m.q('.ut-music-text').textContent, MUSIC_IDLE_TEXT);
+    assert.equal(m.q('.ut-music').hidden, true, 'o cartão (com o volume e o Desconectar) não aparece');
+    assert.equal(m.music.listening(), 1);
+    await m.done();
+    assert.equal(m.music.listening(), 0, 'destroy cancela a assinatura');
+    assert.deepEqual(m.music.log, [], 'a Music é do reader-page: a tela não a destrói');
+  });
+
+  test('sem deps.music a seção mostra o texto de como conectar e nada quebra', async () => {
+    const m = await mount({ music: null });
+    assert.equal(m.q('.ut-music-text').textContent, MUSIC_IDLE_TEXT);
+    click(m.q('.ut-play'));
+    click(m.q('.ut-play'));
+    await m.done();
+  });
+
+  test('conectada: site, título, estado, o volume no mesmo componente dos outros e o Desconectar', async () => {
+    const m = await mount({ settings: { musicVolume: 40 } });
+    assert.deepEqual(m.music.volumes, [40], 'o volume salvo chega à Music na montagem');
+    m.music.emit({ state: 'connecting', title: 'Lo-fi para ler', origin: 'https://open.spotify.com' });
+    assert.equal(m.q('.ut-music').hidden, false);
+    assert.equal(m.q('.ut-music-state').textContent, MUSIC_CONNECTING);
+    m.music.emit({ state: 'connected', title: 'Lo-fi para ler', origin: 'https://open.spotify.com' });
+    assert.equal(m.q('.ut-music-text').hidden, true);
+    assert.equal(m.q('.ut-music-site').textContent, 'open.spotify.com');
+    assert.equal(m.q('.ut-music-title').textContent, 'Lo-fi para ler');
+    assert.equal(m.q('.ut-music-state').textContent, MUSIC_PLAYING);
+    const range = m.q('.ut-music .ut-music-volume');
+    assert.ok(range.classList.contains('ut-range'), 'o mesmo componente de "Volume da voz" e "Som ambiente"');
+    assert.equal(m.q('.ut-music-volume .ut-range-value').textContent, '40%');
+    assert.equal(m.q('.ut-music-off').textContent, 'Desconectar');
+    await m.done();
+  });
+
+  test('o volume chama setVolume e grava musicVolume', async () => {
+    const m = await mount();
+    m.music.connectTo();
+    const i = m.q('.ut-music-volume input') as HTMLInputElement;
+    i.value = '72';
+    i.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    assert.equal(m.music.volumes.at(-1), 72);
+    await flushPending();
+    assert.equal((saved.get('settings') as { musicVolume: number }).musicVolume, 72);
+    await m.done();
+  });
+
+  test('Desconectar desconecta e volta ao texto de como conectar', async () => {
+    const m = await mount();
+    m.music.connectTo();
+    click(m.q('.ut-music-off'));
+    assert.deepEqual(m.music.log, ['disconnect']);
+    assert.equal(m.q('.ut-music').hidden, true);
+    assert.equal(m.q('.ut-music-text').textContent, MUSIC_IDLE_TEXT);
+    await m.done();
+  });
+
+  test('fechada com a aba Som aberta: o aviso uma vez, e o texto que volta ao de como conectar em 6 s', async (t: TestContext) => {
+    const m = await mount();
+    m.music.connectTo();
+    click(m.q('.ut-soundbtn')); // aba Som aberta
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    m.music.emit({ state: 'disconnected', title: 'Lo-fi para ler', origin: 'https://open.spotify.com' });
+    assert.equal(m.q('.ut-notice').textContent, MUSIC_GONE_TEXT, 'pelo role=status também');
+    assert.equal(m.q('.ut-music').hidden, true);
+    assert.equal(m.q('.ut-music-text').textContent, MUSIC_GONE_TEXT);
+    t.mock.timers.tick(MUSIC_GONE_MS - 1);
+    assert.equal(m.q('.ut-music-text').textContent, MUSIC_GONE_TEXT);
+    t.mock.timers.tick(1);
+    assert.equal(m.q('.ut-music-text').textContent, MUSIC_IDLE_TEXT);
+    t.mock.timers.reset();
+    await m.done();
+  });
+
+  test('fechada com a gaveta fechada: o aviso; na abertura da aba Som o texto aparece e só então conta os 6 s', async (t: TestContext) => {
+    const m = await mount();
+    m.music.connectTo();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    m.music.emit({ state: 'disconnected', title: '', origin: 'https://open.spotify.com' });
+    assert.equal(m.q('.ut-notice').textContent, MUSIC_GONE_TEXT);
+    t.mock.timers.tick(MUSIC_GONE_MS * 3);
+    click(m.q('.ut-soundbtn')); // abre a gaveta na aba Som: ainda não tinha sido visto
+    assert.equal(m.q('.ut-music-text').textContent, MUSIC_GONE_TEXT);
+    click(m.q('.ut-soundbtn')); // fecha
+    click(m.q('.ut-soundbtn')); // reabre: já foi visto, sai
+    assert.equal(m.q('.ut-music-text').textContent, MUSIC_IDLE_TEXT);
+    t.mock.timers.reset();
+    await m.done();
+  });
+
+  test('a Music já vem "fechada" na montagem: sem aviso, e a aba Som mostra e arma os 6 s', async (t: TestContext) => {
+    const music = new FakeMusic();
+    music.state = { state: 'disconnected', title: 'x', origin: 'https://open.spotify.com' };
+    const m = await mount({ music });
+    assert.notEqual(m.q('.ut-notice').textContent, MUSIC_GONE_TEXT);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    click(m.q('.ut-soundbtn'));
+    assert.equal(m.q('.ut-music-text').textContent, MUSIC_GONE_TEXT);
+    t.mock.timers.tick(MUSIC_GONE_MS);
+    assert.equal(m.q('.ut-music-text').textContent, MUSIC_IDLE_TEXT);
+    t.mock.timers.reset();
+    await m.done();
+  });
+
+  test('o cartão some por estado de fora com o foco nele: o foco vai para a aba Som', async () => {
+    const m = await mount();
+    m.music.connectTo();
+    click(m.q('.ut-soundbtn'));
+    const off = m.q('.ut-music-off');
+    let focused: Element | null = off;
+    const sound = m.q('#ut-sound-title');
+    const doc = m.host.ownerDocument as unknown as { activeElement: Element | null };
+    const desc = Object.getOwnPropertyDescriptor(doc, 'activeElement');
+    Object.defineProperty(doc, 'activeElement', { configurable: true, get: () => focused });
+    const oldFocus = (sound as unknown as { focus?: () => void }).focus;
+    (sound as unknown as { focus: () => void }).focus = () => { focused = sound; };
+    try {
+      m.music.emit({ state: 'disconnected', title: '', origin: 'https://open.spotify.com' });
+      assert.equal(focused, sound);
+    } finally {
+      if (desc) Object.defineProperty(doc, 'activeElement', desc);
+      else delete (doc as { activeElement?: unknown }).activeElement;
+      (sound as unknown as { focus?: () => void }).focus = oldFocus;
+    }
+    await m.done();
+  });
+
+  test('detalhes: o title só na fonte, o Desconectar com nome completo', async () => {
+    const m = await mount();
+    m.music.connectTo('https://open.spotify.com', 'Lo-fi para ler');
+    assert.equal(m.q('.ut-music-src').getAttribute('title'), 'open.spotify.com — Lo-fi para ler');
+    assert.equal(m.q('.ut-music').hasAttribute('title'), false);
+    assert.equal(m.q('.ut-music-off').getAttribute('aria-label'), 'Desconectar a música');
+    await m.done();
+  });
+
+  test('erro: a mensagem legível', async () => {
+    const m = await mount();
+    m.music.emit({ state: 'error', title: '', origin: '', message: 'Não consegui capturar o som dessa aba.' });
+    assert.equal(m.q('.ut-music-text').textContent, 'Não consegui capturar o som dessa aba.');
+    assert.equal(m.q('.ut-music').hidden, true);
+    await m.done();
+  });
+
+  test('o botão do som da ilha: "Música" sozinha, "Chuva + Música" com um som', async () => {
+    const m = await mount();
+    m.music.connectTo();
+    assert.equal(m.q('.ut-soundbtn-text').textContent, 'Música');
+    assert.equal(m.q('.ut-soundbtn').getAttribute('aria-label'), 'Som de fundo: Música');
+    assert.ok(m.q('.ut-soundbtn').classList.contains('on'));
+    click(m.q('.ut-sound-toggle[data-id=chuva]'));
+    assert.equal(m.q('.ut-soundbtn-text').textContent, 'Chuva + Música');
+    m.music.disconnect();
+    assert.equal(m.q('.ut-soundbtn-text').textContent, 'Chuva');
+    await m.done();
+  });
+
+  test('a pausa e a retomada seguem as transições do onPlayState; o estado do cartão acompanha', async () => {
+    const m = await mount();
+    m.music.connectTo();
+    click(m.q('.ut-play'));
+    assert.deepEqual(m.music.log, [], 'tocar com a música já tocando: nada');
+    click(m.q('.ut-play'));
+    assert.deepEqual(m.music.log, ['pause']);
+    assert.equal(m.q('.ut-music-state').textContent, MUSIC_HELD);
+    m.voice.events.onPlayState(false); // repetido: não é transição
+    assert.deepEqual(m.music.log, ['pause']);
+    click(m.q('.ut-play'));
+    assert.deepEqual(m.music.log, ['pause', 'resume']);
+    assert.equal(m.q('.ut-music-state').textContent, MUSIC_PLAYING);
+    m.voice.events.onWaiting?.(true); // esperar a voz não pausa
+    m.voice.events.onWaiting?.(false);
+    assert.deepEqual(m.music.log, ['pause', 'resume']);
+    await m.done();
+  });
+
+  test('conectar com a leitura parada não pausa a música', async () => {
+    const m = await mount();
+    click(m.q('.ut-play'));
+    click(m.q('.ut-play')); // leitura parada (a pausa antes de conectar também não segura a conexão nova)
+    m.music.log.length = 0;
+    m.music.connectTo();
+    await tick();
+    assert.deepEqual(m.music.log, []);
+    assert.equal(m.q('.ut-music-state').textContent, MUSIC_PLAYING);
+    click(m.q('.ut-play'));
+    click(m.q('.ut-play'));
+    assert.deepEqual(m.music.log, ['pause'], 'a próxima transição para parado pausa');
+    await m.done();
+  });
+
+  test('o fim do artigo pausa como uma pausa', async () => {
+    const m = await mount();
+    m.music.connectTo();
+    click(m.q('.ut-play'));
+    m.voice.events.onEnd();
+    assert.deepEqual(m.music.log, ['pause']);
+    m.voice.events.onPlayState(false); // o narrador para depois do fim: já está segura
+    assert.deepEqual(m.music.log, ['pause']);
+    await m.done();
+  });
+
+  test('pausa que só zerou o som (plano B): o aviso uma vez por conexão', async () => {
+    const music = new FakeMusic();
+    music.pausePath = 'mute';
+    const m = await mount({ music });
+    music.connectTo();
+    click(m.q('.ut-play'));
+    click(m.q('.ut-play'));
+    await tick();
+    assert.equal(m.q('.ut-notice').textContent, MUSIC_MUTE_HINT);
+    m.q('.ut-notice').textContent = '';
+    click(m.q('.ut-play'));
+    click(m.q('.ut-play'));
+    await tick();
+    assert.notEqual(m.q('.ut-notice').textContent, MUSIC_MUTE_HINT, 'a segunda pausa não repete');
+    music.connectTo('https://music.youtube.com', 'Outra');
+    click(m.q('.ut-play'));
+    click(m.q('.ut-play'));
+    await tick();
+    assert.equal(m.q('.ut-notice').textContent, MUSIC_MUTE_HINT, 'conexão nova: avisa de novo');
+    await m.done();
+  });
+
+  test('pausa na aba: sem aviso', async () => {
+    const m = await mount();
+    m.music.connectTo();
+    click(m.q('.ut-play'));
+    click(m.q('.ut-play'));
+    await tick();
+    assert.notEqual(m.q('.ut-notice').textContent, MUSIC_MUTE_HINT);
+    await m.done();
+  });
+
+  test('setDucked com a mesma condição do ambiente: tocando, fora da espera e com a voz acima de 0', async () => {
+    const ambient: boolean[] = [];
+    const undo = spyOn(Ambience.prototype, 'duck', (_o, _s, args) => void ambient.push(args[0] as boolean));
+    try {
+      const m = await mount();
+      m.music.connectTo();
+      m.music.ducks.length = 0;
+      ambient.length = 0;
+      click(m.q('.ut-play'));
+      m.voice.events.onWaiting?.(true);
+      m.voice.events.onWaiting?.(false);
+      const i = m.q('.ut-voice-volume input') as HTMLInputElement;
+      i.value = '0';
+      i.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      click(m.q('.ut-play'));
+      assert.ok(m.music.ducks.length >= 4);
+      assert.deepEqual(m.music.ducks, ambient, 'cada chamada igual à do ambiente');
+      assert.deepEqual(m.music.ducks.slice(0, 3), [true, false, true]);
+      assert.equal(m.music.ducks.at(-1), false);
+      await m.done();
+    } finally {
+      undo();
+    }
   });
 });

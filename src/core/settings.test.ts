@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import {
-  DEFAULT_SETTINGS, DEFAULT_SOUND_VOLUME, legacySoundVolume, MAX_POSITIONS, MAX_POSITION_URL_CHARS, POSITIONS_KEY, RATES, flushPending, loadPosition, loadSettings,
+  DEFAULT_MUSIC_VOLUME, DEFAULT_SETTINGS, DEFAULT_SOUND_VOLUME, legacySoundVolume, MAX_POSITIONS, MAX_POSITION_URL_CHARS, POSITIONS_KEY, RATES, flushPending, loadPosition, loadSettings,
   mergeSettings, nearestRate, positionKey, saveDrawer, savePosition, saveSettings, setStorage, type StorageLike,
 } from './settings.ts';
 
@@ -45,7 +45,7 @@ describe('mergeSettings', () => {
     const s = mergeSettings(undefined);
     assert.deepEqual(s, {
       theme: 'sepia', font: 'literata', size: 22, lineHeight: 1.7, width: 720, focus: true, rate: 0.9,
-      voice: 'kitten-bella', browserVoiceURI: null, voiceVolume: 100, sound: null, soundVolume: 57, drawer: null,
+      voice: 'kitten-bella', browserVoiceURI: null, voiceVolume: 100, sound: null, soundVolume: 57, musicVolume: 57, drawer: null,
     });
     assert.deepEqual(mergeSettings(null), s);
     assert.deepEqual(mergeSettings('lixo'), s);
@@ -201,6 +201,27 @@ describe('mergeSettings', () => {
     assert.equal(s.voiceVolume, 100);
     for (const k of ['voiceURI', 'layers', 'ambientVolume']) assert.equal(k in s, false, k);
     assert.deepEqual(mergeSettings(s), s);
+  });
+
+  test('música (M1): preferência de antes da música ganha o volume padrão, o do som ambiente', () => {
+    assert.equal(DEFAULT_MUSIC_VOLUME, DEFAULT_SOUND_VOLUME);
+    const velha = { theme: 'noite', sound: 'chuva', soundVolume: 80, voiceVolume: 60 };
+    const s = mergeSettings(velha);
+    assert.equal(s.musicVolume, DEFAULT_MUSIC_VOLUME, 'não herda o soundVolume salvo, que é de outro controle');
+    assert.equal(s.soundVolume, 80);
+    assert.equal(s.theme, 'noite');
+    assert.deepEqual(mergeSettings(s), s, 'mesclar de novo não muda nada');
+  });
+
+  test('música (M1): salvo volta como foi; inválido cai no padrão; fora da faixa entra nela, inteiro', () => {
+    assert.equal(mergeSettings({ musicVolume: 35 }).musicVolume, 35);
+    assert.equal(mergeSettings({ musicVolume: 0 }).musicVolume, 0);
+    assert.equal(mergeSettings({ musicVolume: 140 }).musicVolume, 100);
+    assert.equal(mergeSettings({ musicVolume: -3 }).musicVolume, 0);
+    assert.equal(mergeSettings({ musicVolume: 41.6 }).musicVolume, 42);
+    for (const bad of ['50', null, Number.NaN, Infinity, {}, true]) {
+      assert.equal(mergeSettings({ musicVolume: bad }).musicVolume, DEFAULT_MUSIC_VOLUME, String(bad));
+    }
   });
 
   test('gaveta: a aba salva volta; fechada, ausente ou lixo ficam fechadas', () => {

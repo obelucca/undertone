@@ -2,22 +2,34 @@
 // comando só. Desde a F7 não há modo sobre a página: sem web_accessible_resources nem "listen-here".
 // Desde a voz neural (0.2.0): páginas isoladas (COOP/COEP, para o SharedArrayBuffer do ORT com threads),
 // WASM permitido sem abrir eval, Worker só do pacote e nenhuma rede além do próprio pacote.
+// Desde a música (M1): `tabCapture` para capturar o som da aba da música, e a permissão de host como
+// OPCIONAL (pedida site a site, no clique de conectar) só para pausar e retomar a mídia naquela aba.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const manifest = JSON.parse(readFileSync(new URL('../static/manifest.json', import.meta.url), 'utf8')) as Record<string, unknown>;
 
-test('permissões: exatamente activeTab, scripting e storage; sem host_permissions', () => {
-  assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage']);
+test('permissões: exatamente activeTab, scripting, storage e tabCapture; sem host_permissions fixas', () => {
+  assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage', 'tabCapture']);
   assert.equal('host_permissions' in manifest, false);
   assert.equal('optional_permissions' in manifest, false);
-  assert.equal('optional_host_permissions' in manifest, false);
+});
+
+test('host só opcional, http(s), pedido site a site no clique de conectar a música', () => {
+  assert.deepEqual(manifest.optional_host_permissions, ['https://*/*', 'http://*/*']);
+  const perms = manifest.permissions as string[];
+  assert.equal(perms.some((p) => p.includes('://') || p === '<all_urls>'), false, 'host não entra nas permissões fixas');
 });
 
 test('nenhum recurso exposto a páginas web e nenhum content script fixo', () => {
   assert.equal('web_accessible_resources' in manifest, false);
   assert.equal('content_scripts' in manifest, false);
+  assert.equal('externally_connectable' in manifest, false, 'nenhuma página nem extensão de fora fala com a nossa');
+});
+
+test('Chrome 116 no mínimo: o getMediaStreamId com consumerTabId vindo do service worker (M1)', () => {
+  assert.equal(manifest.minimum_chrome_version, '116');
 });
 
 test('comandos: só open-reader (Alt+Shift+U)', () => {

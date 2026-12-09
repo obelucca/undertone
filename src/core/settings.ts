@@ -35,6 +35,8 @@ export function legacySoundVolume(layer: number, ambient: number): number {
  */
 export const DEFAULT_SOUND_VOLUME = legacySoundVolume(LEGACY_LAYER_VOLUME, LEGACY_AMBIENT_VOLUME);
 export const DEFAULT_VOICE_VOLUME = 100;
+/** Padrão da música (M1): o mesmo do som ambiente, que tem a mesma curva e o mesmo teto. */
+export const DEFAULT_MUSIC_VOLUME = DEFAULT_SOUND_VOLUME;
 
 export const DEFAULT_SETTINGS: Settings = Object.freeze({
   theme: 'sepia',
@@ -49,6 +51,7 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   voiceVolume: DEFAULT_VOICE_VOLUME,
   sound: null,
   soundVolume: DEFAULT_SOUND_VOLUME,
+  musicVolume: DEFAULT_MUSIC_VOLUME,
   drawer: null,
 }) as Settings;
 
@@ -117,6 +120,9 @@ function mergeSound(s: Record<string, unknown>): { sound: SoundId | null; soundV
  * `browserVoiceURI` salvo tem precedência sobre o `voiceURI` velho. A chave `voiceURI` não sai daqui, então
  * some na próxima gravação.
  *
+ * Música (M1): `musicVolume` ausente (preferência de antes da música) ou inválido entra com o padrão, que é o
+ * do som ambiente; não herda o `soundVolume` salvo, que é de outro controle.
+ *
  * Gaveta: `drawer` é 'look', 'sound' ou null (fechada); qualquer outra coisa, ou nada salvo, é fechada.
  */
 export function mergeSettings(saved: unknown): Settings {
@@ -134,6 +140,7 @@ export function mergeSettings(saved: unknown): Settings {
     browserVoiceURI: uri(s.browserVoiceURI) ?? uri(s.voiceURI) ?? d.browserVoiceURI,
     voiceVolume: Math.round(num(s.voiceVolume, d.voiceVolume, 0, 100)),
     ...mergeSound(s),
+    musicVolume: Math.round(num(s.musicVolume, d.musicVolume, 0, 100)),
     drawer: DRAWER_TABS.includes(s.drawer as DrawerTab) ? (s.drawer as DrawerTab) : d.drawer,
   };
 }
