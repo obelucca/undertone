@@ -48,6 +48,16 @@ const music = new MusicHost({
     const [first] = await chrome.scripting.executeScript({ target: { tabId }, func, args: [origin] });
     return first?.result ?? null;
   },
+  // O controle do player (M3): o gancho do mediaSession no mundo da página e o resto no isolado (tab-control.ts).
+  runScript: async (tabId, world, func, args) => {
+    const [first] = await chrome.scripting.executeScript({
+      target: { tabId },
+      world,
+      func: func as (...a: unknown[]) => unknown,
+      args,
+    } as chrome.scripting.ScriptInjection<unknown[], unknown>);
+    return first?.result ?? null;
+  },
   now: () => Date.now(),
 });
 

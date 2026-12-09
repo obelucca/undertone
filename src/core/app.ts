@@ -19,7 +19,7 @@ import type { SoundStatus } from './sounds.ts';
 import { ISLAND_CLEARANCE_PX, READER_CSS } from './styles.ts';
 import { FONTS, FONT_IDS, THEMES, THEME_IDS, THEME_VARS } from './themes.ts';
 import type {
-  Article, AudioOutApi, DrawerTab, MusicApi, MusicState, NarratorApi, NarratorEvents, NeuralVoiceId, ReadingModel, Settings,
+  Article, AudioOutApi, DrawerTab, MusicApi, MusicControlAction, MusicControlResult, MusicNowPlaying, MusicState, NarratorApi, NarratorEvents, NeuralVoiceId, ReadingModel, Settings,
   SoundId, VoiceChoice, VoiceSelection, VoiceStatus,
 } from './types.ts';
 import { VOICE_NAMES, VoiceNarrator, fallbackNotice } from './voice-narrator.ts';
@@ -194,6 +194,41 @@ export const MUSIC_HELD = 'pausada com a leitura';
 export const MUSIC_CONNECTING = 'conectando…';
 /** Quanto o "foi fechada ou mudou de site" fica antes de voltar ao texto de como conectar. */
 export const MUSIC_GONE_MS = 6000;
+/** A música parada pela pessoa (o ⏯ daqui ou a pausa na própria aba): o play da leitura não a retoma (M3). */
+export const MUSIC_PAUSED = 'pausada';
+/** O controle não chegou ao player: sem a permissão do site, ou o site não deixa. */
+export const MUSIC_CONTROL_UNSUPPORTED = 'Não consigo controlar a música nesse site.';
+export const MUSIC_CONTROL_FAILED = 'Não consegui falar com a aba da música. Tente de novo.';
+
+/** Os botões do controle da música (M3), na ilha e no cartão: o nome acessível de cada um. */
+export const MUSIC_BUTTON_LABELS = {
+  previous: 'Música anterior',
+  play: 'Tocar música',
+  pause: 'Pausar música',
+  next: 'Próxima música',
+} as const;
+
+/**
+ * A linha "título · artista" do que toca, sem o "♪" (que é ícone). Sem título nem artista, o site; sem nada,
+ * "Música". O texto vem do site e só vai para textContent.
+ */
+export function nowPlayingText(now: Pick<MusicNowPlaying, 'title' | 'artist'> | null, site = ''): string {
+  const parts = [now?.title ?? '', now?.artist ?? ''].map((x) => x.trim()).filter(Boolean);
+  return parts.join(' · ') || site || MUSIC_LABEL;
+}
+
+/** O ⏯ diz o que vai fazer: tocando (ou sem saber) pausa; parada toca. */
+export function playPauseAction(now: Pick<MusicNowPlaying, 'playing'> | null): 'play' | 'pause' {
+  return now?.playing === false ? 'play' : 'pause';
+}
+
+/** O estado da música no cartão: conectando, pausada com a leitura, pausada (pela pessoa) ou tocando. */
+export function musicStateText(state: MusicState['state'], now: Pick<MusicNowPlaying, 'playing' | 'hold'> | null, heldByReading: boolean): string {
+  if (state === 'connecting') return MUSIC_CONNECTING;
+  if (now ? now.hold === 'reading' : heldByReading) return MUSIC_HELD;
+  if (now && (now.hold === 'person' || now.playing === false)) return MUSIC_PAUSED;
+  return MUSIC_PLAYING;
+}
 
 /** A fonte da música numa linha: o site (origem sem protocolo) e, se houver, o título da aba. */
 export function musicSource(state: Pick<MusicState, 'origin' | 'title'>): { site: string; title: string } {
@@ -450,6 +485,14 @@ export function createHighlighter(
 // ---------------------------------------------------------------- montagem
 
 type PopId = 'progress' | 'rate';
+
+/** Os três botões do controle da música (M3) num lugar (cartão ou ilha). */
+interface MusicButtons {
+  prev: HTMLButtonElement;
+  toggle: HTMLButtonElement;
+  toggleIcon: HTMLSpanElement;
+  next: HTMLButtonElement;
+}
 
 /** Põe o CSS do leitor no document: adoptedStyleSheets, com <style> de reserva. */
 function installStyles(doc: Document): () => void {
@@ -764,6 +807,24 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   const musicStateEl = el(doc, 'span', { class: 'ut-music-state' });
   const musicSrcEl = el(doc, 'span', { class: 'ut-music-src' }, musicSiteEl, musicTitleEl);
   const musicOffBtn = el(doc, 'button', { type: 'button', class: 'ut-music-off', 'aria-label': 'Desconectar a música' }, 'Desconectar');
+  // Controle da música (M3): ⏮ ⏯ ⏭, aqui no cartão e na ilha da música, com os mesmos nomes acessíveis. O ⏯
+  // troca o rótulo ("Tocar música" / "Pausar música") e o ícone; ⏮ e ⏭ ficam aria-disabled quando o player não
+  // deixa (continuam no Tab, para o foco não sumir quando o player muda).
+  const musicButtons = (cls: string): MusicButtons => {
+    const mk = (name: IconName, label: string, extra: string): [HTMLButtonElement, HTMLSpanElement] => {
+      const ic = icon(doc, name);
+      return [el(doc, 'button', { type: 'button', class: `${cls} ${extra}`, 'aria-label': label, title: label }, ic), ic];
+    };
+    const [prev] = mk('voltarFrase', MUSIC_BUTTON_LABELS.previous, 'ut-m-prev');
+    const [toggle, toggleIcon] = mk('pausa', MUSIC_BUTTON_LABELS.pause, 'ut-m-toggle');
+    const [next] = mk('proximaFrase', MUSIC_BUTTON_LABELS.next, 'ut-m-next');
+    return { prev, toggle, toggleIcon, next };
+  };
+  const cardMusicBtns = musicButtons('ut-music-btn');
+  const musicNowText = el(doc, 'span', { class: 'ut-music-track' });
+  const musicNowEl = el(doc, 'div', { class: 'ut-music-now', hidden: true }, icon(doc, 'nota'), musicNowText);
+  const musicControls = el(doc, 'div', { class: 'ut-music-controls', role: 'group', 'aria-label': 'Controles da música', hidden: true },
+    cardMusicBtns.prev, cardMusicBtns.toggle, cardMusicBtns.next);
   musicOffBtn.addEventListener('click', () => {
     // O botão some com o estado novo: o foco vai para a aba Som, que fica.
     const hadFocus = activeElement() === musicOffBtn;
@@ -773,6 +834,8 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   const musicCard = el(doc, 'div', { class: 'ut-card ut-music', hidden: true },
     el(doc, 'div', { class: 'ut-music-head' },
       musicSrcEl, musicStateEl),
+    musicNowEl,
+    musicControls,
     musicVolumeRange.label,
     el(doc, 'div', { class: 'ut-music-actions' }, musicOffBtn));
   const musicText = el(doc, 'p', { class: 'ut-note ut-music-text' }, MUSIC_IDLE_TEXT);
@@ -894,7 +957,18 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   const rightWrap = el(doc, 'div', { class: 'ut-isl-wrap ut-isl-wrap-right' },
     ratePop, el(doc, 'div', { class: 'ut-island ut-isl-right' }, rateBtn, soundBtn, lookBtn));
 
-  const dock = el(doc, 'footer', { class: 'ut-dock' }, noticeEl, leftWrap, transport, rightWrap);
+  // Ilha da música (M3), só com música conectada: "♪ título · artista" e ⏮ ⏯ ⏭. Em janela larga fica à direita
+  // da ilha da direita (fora da coluna do texto); mais estreita, numa linha abaixo das três, centralizada (CSS).
+  // Compacta junto com as laterais, e o Espaço e as setas nos botões dela não são da leitura.
+  const islMusicBtns = musicButtons('ut-mbtn');
+  const islMusicText = el(doc, 'span', { class: 'ut-isl-music-text' });
+  const islMusicNow = el(doc, 'span', { class: 'ut-isl-music-now' }, icon(doc, 'nota'), islMusicText);
+  const musicIsland = el(doc, 'div', { class: 'ut-island ut-isl-music', role: 'group', 'aria-label': 'Música' },
+    islMusicNow, islMusicBtns.prev, islMusicBtns.toggle, islMusicBtns.next);
+  const musicWrap = el(doc, 'div', { class: 'ut-isl-wrap ut-isl-wrap-music', hidden: true }, musicIsland);
+  const dockRight = el(doc, 'div', { class: 'ut-dock-right' }, rightWrap, musicWrap);
+
+  const dock = el(doc, 'footer', { class: 'ut-dock' }, noticeEl, leftWrap, transport, dockRight);
 
   root.append(header, body, dock);
 
@@ -958,6 +1032,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   const ambience = new Ambience({ onStatus: (id, status) => showSoundStatus(id, status), out });
   music?.setVolume(settings.musicVolume);
   const offMusic = music?.onState(onMusicState) ?? null;
+  const offNowPlaying = music?.onNowPlaying(onNowPlaying) ?? null;
   ambience.setVolume(settings.soundVolume);
   ambience.setSound(settings.sound);
 
@@ -1122,14 +1197,80 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       const src = musicSource(musicState);
       musicSiteEl.textContent = src.site;
       musicTitleEl.textContent = src.title;
-      musicTitleEl.hidden = src.title === '';
+      // Conectada, o título vai na linha "♪ título · artista" embaixo (a da faixa, ou o da aba sem ela).
+      musicTitleEl.hidden = src.title === '' || st === 'connected';
       musicSrcEl.setAttribute('title', src.title ? `${src.site} — ${src.title}` : src.site);
-      musicStateEl.textContent = st === 'connecting' ? MUSIC_CONNECTING : musicHeld ? MUSIC_HELD : MUSIC_PLAYING;
+      musicStateEl.textContent = musicStateText(st, music?.nowPlaying ?? null, musicHeld);
     } else {
       musicText.textContent = st === 'disconnected' ? MUSIC_GONE_TEXT
         : st === 'error' ? musicState.message || MUSIC_IDLE_TEXT
         : MUSIC_IDLE_TEXT;
     }
+    renderMusicNow();
+  }
+
+  /**
+   * O controle da música (M3), no cartão e na ilha: só com música conectada. A linha "título · artista", o ⏯
+   * com o rótulo do que vai fazer, e ⏮ ⏭ conforme o player deixa.
+   */
+  function renderMusicNow(): void {
+    const connected = musicState.state === 'connected';
+    const now = connected ? (music?.nowPlaying ?? null) : null;
+    const text = nowPlayingText(now, musicSource(musicState).site);
+    musicNowEl.hidden = !connected;
+    musicControls.hidden = !connected;
+    // A ilha some com o foco nela (desconectou): o foco vai para a raiz, e o Espaço continua pausando a leitura.
+    const active = activeElement();
+    if (!connected && !musicWrap.hidden && active && musicWrap.contains(active) && typeof root.focus === 'function') {
+      root.focus({ preventScroll: true });
+    }
+    musicWrap.hidden = !connected;
+    root.classList.toggle('ut-has-music', connected);
+    musicNowText.textContent = text;
+    musicNowEl.setAttribute('title', text);
+    islMusicText.textContent = text;
+    islMusicNow.setAttribute('title', text);
+    const action = playPauseAction(now);
+    for (const b of [cardMusicBtns, islMusicBtns]) {
+      b.toggle.setAttribute('aria-label', MUSIC_BUTTON_LABELS[action]);
+      b.toggle.setAttribute('title', MUSIC_BUTTON_LABELS[action]);
+      setIcon(b.toggleIcon, action === 'play' ? 'play' : 'pausa');
+      setMusicDisabled(b.prev, !now?.can.previous);
+      setMusicDisabled(b.next, !now?.can.next);
+    }
+    refreshCompact();
+  }
+
+  function setMusicDisabled(b: HTMLButtonElement, off: boolean): void {
+    if (off) b.setAttribute('aria-disabled', 'true');
+    else b.removeAttribute('aria-disabled');
+  }
+
+  /** A Music avisou o que toca. A pausa que deixou de ser da leitura (a pessoa assumiu) não segura mais nada. */
+  function onNowPlaying(now: MusicNowPlaying | null): void {
+    if (destroyed) return;
+    if (now && musicHeld && now.hold !== 'reading') musicHeld = false;
+    renderMusic();
+  }
+
+  /**
+   * O ⏮ ⏯ ⏭ da pessoa. Play e pausa por aqui são da pessoa: a leitura não segura mais a música (o play da
+   * leitura não retoma a pausa dela, e o play daqui toca com a leitura parada). O clique é gesto: retoma a saída
+   * de áudio, se o Chrome a suspendeu.
+   */
+  function musicControl(action: MusicControlAction): void {
+    if (!music || destroyed || musicState.state !== 'connected') return;
+    try {
+      out.ensure();
+    } catch {
+      // sem Web Audio (testes no Node)
+    }
+    if (action === 'play' || action === 'pause') musicHeld = false;
+    void music.control(action).then((r: MusicControlResult) => {
+      if (destroyed || r === 'ok') return;
+      notice(r === 'failed' ? MUSIC_CONTROL_FAILED : MUSIC_CONTROL_UNSUPPORTED);
+    }).catch(() => {});
+    renderMusic();
   }
 
   /** O Ambience mudou o estado de carga de um som: guarda, redesenha e, se não carregou, avisa. */
@@ -1286,7 +1427,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       // Foco deixado pelo mouse num botão que some (o de teclado nem deixa compactar): vai para a raiz,
       // senão o Espaço acionaria o botão invisível em vez de pausar.
       const a = activeElement();
-      if (a && (leftWrap.contains(a) || rightWrap.contains(a) || a.classList?.contains('ut-tbtn'))) {
+      if (a && (leftWrap.contains(a) || rightWrap.contains(a) || musicWrap.contains(a) || a.classList?.contains('ut-tbtn'))) {
         if (typeof root.focus === 'function') root.focus({ preventScroll: true });
       }
     }
@@ -1652,7 +1793,8 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     return keyAction(e, t
       ? {
         tag: t.tagName, type: t.getAttribute('type'), role: t.getAttribute('role'), editable: (t as HTMLElement).isContentEditable === true,
-        inPanel: t !== drawer && inDrawer(t),
+        // A ilha da música conta como controle de painel: Espaço e setas nos botões dela não são da leitura.
+        inPanel: (t !== drawer && inDrawer(t)) || musicWrap.contains(t),
       }
       : null);
   }
@@ -1703,6 +1845,16 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   root.addEventListener('pointerleave', onPointerLeave);
   dock.addEventListener('focusin', onDockFocusIn);
   dock.addEventListener('focusout', onDockFocusOut);
+
+  for (const b of [cardMusicBtns, islMusicBtns]) {
+    b.prev.addEventListener('click', () => {
+      if (b.prev.getAttribute('aria-disabled') !== 'true') musicControl('previous');
+    });
+    b.toggle.addEventListener('click', () => musicControl(playPauseAction(music?.nowPlaying ?? null)));
+    b.next.addEventListener('click', () => {
+      if (b.next.getAttribute('aria-disabled') !== 'true') musicControl('next');
+    });
+  }
 
   playBtn.addEventListener('click', togglePlay);
   backSentenceBtn.addEventListener('click', () => jump(() => narrator.backSentence()));
@@ -1777,6 +1929,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       doc.removeEventListener('visibilitychange', onVisibility);
       clearMusicGone();
       offMusic?.(); // a captura é do reader-page (ele a encerra no pagehide); a tela só para de ouvir
+      offNowPlaying?.();
       narrator.destroy(); // encerra o Worker da voz neural e para o som já agendado
       ambience.destroy();
       out.destroy(); // fecha o AudioContext (o do fundo e o da voz são o mesmo)

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
-  MAX_MUSIC_TITLE_CHARS, MAX_STREAM_ID_CHARS, isBackgroundSender, isOrigin, isReaderSender, originOf, originPattern,
-  parseMediaResult, parseMusicCommand, parseMusicPing, parseMusicPong, parseMusicRequest, parseMusicSource, parseMusicStatus, pickReader, requestFrom,
+  MAX_MUSIC_TITLE_CHARS, MAX_NOW_TEXT_CHARS, MAX_STREAM_ID_CHARS, cleanNowText, isBackgroundSender, isOrigin, isReaderSender, originOf, originPattern,
+  parseControlReply, parseMediaResult, parseMusicCommand, parseMusicPing, parseMusicPong, parseMusicRequest, parseMusicSource, parseMusicStatus, pickReader, requestFrom,
   siteName,
 } from './music-protocol.ts';
 
@@ -150,5 +150,55 @@ describe('música: o ping', () => {
     for (const bad of [null, {}, { ok: true }, { ok: false, tabId: 4, usedAt: 1 }, { ok: true, tabId: '4', usedAt: 1 }, { ok: true, tabId: 4, usedAt: -1 }, { ok: true, tabId: 4, usedAt: Infinity }]) {
       assert.equal(parseMusicPong(bad, 100), null, JSON.stringify(bad));
     }
+  });
+});
+
+describe('música: o controle do player (M3)', () => {
+  test('music-control e music-now: só as quatro ações, cópia limpa; são pedidos do leitor', () => {
+    for (const action of ['play', 'pause', 'previous', 'next'] as const) {
+      const req = parseMusicRequest({ type: 'music-control', action, tabId: 9, func: 'x' });
+      assert.deepEqual(req, { type: 'music-control', action });
+      assert.equal(requestFrom(req!), 'reader');
+    }
+    assert.deepEqual(parseMusicRequest({ type: 'music-now', action: 'play' }), { type: 'music-now' });
+    assert.equal(requestFrom({ type: 'music-now' }), 'reader');
+    for (const bad of ['seekto', 'stop', '', null, 1, { toString: () => 'play' }]) {
+      assert.equal(parseMusicRequest({ type: 'music-control', action: bad }), null, String(bad));
+    }
+  });
+
+  test('cleanNowText: só string, sem controle nem direção, espaços juntos, cortada', () => {
+    const c = (n: number) => String.fromCharCode(n);
+    assert.equal(cleanNowText(`  Clair  de${c(10)}Lune `), 'Clair de Lune');
+    assert.equal(cleanNowText(`A${c(0x202e)}B${c(0x200b)}C${c(0x2066)}D${c(0)}E${c(0x7f)}F${c(0xfeff)}G`), 'A B C D E F G');
+    assert.equal(cleanNowText('x'.repeat(10_000)).length, MAX_NOW_TEXT_CHARS);
+    assert.equal(cleanNowText('<img src=x onerror=alert(1)>'), '<img src=x onerror=alert(1)>', 'HTML fica texto: a tela usa textContent');
+    for (const bad of [null, undefined, 3, {}, ['a'], { toString: () => 'x' }]) assert.equal(cleanNowText(bad), '');
+  });
+
+  test('parseControlReply: formato conferido; o que toca vem limpo; o estranho vira falha', () => {
+    assert.deepEqual(
+      parseControlReply({ ok: true, result: 'ok', now: { title: 'Faixa', artist: 'Tom', playing: false, can: { playPause: true, previous: false, next: true } }, x: 1 }),
+      { ok: true, result: 'ok', now: { title: 'Faixa', artist: 'Tom', playing: false, can: { playPause: true, previous: false, next: true } } },
+    );
+    // Adulterado: tipos errados e strings enormes.
+    const r = parseControlReply({ ok: true, result: 'unsupported', now: { title: 'T'.repeat(900), artist: 'T'.repeat(900), playing: 'sim', can: { next: 1, previous: 'true', evil: true } } });
+    assert.ok(r.ok);
+    if (r.ok) {
+      assert.equal(r.now.title.length, MAX_NOW_TEXT_CHARS);
+      assert.equal(r.now.artist, '', 'igual ao título: não repete');
+      assert.equal(r.now.playing, null);
+      assert.deepEqual(r.now.can, { playPause: false, previous: false, next: false });
+    }
+    assert.deepEqual(parseControlReply({ ok: false, reason: 'no-permission' }), { ok: false, reason: 'no-permission' });
+    for (const bad of [null, 'x', {}, { ok: true, result: 'ok' }, { ok: true, result: 'yes', now: {} }, { ok: false, reason: 'hack' }]) {
+      assert.deepEqual(parseControlReply(bad), { ok: false, reason: 'failed' });
+    }
+  });
+
+  test('music-media: a pausa que achou a música já parada (idle) atravessa; com acted, não', () => {
+    assert.deepEqual(parseMediaResult({ ok: true, acted: false, idle: true }), { ok: true, acted: false, idle: true });
+    assert.deepEqual(parseMediaResult({ ok: true, acted: true, idle: true }), { ok: true, acted: true });
+    assert.deepEqual(parseMediaResult({ ok: true, acted: false, idle: 'sim' }), { ok: true, acted: false });
   });
 });

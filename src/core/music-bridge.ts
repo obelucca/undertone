@@ -2,8 +2,8 @@
 // a escuta dos comandos dele (a captura nova, o "pare"). Sem DOM de interface. O `chrome.runtime` vem de
 // fora (os testes passam um falso).
 import type { MusicBridge } from './music.ts';
-import { isBackgroundSender, parseMediaResult, parseMusicCommand, parseMusicPing } from './music-protocol.ts';
-import type { MusicApi, MusicMediaResult, MusicReaderMessage } from './types.ts';
+import { isBackgroundSender, parseControlReply, parseMediaResult, parseMusicCommand, parseMusicPing } from './music-protocol.ts';
+import type { MusicApi, MusicControlReply, MusicMediaResult, MusicReaderMessage } from './types.ts';
 
 /** O pedaço do chrome.runtime que o leitor usa. */
 export interface ReaderRuntime {
@@ -22,6 +22,20 @@ export function runtimeMusicBridge(runtime: ReaderRuntime): MusicBridge {
     async media(action): Promise<MusicMediaResult> {
       try {
         return parseMediaResult(await runtime.sendMessage({ type: 'music-media', action } satisfies MusicReaderMessage));
+      } catch {
+        return { ok: false, reason: 'failed' };
+      }
+    },
+    async control(action): Promise<MusicControlReply> {
+      try {
+        return parseControlReply(await runtime.sendMessage({ type: 'music-control', action } satisfies MusicReaderMessage));
+      } catch {
+        return { ok: false, reason: 'failed' };
+      }
+    },
+    async now(): Promise<MusicControlReply> {
+      try {
+        return parseControlReply(await runtime.sendMessage({ type: 'music-now' } satisfies MusicReaderMessage));
       } catch {
         return { ok: false, reason: 'failed' };
       }

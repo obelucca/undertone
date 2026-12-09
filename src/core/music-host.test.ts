@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test, type TestContext } from 'node:test';
 import { MUSIC_KEY, MusicHost, PING_MS, READERS_KEY, READER_REPLY_MS, READER_WAKE_MS, type HostTab, type MusicRecord } from './music-host.ts';
 import { MUSIC_BAD_TAB, MUSIC_CAPTURE_FAILED, MUSIC_NO_READER, MUSIC_READER_ASLEEP, MUSIC_READER_FAILED, type MusicPing } from './music-protocol.ts';
+import { controlInTab, sessionInPage } from './tab-control.ts';
 import { pauseTabMedia, resumeTabMedia } from './tab-media.ts';
 import type { MusicCommand } from './types.ts';
 
@@ -15,6 +16,7 @@ function setup() {
   const granted = new Set<string>();
   const sent: MusicCommand[] = [];
   const injected: { tabId: number; func: (origin: string) => unknown; origin: string }[] = [];
+  const scripts: { tabId: number; world: 'MAIN' | 'ISOLATED'; func: (...args: never[]) => unknown; args: unknown[] }[] = [];
   const streamRequests: { targetTabId: number; consumerTabId: number }[] = [];
   const pings: MusicPing[] = [];
   const reloads: number[] = [];
@@ -25,6 +27,7 @@ function setup() {
     granted,
     sent,
     injected,
+    scripts,
     streamRequests,
     pings,
     reloads,
@@ -36,6 +39,11 @@ function setup() {
     readerReply: (_cmd: MusicCommand): unknown => ({ ok: true }),
     streamId: async (): Promise<string> => 'stream-1',
     inject: (_func: (origin: string) => unknown): unknown => ({ acted: true, how: 'media' }),
+    /** O que as injeções do controle (M3) devolvem: MAIN (sessionInPage) e ISOLATED (controlInTab). */
+    script: (world: 'MAIN' | 'ISOLATED', _func: unknown, _args: unknown[]): unknown =>
+      world === 'MAIN'
+        ? { handled: true, actions: ['play', 'pause', 'nexttrack'] }
+        : { result: 'ok', how: 'session', now: { title: 'Faixa', artist: 'Tom', playing: true, can: { playPause: true, previous: false, next: true } } },
     tick(ms = 10) {
       clock += ms;
     },
@@ -75,6 +83,10 @@ function setup() {
     runInTab: async (tabId, func, origin) => {
       injected.push({ tabId, func, origin });
       return env.inject(func);
+    },
+    runScript: async (tabId, world, func, args) => {
+      scripts.push({ tabId, world, func, args });
+      return env.script(world, func, args);
     },
     now: () => clock,
   });
@@ -595,5 +607,101 @@ describe('MusicHost: leitor descartado pelo Chrome (Economia de memória)', () =
     await t.host.tabReplaced(51, 50);
     assert.ok(record(t));
     assert.deepEqual(t.session.get(READERS_KEY), { 10: 1000, 11: 1010 });
+  });
+});
+
+describe('MusicHost: o controle do player (M3)', () => {
+  async function connected(perm: boolean) {
+    const t = setup();
+    await withReaders(t);
+    if (perm) t.granted.add(`${SPOTIFY}/*`);
+    await t.host.handle({ type: 'music-connect', tabId: 7 });
+    return t;
+  }
+
+  test('music-control: primeiro o MAIN (gancho e handler), depois o isolado com o que o MAIN disse; só na aba da música', async () => {
+    const t = await connected(true);
+    const res = await t.host.handle({ type: 'music-control', action: 'next' }, 11);
+    assert.deepEqual(res, {
+      ok: true, result: 'ok', now: { title: 'Faixa', artist: 'Tom', playing: true, can: { playPause: true, previous: false, next: true } },
+    });
+    assert.deepEqual(t.scripts.map((x) => [x.tabId, x.world, x.func, x.args]), [
+      [7, 'MAIN', sessionInPage, [SPOTIFY, 'next']],
+      [7, 'ISOLATED', controlInTab, [SPOTIFY, 'next', true, ['play', 'pause', 'nexttrack']]],
+    ]);
+  });
+
+  test('music-now: o mesmo caminho, com a ação probe (só instala o gancho e lê)', async () => {
+    const t = await connected(true);
+    await t.host.handle({ type: 'music-now' }, 11);
+    assert.deepEqual(t.scripts.map((x) => x.args[1]), ['probe', 'probe']);
+  });
+
+  test('o ⏯ da pessoa esquece a pausa da leitura também aqui: soltar a aba não retoma; ⏮ ⏭ não mexem', async () => {
+    const t = await connected(true);
+    await t.host.handle({ type: 'music-media', action: 'pause' }, 11);
+    assert.equal(record(t)?.paused, true);
+    await t.host.handle({ type: 'music-control', action: 'next' }, 11);
+    assert.equal(record(t)?.paused, true, '⏭ não é play nem pausa da pessoa');
+    await t.host.handle({ type: 'music-control', action: 'pause' }, 11);
+    assert.equal(record(t)?.paused, false);
+    await t.host.handle({ type: 'music-disconnect' });
+    assert.deepEqual(t.injected.map((i) => i.func), [pauseTabMedia], 'o Desconectar não retoma o que a pessoa pausou');
+  });
+
+  test('sem a permissão do site, ou a aba fora do site: no-permission, nada injetado', async () => {
+    const t = await connected(false);
+    assert.deepEqual(await t.host.handle({ type: 'music-control', action: 'play' }, 11), { ok: false, reason: 'no-permission' });
+    const u = await connected(true);
+    u.tabs.set(7, { id: 7, url: 'https://evil.example/', title: 'x' });
+    assert.deepEqual(await u.host.handle({ type: 'music-now' }, 11), { ok: false, reason: 'no-permission' });
+    assert.equal(t.scripts.length + u.scripts.length, 0);
+  });
+
+  test('outro leitor, ou sem aba de leitor: no-music', async () => {
+    const t = await connected(true);
+    assert.deepEqual(await t.host.handle({ type: 'music-control', action: 'play' }, 10), { ok: false, reason: 'no-music' });
+    assert.deepEqual(await t.host.handle({ type: 'music-control', action: 'play' }), { ok: false, reason: 'no-music' });
+    assert.equal(t.scripts.length, 0);
+  });
+
+  test('o MAIN falha (ou devolve lixo): o isolado roda mesmo assim, com handled false (o plano B)', async () => {
+    const t = await connected(true);
+    t.env.script = (world) => {
+      if (world === 'MAIN') throw new Error('No tab with id');
+      return { result: 'ok', how: 'site', now: { title: 'x', artist: '', playing: null, can: {} } };
+    };
+    const res = await t.host.handle({ type: 'music-control', action: 'play' }, 11);
+    assert.equal((res as { ok: boolean }).ok, true);
+    assert.deepEqual(t.scripts[1].args, [SPOTIFY, 'play', false, []]);
+    t.env.script = (world) => (world === 'MAIN' ? { handled: 'sim', actions: 'tudo' } : { result: 'ok', how: 'media', now: {} });
+    await t.host.handle({ type: 'music-control', action: 'pause' }, 11);
+    assert.deepEqual(t.scripts[3].args, [SPOTIFY, 'pause', false, []], 'lixo do mundo da página vira "sem handler"');
+  });
+
+  test('o isolado falha ou devolve lixo: failed; o adulterado volta limpo', async () => {
+    const t = await connected(true);
+    t.env.script = (world) => (world === 'MAIN' ? { handled: false, actions: [] } : { result: 'hack' });
+    assert.deepEqual(await t.host.handle({ type: 'music-control', action: 'play' }, 11), { ok: false, reason: 'failed' });
+    t.env.script = (world) => {
+      if (world === 'MAIN') return null;
+      throw new Error('Frame removed');
+    };
+    assert.deepEqual(await t.host.handle({ type: 'music-now' }, 11), { ok: false, reason: 'failed' });
+    t.env.script = (world) => (world === 'MAIN' ? null : {
+      result: 'ok', how: 'media', now: { title: 'Z'.repeat(5000), artist: ['x'], playing: 'yes', can: { next: 'true', previous: true } },
+    });
+    const res = await t.host.handle({ type: 'music-now' }, 11) as { ok: true; now: { title: string; artist: string; playing: unknown; can: unknown } };
+    assert.equal(res.now.title.length, 200);
+    assert.equal(res.now.artist, '');
+    assert.equal(res.now.playing, null);
+    assert.deepEqual(res.now.can, { playPause: false, previous: true, next: false });
+  });
+
+  test('music-media: a pausa que achou a música parada pela pessoa (idle) volta com idle', async () => {
+    const t = await connected(true);
+    t.env.inject = () => ({ acted: false, how: 'none', idle: true });
+    assert.deepEqual(await t.host.handle({ type: 'music-media', action: 'pause' }, 11), { ok: true, acted: false, idle: true });
+    assert.equal(record(t)?.paused, false);
   });
 });

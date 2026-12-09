@@ -255,7 +255,8 @@ describe('tab-media: Spotify Web (o botão do player)', () => {
     const idle = new FakeButton('Tocar');
     install({ host: 'open.spotify.com', button: idle });
     delete g[TAB_MEDIA_KEY];
-    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none' }, 'parado: não clica (daria play)');
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none', idle: true },
+      'parado: não clica (daria play), e diz que já estava parada (pela pessoa: M3)');
     assert.equal(idle.clicks, 0);
   });
 
@@ -302,5 +303,32 @@ describe('tab-media: resultado da injeção', () => {
       assert.ok(src.includes(`'${TAB_MEDIA_KEY}'`) || src.includes(`"${TAB_MEDIA_KEY}"`), 'a chave mora dentro da função');
       assert.equal(/TAB_MEDIA_KEY|parseTabMediaResult/.test(src), false, 'nada de fora');
     }
+  });
+});
+
+describe('tab-media: a pausa da leitura acha a música já parada pela pessoa (M3)', () => {
+  test('playbackState "paused" e nada tocando: idle (não é o plano B)', () => {
+    install({ media: [], playback: 'paused' });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none', idle: true });
+  });
+
+  test('mídia do DOM que já tocou e está pausada, nenhuma tocando: idle', () => {
+    const el = Object.assign(new FakeMedia(false), { currentTime: 31 });
+    install({ media: [el] });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none', idle: true });
+  });
+
+  test('a aba diz que toca, mas não achamos o quê (new Audio() fora do DOM): plano B, sem idle', () => {
+    const el = Object.assign(new FakeMedia(false), { currentTime: 31 });
+    install({ media: [el], playback: 'playing' });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none' });
+    install({ media: [] });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none' }, 'sem nenhum sinal: plano B');
+  });
+
+  test('parseTabMediaResult guarda o idle só sem acted', () => {
+    assert.deepEqual(parseTabMediaResult({ acted: false, how: 'none', idle: true }), { acted: false, how: 'none', idle: true });
+    assert.deepEqual(parseTabMediaResult({ acted: true, how: 'media', idle: true }), { acted: true, how: 'media' });
+    assert.deepEqual(parseTabMediaResult({ acted: false, how: 'none', idle: 1 }), { acted: false, how: 'none' });
   });
 });

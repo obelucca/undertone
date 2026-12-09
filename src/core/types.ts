@@ -284,11 +284,60 @@ export interface MusicState {
  */
 export type MusicPausePath = 'tab' | 'mute' | 'none';
 
+/** O controle do player pela tela (M3): ⏯ tocar e pausar, ⏮ anterior, ⏭ próxima. */
+export type MusicControlAction = 'play' | 'pause' | 'previous' | 'next';
+
+/** ok: o pedido chegou ao player · unsupported: não há como (sem permissão do site, sem player) · failed: deu erro. */
+export type MusicControlResult = 'ok' | 'unsupported' | 'failed';
+
+/** O que o player deixa fazer daqui: ⏯, ⏮ e ⏭. */
+export interface MusicCan {
+  playPause: boolean;
+  previous: boolean;
+  next: boolean;
+}
+
+/**
+ * O que toca agora, para a tela (M3). Texto do site: não confiável, já limpo e cortado. `playing`: o estado do
+ * ⏯ (undefined: sem como saber). `hold`: quem segura a pausa, a leitura (volta sozinha com o play dela) ou a
+ * pessoa (só volta com o play dela). `can`: o que o player deixa fazer daqui.
+ */
+export interface MusicNowPlaying {
+  title?: string;
+  artist?: string;
+  playing?: boolean;
+  hold?: 'reading' | 'person';
+  can: MusicCan;
+}
+
+/** O que toca agora, como a aba da música diz (a resposta das injeções, já validada pelo background). */
+export interface MusicTabNow {
+  title: string;
+  artist: string;
+  /** null: a aba não diz. */
+  playing: boolean | null;
+  can: MusicCan;
+}
+
+/** Resposta do background ao `music-control` e ao `music-now`. */
+export type MusicControlReply =
+  | { ok: true; result: 'ok' | 'unsupported'; now: MusicTabNow }
+  | { ok: false; reason: 'no-music' | 'no-permission' | 'failed' };
+
 /** O que a tela usa da música (src/core/music.ts). */
 export interface MusicApi {
   readonly state: MusicState;
   /** Assina as mudanças de estado; devolve como cancelar. */
   onState(listener: (state: MusicState) => void): () => void;
+  /** O que toca agora; null sem música conectada. */
+  readonly nowPlaying: MusicNowPlaying | null;
+  /** Assina as mudanças do que toca agora (título, artista, estado do ⏯); devolve como cancelar. */
+  onNowPlaying(listener: (now: MusicNowPlaying | null) => void): () => void;
+  /**
+   * Controle da pessoa (M3). A pausa por aqui é da pessoa: o play da leitura não a desfaz. O play por aqui
+   * toca mesmo com a leitura parada. ⏮ e ⏭ vão ao player.
+   */
+  control(action: MusicControlAction): Promise<MusicControlResult>;
   /** Captura a aba pelo streamId do chrome.tabCapture. Troca a anterior, se houver. true se conectou. */
   connect(streamId: string, source: MusicSource): Promise<boolean>;
   /** 0–100, a mesma curva do som ambiente (soundVolumeGain). */
@@ -321,6 +370,10 @@ export type MusicReaderMessage =
   /** "Fui usado agora" (abriu, ganhou foco, ficou visível): o destino da música é o leitor usado por último. */
   | { type: 'music-reader' }
   | { type: 'music-media'; action: 'pause' | 'resume' }
+  /** O controle da pessoa (M3): o background aciona o player na aba da música e diz o que toca. */
+  | { type: 'music-control'; action: MusicControlAction }
+  /** Só o que toca agora (o polling leve do leitor visível). */
+  | { type: 'music-now' }
   /** A captura da aba `tabId` acabou deste lado (desconectou, trilha encerrada, leitor fechando). */
   | { type: 'music-ended'; tabId: number };
 
@@ -342,5 +395,6 @@ export interface MusicStatus {
 
 /** Resposta do background ao `music-media`. `acted`: havia o que pausar ou retomar na aba. */
 export type MusicMediaResult =
-  | { ok: true; acted: boolean }
+  /** `idle` (só na pausa, sem nada a pausar): a aba diz que a música já estava parada, então pela pessoa. */
+  | { ok: true; acted: boolean; idle?: boolean }
   | { ok: false; reason: 'no-music' | 'no-permission' | 'failed' };

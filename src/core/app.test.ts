@@ -10,15 +10,17 @@ import {
   BROWSER_VOICES_GROUP, LOCAL_VOICES_GROUP, RETRY_LABEL, SOUND_NOTE_NEURAL, VOICE_LOADING_HINT, parseVoiceValue, soundNote,
   voiceHint, voiceValue, WAIT_NOTICE_MS, type ReaderNarrator,
   MUSIC_CONNECTING, MUSIC_GONE_MS, MUSIC_GONE_TEXT, MUSIC_HELD, MUSIC_IDLE_TEXT, MUSIC_LABEL, MUSIC_MUTE_HINT, MUSIC_PLAYING,
-  musicSource,
+  musicSource, MUSIC_BUTTON_LABELS, MUSIC_CONTROL_FAILED, MUSIC_CONTROL_UNSUPPORTED, MUSIC_PAUSED, musicStateText, nowPlayingText,
+  playPauseAction,
 } from './app.ts';
 import { Narrator } from './narrator.ts';
 import { VoiceNarrator, fallbackNotice } from './voice-narrator.ts';
 import { LINE_HEIGHT_RANGE, SIZE_RANGE, WIDTH_RANGE, flushPending, setStorage, type StorageLike } from './settings.ts';
-import { ISLAND_CLEARANCE_PX, ISLAND_VARS, READER_CSS } from './styles.ts';
+import { ISLAND_CLEARANCE_PX, ISLAND_VARS, MUSIC_ISLAND_SIDE_MIN_PX, MUSIC_ROW_PX, READER_CSS } from './styles.ts';
 import { THEMES, THEME_IDS } from './themes.ts';
 import type {
-  Article, AudioOutApi, Block, BlockKind, MusicApi, MusicPausePath, MusicState, NarratorEvents, ReadingModel, Sentence,
+  Article, AudioOutApi, Block, BlockKind, MusicApi, MusicControlAction, MusicControlResult, MusicNowPlaying, MusicPausePath, MusicState,
+  NarratorEvents, ReadingModel, Sentence,
   VoiceSelection, VoiceStatus, Word,
 } from './types.ts';
 
@@ -3034,6 +3036,14 @@ class FakeMusic implements MusicApi {
   disconnect() { this.log.push('disconnect'); this.emit({ state: 'idle', title: '', origin: '' }); }
   destroy() { this.log.push('destroy'); }
   listening() { return this.listeners.size; }
+  // M3: o que toca e o controle. O teste põe o nowPlaying e chama emitNow; control registra e responde controlResult.
+  nowPlaying: MusicNowPlaying | null = null;
+  controlResult: MusicControlResult = 'ok';
+  readonly controls: MusicControlAction[] = [];
+  private nowListeners = new Set<(n: MusicNowPlaying | null) => void>();
+  onNowPlaying(l: (n: MusicNowPlaying | null) => void) { this.nowListeners.add(l); return () => void this.nowListeners.delete(l); }
+  emitNow(n: MusicNowPlaying | null) { this.nowPlaying = n; for (const l of [...this.nowListeners]) l(n); }
+  control(a: MusicControlAction) { this.controls.push(a); return Promise.resolve(this.controlResult); }
 }
 
 describe('música: funções puras (M1)', () => {
@@ -3366,5 +3376,305 @@ describe('música na aba Som (M1)', () => {
     } finally {
       undo();
     }
+  });
+});
+
+// ---------------------------------------------------------------- M3: o controle da música
+
+describe('controle da música: funções puras (M3)', () => {
+  test('"título · artista"; sem eles, o site; sem nada, "Música"', () => {
+    assert.equal(nowPlayingText({ title: 'Clair de Lune', artist: 'Debussy' }), 'Clair de Lune · Debussy');
+    assert.equal(nowPlayingText({ title: 'Só título' }), 'Só título');
+    assert.equal(nowPlayingText({ artist: 'Só artista' }), 'Só artista');
+    assert.equal(nowPlayingText({ title: '  ', artist: '' }, 'youtube.com'), 'youtube.com');
+    assert.equal(nowPlayingText(null), MUSIC_LABEL);
+  });
+
+  test('o ⏯ diz o que vai fazer: parada toca; tocando, ou sem saber, pausa', () => {
+    assert.equal(playPauseAction({ playing: false }), 'play');
+    assert.equal(playPauseAction({ playing: true }), 'pause');
+    assert.equal(playPauseAction({}), 'pause');
+    assert.equal(playPauseAction(null), 'pause');
+  });
+
+  test('o estado no cartão: conectando, pausada com a leitura, pausada (pela pessoa), tocando', () => {
+    assert.equal(musicStateText('connecting', null, true), MUSIC_CONNECTING);
+    assert.equal(musicStateText('connected', { hold: 'reading', playing: false }, false), MUSIC_HELD);
+    assert.equal(musicStateText('connected', { hold: 'person', playing: false }, true), MUSIC_PAUSED);
+    assert.equal(musicStateText('connected', { playing: false }, false), MUSIC_PAUSED, 'parada na aba');
+    assert.equal(musicStateText('connected', { playing: true }, false), MUSIC_PLAYING);
+    assert.equal(musicStateText('connected', null, true), MUSIC_HELD, 'sem o que toca: a pausa da leitura da tela');
+  });
+});
+
+describe('controle da música na tela: ilha e cartão (M3)', () => {
+  async function mount() {
+    await flushPending();
+    saved.delete('settings');
+    saved.delete('positions');
+    const out: AudioOutApi = {
+      ensure() { throw new Error('sem Web Audio no Node'); },
+      context: null,
+      ambientIn: null,
+      voiceIn: null,
+      destroy() {},
+    };
+    const music = new FakeMusic();
+    const made: FakeVoice[] = [];
+    const host = dom.document.createElement('div');
+    dom.document.body.appendChild(host);
+    const handle = await mountReader(host, article(['One two three four.', 'Five six seven.']), {
+      audioOut: out,
+      music,
+      createNarrator: (_m, events, selection, o) => {
+        const f = new FakeVoice([], events, selection, o, { state: 'ready', voice: 'kitten-bella' });
+        made.push(f);
+        return f;
+      },
+    });
+    const root = host.firstElementChild as HTMLElement;
+    const q = (sel: string) => host.querySelector(sel) as HTMLElement;
+    return {
+      host, root, q, music, voice: made[0] as FakeVoice,
+      island: () => q('.ut-isl-wrap-music'),
+      async done() {
+        handle.destroy();
+        host.remove();
+        await flushPending();
+        saved.delete('settings');
+        saved.delete('positions');
+      },
+    };
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const NOW: MusicNowPlaying = { title: 'Clair de Lune', artist: 'Debussy', playing: true, can: { playPause: true, previous: true, next: true } };
+
+  test('a ilha só aparece com música conectada; mora na .ut-dock, num role=group "Música"', async () => {
+    const m = await mount();
+    assert.equal(m.island().hidden, true, 'sem música');
+    assert.equal(m.root.classList.contains('ut-has-music'), false);
+    m.music.emit({ state: 'connecting', title: 'Lo-fi', origin: 'https://open.spotify.com' });
+    assert.equal(m.island().hidden, true, 'conectando ainda não');
+    m.music.emitNow(NOW);
+    m.music.emit({ state: 'connected', title: 'Lo-fi', origin: 'https://open.spotify.com' });
+    assert.equal(m.island().hidden, false);
+    assert.ok(m.root.classList.contains('ut-has-music'), 'a classe que dá a folga da linha a mais');
+    assert.ok(m.q('.ut-dock').contains(m.island()));
+    const group = m.q('.ut-isl-music');
+    assert.equal(group.getAttribute('role'), 'group');
+    assert.equal(group.getAttribute('aria-label'), 'Música');
+    assert.ok(group.classList.contains('ut-island'), 'o vocabulário das ilhas');
+    m.music.disconnect();
+    assert.equal(m.island().hidden, true, 'desconectada some');
+    m.music.connectTo();
+    m.music.emit({ state: 'disconnected', title: '', origin: 'https://open.spotify.com' });
+    assert.equal(m.island().hidden, true, 'fechada some');
+    await m.done();
+  });
+
+  test('"♪ título · artista" na ilha e no cartão, com o title inteiro; texto do site só como texto', async () => {
+    const m = await mount();
+    m.music.emitNow(NOW);
+    m.music.connectTo();
+    assert.equal(m.q('.ut-isl-music-text').textContent, 'Clair de Lune · Debussy');
+    assert.equal(m.q('.ut-isl-music-now').getAttribute('title'), 'Clair de Lune · Debussy');
+    assert.ok(m.q('.ut-isl-music-now .ut-ico svg'), 'a nota é o ícone (aria-hidden)');
+    assert.equal(m.q('.ut-music-track').textContent, 'Clair de Lune · Debussy');
+    assert.equal(m.q('.ut-music-now').hidden, false);
+    assert.equal(m.q('.ut-music-title').hidden, true, 'o título da aba sai da linha do site (está na de baixo)');
+    m.music.emitNow({ ...NOW, title: '<img src=x onerror=alert(1)>', artist: '<b>x</b>' });
+    assert.equal(m.q('.ut-isl-music-text').textContent, '<img src=x onerror=alert(1)> · <b>x</b>');
+    assert.equal(m.q('.ut-isl-music img'), null, 'nada vira elemento');
+    assert.equal(m.q('.ut-music b'), null);
+    m.music.emitNow({ ...NOW, title: 'Faixa 2', artist: '' });
+    assert.equal(m.q('.ut-isl-music-text').textContent, 'Faixa 2', 'o nome atualiza ao trocar de faixa');
+    await m.done();
+  });
+
+  test('aria-label dos botões; o ⏯ troca o rótulo e o ícone; ⏮ ⏭ aria-disabled quando o player não deixa', async () => {
+    const m = await mount();
+    m.music.emitNow(NOW);
+    m.music.connectTo();
+    for (const where of ['.ut-isl-music', '.ut-music-controls']) {
+      const labels = [...m.q(where).querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
+      assert.deepEqual(labels, ['Música anterior', 'Pausar música', 'Próxima música'], where);
+    }
+    assert.equal(m.q('.ut-music-controls').getAttribute('role'), 'group');
+    m.music.emitNow({ ...NOW, playing: false, hold: 'person' });
+    for (const b of m.host.querySelectorAll('.ut-m-toggle')) {
+      assert.equal(b.getAttribute('aria-label'), MUSIC_BUTTON_LABELS.play);
+      assert.equal(b.getAttribute('title'), 'Tocar música');
+      assert.ok(b.querySelector('path[d="M8 5l11 7-11 7z"]'), 'ícone de play');
+    }
+    assert.equal(m.q('.ut-music-state').textContent, MUSIC_PAUSED);
+    m.music.emitNow({ ...NOW, can: { playPause: true, previous: true, next: false } });
+    assert.equal(m.q('.ut-isl-music .ut-m-next').getAttribute('aria-disabled'), 'true');
+    assert.equal(m.q('.ut-music-controls .ut-m-next').getAttribute('aria-disabled'), 'true');
+    assert.equal(m.q('.ut-isl-music .ut-m-prev').hasAttribute('aria-disabled'), false);
+    assert.equal(m.q('.ut-isl-music .ut-m-next').hasAttribute('disabled'), false, 'continua no Tab');
+    await m.done();
+  });
+
+  test('cada botão manda a sua ação; desabilitado não manda; os da ilha e os do cartão são os mesmos', async () => {
+    const m = await mount();
+    m.music.emitNow(NOW);
+    m.music.connectTo();
+    click(m.q('.ut-isl-music .ut-m-prev'));
+    click(m.q('.ut-isl-music .ut-m-toggle'));
+    click(m.q('.ut-isl-music .ut-m-next'));
+    m.music.emitNow({ ...NOW, playing: false, can: { playPause: true, previous: false, next: false } });
+    click(m.q('.ut-music-controls .ut-m-toggle'));
+    click(m.q('.ut-music-controls .ut-m-prev'));
+    click(m.q('.ut-music-controls .ut-m-next'));
+    assert.deepEqual(m.music.controls, ['previous', 'pause', 'next', 'play']);
+    await m.done();
+  });
+
+  test('o player não deixa ou a aba não responde: um aviso', async () => {
+    const m = await mount();
+    m.music.emitNow(NOW);
+    m.music.connectTo();
+    m.music.controlResult = 'unsupported';
+    click(m.q('.ut-isl-music .ut-m-toggle'));
+    await tick();
+    assert.equal(m.q('.ut-notice').textContent, MUSIC_CONTROL_UNSUPPORTED);
+    m.music.controlResult = 'failed';
+    click(m.q('.ut-isl-music .ut-m-next'));
+    await tick();
+    assert.equal(m.q('.ut-notice').textContent, MUSIC_CONTROL_FAILED);
+    await m.done();
+  });
+
+  test('pausa da pessoa: o play da leitura não chama a retomada; a pausa da leitura segue chamando a pausa', async () => {
+    const m = await mount();
+    m.music.emitNow(NOW);
+    m.music.connectTo();
+    click(m.q('.ut-play')); // a leitura toca
+    click(m.q('.ut-isl-music .ut-m-toggle')); // a pessoa pausa a música
+    assert.deepEqual(m.music.controls, ['pause']);
+    click(m.q('.ut-play')); // a leitura pausa: a tela pede a pausa (a Music sabe que é da pessoa)
+    m.music.emitNow({ ...NOW, playing: false, hold: 'person' }); // como a Music de verdade responde
+    click(m.q('.ut-play')); // a leitura volta
+    assert.deepEqual(m.music.log, ['pause'], 'sem resume: a pausa é da pessoa');
+    assert.equal(m.q('.ut-music-state').textContent, MUSIC_PAUSED);
+    await m.done();
+  });
+
+  test('play da pessoa com a leitura parada: a leitura não segura mais (o play dela não chama a retomada)', async () => {
+    const m = await mount();
+    m.music.emitNow(NOW);
+    m.music.connectTo();
+    click(m.q('.ut-play'));
+    click(m.q('.ut-play')); // a leitura pausou: segurou a música
+    assert.deepEqual(m.music.log, ['pause']);
+    m.music.emitNow({ ...NOW, playing: false, hold: 'reading' }); // como a Music de verdade responde
+    assert.equal(m.q('.ut-music-state').textContent, MUSIC_HELD);
+    assert.equal(m.q('.ut-isl-music .ut-m-toggle').getAttribute('aria-label'), 'Tocar música');
+    click(m.q('.ut-music-controls .ut-m-toggle')); // "Tocar música"
+    assert.deepEqual(m.music.controls, ['play']);
+    m.music.emitNow({ ...NOW, playing: true });
+    assert.equal(m.q('.ut-music-state').textContent, MUSIC_PLAYING);
+    click(m.q('.ut-play')); // a leitura volta
+    assert.deepEqual(m.music.log, ['pause'], 'nada a retomar');
+    click(m.q('.ut-play')); // e pausa de novo: volta a segurar
+    assert.deepEqual(m.music.log, ['pause', 'pause']);
+    await m.done();
+  });
+
+  test('a Music diz que a pessoa assumiu (play na aba): a leitura solta, e o play dela não chama a retomada', async () => {
+    const m = await mount();
+    m.music.emitNow(NOW);
+    m.music.connectTo();
+    click(m.q('.ut-play'));
+    click(m.q('.ut-play'));
+    m.music.emitNow({ ...NOW, playing: true }); // sem hold: a pessoa deu play lá
+    click(m.q('.ut-play'));
+    assert.deepEqual(m.music.log, ['pause']);
+    await m.done();
+  });
+
+  test('Espaço e setas nos botões da ilha não são da leitura; Enter/Espaço ficam com o botão', async () => {
+    const m = await mount();
+    m.music.emitNow(NOW);
+    m.music.connectTo();
+    m.voice.log.length = 0;
+    for (const b of m.q('.ut-isl-music').querySelectorAll('button')) {
+      for (const k of [' ', 'ArrowLeft', 'ArrowRight']) {
+        const e = keydown(k, { target: b });
+        assert.equal(e.defaultPrevented, false, `${k} em ${b.getAttribute('aria-label')}`);
+      }
+      assert.equal(keydown('ArrowRight', { target: b, shiftKey: true }).defaultPrevented, false);
+    }
+    assert.deepEqual(m.voice.log, [], 'nem toggle nem salto');
+    assert.equal(keydown('ArrowRight', { target: m.root }).defaultPrevented, true, 'fora dela, a seta é da leitura');
+    await m.done();
+  });
+
+  test('compacta junto com as laterais; o foco do mouse nela vai para a raiz ao compactar', async (t: TestContext) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let focused: Element | null = null;
+    const undoFocus = spyOn(dom.HTMLElement.prototype as unknown as { focus(): void }, 'focus', (_o, self) => {
+      focused = self as Element;
+    });
+    Object.defineProperty(dom.document, 'activeElement', { configurable: true, get: () => focused });
+    try {
+      const m = await mount();
+      m.music.emitNow(NOW);
+      m.music.connectTo();
+      click(m.q('.ut-play'));
+      const btn = m.q('.ut-isl-music .ut-m-next');
+      btn.dispatchEvent(new dom.window.Event('pointerdown', { bubbles: true }));
+      focused = btn;
+      t.mock.timers.tick(COMPACT_DELAY_MS);
+      assert.ok(m.root.classList.contains('ut-compact'));
+      assert.equal(focused, m.root, 'o foco saiu do botão que sumiu');
+      assert.match(READER_CSS, /\.ut-root\.ut-compact \.ut-isl-wrap-music[,{]/, 'o CSS do compacto inclui a ilha da música');
+      t.mock.timers.reset();
+      await m.done();
+    } finally {
+      undoFocus();
+      delete (dom.document as { activeElement?: unknown }).activeElement;
+    }
+  });
+
+  test('a ilha some (desconectou) com o foco nela: o foco vai para a raiz', async () => {
+    let focused: Element | null = null;
+    const undoFocus = spyOn(dom.HTMLElement.prototype as unknown as { focus(): void }, 'focus', (_o, self) => {
+      focused = self as Element;
+    });
+    Object.defineProperty(dom.document, 'activeElement', { configurable: true, get: () => focused });
+    try {
+      const m = await mount();
+      m.music.emitNow(NOW);
+      m.music.connectTo();
+      focused = m.q('.ut-isl-music .ut-m-toggle');
+      m.music.disconnect();
+      assert.equal(focused, m.root);
+      await m.done();
+    } finally {
+      undoFocus();
+      delete (dom.document as { activeElement?: unknown }).activeElement;
+    }
+  });
+
+  test('CSS: tokens das ilhas; à direita a partir de 1320 px, senão uma linha abaixo; a folga desconta a linha', () => {
+    const block = (sel: string) => new RegExp(`(^|\\})${sel.replace(/[.[\]()*+?^$|]/g, (c) => '\\' + c)}\\{([^}]*)\\}`, 'm').exec(READER_CSS)?.[2] ?? '';
+    const isl = block('.ut-isl-music');
+    assert.ok(isl, 'a regra da ilha existe');
+    assert.doesNotMatch(isl, /var\(--(bg|text|accent|muted|line)\)/, 'a ilha não lê o tema');
+    assert.match(block('.ut-isl-music-now .ut-ico'), /var\(--isl-accent\)/);
+    assert.match(block('.ut-isl-music-text'), /text-overflow:ellipsis/);
+    assert.match(block('.ut-isl-wrap-music'), /grid-row:2/);
+    assert.match(READER_CSS, new RegExp(`@media \\(min-width:${MUSIC_ISLAND_SIDE_MIN_PX}px\\)\\{[^@]*\\.ut-dock-right\\{display:flex`));
+    assert.match(READER_CSS, new RegExp(`\\.ut-root\\.ut-has-music \\.ut-scroll\\{scroll-padding-bottom:${ISLAND_CLEARANCE_PX + MUSIC_ROW_PX}px\\}`));
+    assert.match(READER_CSS, /\.ut-isl-wrap\{[^}]*transition/, 'compacta com a mesma transição (e o reduced-motion a tira)');
+  });
+
+  test('a rolagem automática desconta a ilha: a área coberta é medida da .ut-dock inteira', async () => {
+    const m = await mount();
+    m.music.emitNow(NOW);
+    m.music.connectTo();
+    assert.ok(m.q('.ut-dock').contains(m.q('.ut-isl-music')), 'dentro da dock que coveredByIslands mede');
+    await m.done();
   });
 });

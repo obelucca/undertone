@@ -6,12 +6,20 @@
 //   aba ─► fonte ─┬─► nível ─► volume ─► abaixa ─► pausa ─► limitador ─► out.ambientIn ─► teto ─► saída
 //                 └─► medidor (Analyser: RMS de ~2,5 s, antes dos ganhos)
 //
-// Sem DOM de interface: a tela assina onState e chama setVolume, setDucked, pause e resume.
+// Sem DOM de interface: a tela assina onState e onNowPlaying e chama setVolume, setDucked, pause, resume e
+// control (M3: o ⏮ ⏯ ⏭ da pessoa).
+//
+// Duas pausas (M3, decisão do Cleber): a da LEITURA (pause/resume, que a tela chama nas transições dela) volta
+// sozinha com o play da leitura; a da PESSOA (o ⏯ daqui, ou a pausa feita na própria aba, quando dá para ver)
+// só volta com o play dela. O play da pessoa toca mesmo com a leitura parada e desfaz a pausa da leitura.
 import { AMBIENT_MAX_RMS, FAST_TC, LIMITER, LIMITER_MAKEUP } from './ambience.ts';
 import { MUSIC_CAPTURE_FAILED } from './music-protocol.ts';
 import { DEFAULT_MUSIC_VOLUME } from './settings.ts';
 import { soundVolumeGain } from './sounds.ts';
-import type { AudioOutApi, MusicApi, MusicMediaResult, MusicPausePath, MusicSource, MusicState } from './types.ts';
+import type {
+  AudioOutApi, MusicApi, MusicControlAction, MusicControlReply, MusicControlResult, MusicMediaResult, MusicNowPlaying,
+  MusicPausePath, MusicSource, MusicState, MusicTabNow,
+} from './types.ts';
 
 // ---------------------------------------------------------------- níveis
 //
@@ -83,6 +91,16 @@ export const DUCK_RELEASE_TC = timeConstant(DUCK_RELEASE_MS);
 
 export const MUSIC_NO_AUDIO = 'Sem saída de áudio no leitor.';
 
+/** O polling leve do que toca (título, artista, ⏯): só com música conectada e o leitor visível. */
+export const NOW_PLAYING_POLL_MS = 5_000;
+/** Depois de uma ação no player, confere de novo nesse tempo (a faixa nova, o estado novo). */
+export const CONTROL_REFRESH_MS = 1_500;
+/**
+ * Leitura do que toca começada menos disto depois de uma ação nossa (o ⏯, a pausa ou a retomada da leitura)
+ * pode ser de antes de o player reagir: ela atualiza o título, mas não conta como play ou pausa da pessoa na aba.
+ */
+export const CONTROL_SETTLE_MS = 1_500;
+
 function clampLevel(g: number): number {
   if (!Number.isFinite(g)) return LEVEL_MAX;
   return Math.min(LEVEL_MAX, Math.max(LEVEL_MIN, g));
@@ -109,6 +127,10 @@ export function musicVolumeGain(volume: number): number {
 export interface MusicBridge {
   /** Pausa ou retoma a mídia da aba conectada. Nunca rejeita: falha vem como { ok: false }. */
   media(action: 'pause' | 'resume'): Promise<MusicMediaResult>;
+  /** O controle da pessoa no player (M3). Nunca rejeita. */
+  control(action: MusicControlAction): Promise<MusicControlReply>;
+  /** Só o que toca agora (o polling). Nunca rejeita. */
+  now(): Promise<MusicControlReply>;
   /** A captura da aba `tabId` acabou deste lado (o background retoma o que a pausa segurou e esquece a aba). */
   ended(tabId: number): void;
 }
@@ -124,6 +146,31 @@ export interface MusicOptions {
   now?: () => number;
   /** Só para teste: roda `fn` a cada `ms`; devolve como parar (padrão: setInterval). */
   every?: (fn: () => void, ms: number) => () => void;
+  /** Só para teste: o polling do que toca, a cada `ms`; devolve como parar (padrão: setInterval). */
+  poll?: (fn: () => void, ms: number) => () => void;
+  /** Só para teste: roda `fn` uma vez depois de `ms`; devolve como cancelar (padrão: setTimeout). */
+  later?: (fn: () => void, ms: number) => () => void;
+  /** A visibilidade do leitor, que liga e desliga o polling (padrão: o document, se houver). */
+  visibility?: MusicVisibility;
+}
+
+export interface MusicVisibility {
+  visible(): boolean;
+  /** Avisa quando muda; devolve como parar. */
+  onChange(fn: () => void): () => void;
+}
+
+/** A visibilidade do document (o leitor numa aba escondida não pergunta nada à aba da música). */
+function documentVisibility(): MusicVisibility {
+  const doc = typeof document === 'undefined' ? null : document;
+  if (!doc || typeof doc.addEventListener !== 'function') return { visible: () => true, onChange: () => () => {} };
+  return {
+    visible: () => doc.visibilityState !== 'hidden',
+    onChange(fn) {
+      doc.addEventListener('visibilitychange', fn);
+      return () => doc.removeEventListener('visibilitychange', fn);
+    },
+  };
 }
 
 /** O pedido do getUserMedia para um streamId do tabCapture (formato legado do Chrome, o único que aceita 'tab'). */
@@ -193,6 +240,26 @@ export class Music implements MusicApi {
   /** A conexão em andamento (resolve quando o `connect` termina, dê no que der): a pausa pedida nela espera. */
   private connecting: Promise<void> | null = null;
 
+  // ---- M3: o controle da pessoa e o que toca agora
+  private readonly poll: (fn: () => void, ms: number) => () => void;
+  private readonly later: (fn: () => void, ms: number) => () => void;
+  private readonly visibility: MusicVisibility;
+  private readonly offVisibility: () => void;
+  private readonly nowListeners = new Set<(now: MusicNowPlaying | null) => void>();
+  /** A pausa é da pessoa (o ⏯ daqui, ou vista na aba): o play da leitura não a desfaz. */
+  private userPaused = false;
+  /** Tocando ou não, como a aba disse por último (null: não diz, ou ainda não perguntou). */
+  private observed: boolean | null = null;
+  /** O que a aba disse que toca (título, artista, o que dá para fazer). */
+  private tabNow: MusicTabNow | null = null;
+  private stopPoll: (() => void) | null = null;
+  private cancelRefresh: (() => void) | null = null;
+  /** Sobe a cada ação nossa no player (⏯ da pessoa, pausa e retomada da leitura). */
+  private actionSeq = 0;
+  private lastActionAt = -Infinity;
+  /** A última forma emitida do que toca, para não repetir aviso igual. */
+  private lastNowKey = 'null';
+
   constructor(opts: MusicOptions) {
     this.out = opts.out;
     this.bridge = opts.bridge;
@@ -203,6 +270,90 @@ export class Music implements MusicApi {
       const h = setInterval(fn, ms);
       return () => clearInterval(h);
     });
+    this.poll = opts.poll ?? ((fn, ms) => {
+      const h = setInterval(fn, ms);
+      return () => clearInterval(h);
+    });
+    this.later = opts.later ?? ((fn, ms) => {
+      const h = setTimeout(fn, ms);
+      return () => clearTimeout(h);
+    });
+    this.visibility = opts.visibility ?? documentVisibility();
+    // Escondido, o polling para; visível de novo, pergunta já e volta a perguntar.
+    this.offVisibility = this.visibility.onChange(() => {
+      if (this.destroyed) return;
+      if (this.visibility.visible()) this.startPolling();
+      else this.stopPolling();
+    });
+  }
+
+  get nowPlaying(): MusicNowPlaying | null {
+    const link = this.link;
+    if (!link || this.current.state !== 'connected') return null;
+    const t = this.tabNow;
+    const hold: MusicNowPlaying['hold'] = this.userPaused ? 'person' : this.wantPaused ? 'reading' : undefined;
+    const now: MusicNowPlaying = { can: t ? { ...t.can } : { playPause: false, previous: false, next: false } };
+    // Sem o título da faixa, o da aba (o que veio na conexão, ou o que a aba diz agora).
+    const title = t?.title || link.source.title.trim();
+    if (title) now.title = title;
+    if (t?.artist) now.artist = t.artist;
+    if (hold) {
+      now.hold = hold;
+      now.playing = false;
+    } else if (this.observed !== null) {
+      now.playing = this.observed;
+    }
+    return now;
+  }
+
+  onNowPlaying(listener: (now: MusicNowPlaying | null) => void): () => void {
+    this.nowListeners.add(listener);
+    return () => this.nowListeners.delete(listener);
+  }
+
+  /**
+   * O ⏮ ⏯ ⏭ da pessoa. A pausa vira da pessoa (o play da leitura não a desfaz) e o play desfaz qualquer pausa,
+   * a da leitura também (toca com a leitura parada). Vai pela mesma fila da pausa da leitura: o background vê
+   * os pedidos na ordem. 'unsupported': sem permissão do site ou sem como mandar; 'failed': deu erro.
+   */
+  async control(action: MusicControlAction): Promise<MusicControlResult> {
+    const link = this.link;
+    if (!link || this.destroyed) return 'unsupported';
+    const gen = this.gen;
+    this.markAction();
+    const wasUserPaused = this.userPaused;
+    if (action === 'play' || action === 'pause') {
+      // O ⏯ da pessoa manda mais que a pausa da leitura: a aba a esquece (tab-control.ts), e daqui também.
+      this.tabPaused = false;
+      this.pauseAttempted = false;
+      if (action === 'play') {
+        this.userPaused = false;
+        this.wantPaused = false;
+        this.applyMute(); // o som volta já (o plano B, se havia, sai)
+      } else {
+        this.userPaused = true; // o mudo do plano B, se havia, só sai quando a aba confirmar a pausa
+      }
+      this.emitNow();
+    }
+    const run = this.chain.then(() => this.bridge.control(action));
+    this.chain = run.then(() => undefined, () => undefined);
+    let reply: MusicControlReply;
+    try {
+      reply = await run;
+    } catch {
+      reply = { ok: false, reason: 'failed' };
+    }
+    if (gen !== this.gen || this.link !== link) return 'failed';
+    const ok = reply.ok && reply.result === 'ok';
+    if (reply.ok) this.tabNow = reply.now;
+    if (action === 'pause' && !ok) this.userPaused = wasUserPaused; // não pausou: a pausa não é da pessoa
+    if (ok && action === 'play') this.observed = true;
+    if (ok && action === 'pause') this.observed = false;
+    this.applyMute();
+    this.emitNow();
+    this.refreshSoon();
+    if (ok) return 'ok';
+    return reply.ok || reply.reason !== 'failed' ? 'unsupported' : 'failed';
   }
 
   get state(): MusicState {
@@ -230,6 +381,9 @@ export class Music implements MusicApi {
     this.teardown(false);
     const gen = ++this.gen;
     this.wantPaused = false; // decisão do Cleber (09/12): a música conectada toca até a leitura pausar
+    this.userPaused = false;
+    this.observed = null;
+    this.tabNow = null;
     const src: MusicSource = { tabId: source.tabId, origin: source.origin, title: source.title };
     this.emit({ state: 'connecting', title: src.title, origin: src.origin });
 
@@ -308,6 +462,8 @@ export class Music implements MusicApi {
       void this.sync();
     }
     this.emit({ state: 'connected', title: src.title, origin: src.origin });
+    this.emitNow();
+    this.startPolling();
     return true;
   }
 
@@ -331,6 +487,7 @@ export class Music implements MusicApi {
   pause(): Promise<MusicPausePath> {
     this.wantPaused = true;
     this.pauseAttempted = false;
+    this.markAction();
     if (!this.link) {
       // Conectando: o fim do connect aplica a pausa; a resposta (aba ou mudo) espera por ele.
       const wait = this.current.state === 'connecting' ? this.connecting : null;
@@ -340,17 +497,23 @@ export class Music implements MusicApi {
         return this.tabPaused ? 'tab' : 'mute';
       });
     }
+    this.emitNow();
+    // A pessoa já pausou: a leitura não mexe na aba e não precisa do mudo.
+    if (this.userPaused) return Promise.resolve('tab');
     this.applyMute(); // silêncio já, sem esperar a volta do background
     return this.sync().then(() => {
       if (!this.link || !this.wantPaused) return 'none';
-      return this.tabPaused ? 'tab' : 'mute';
+      return this.tabPaused || this.userPaused ? 'tab' : 'mute';
     });
   }
 
   resume(): Promise<MusicPausePath> {
     this.wantPaused = false;
     this.lastResume = 'mute';
+    this.markAction();
     if (!this.link) return Promise.resolve('none');
+    this.emitNow();
+    // A pausa da pessoa fica: o play da leitura não a desfaz (a aba não tem nada nosso a retomar).
     this.applyMute();
     return this.sync().then(() => (this.link ? this.lastResume : 'none'));
   }
@@ -376,7 +539,9 @@ export class Music implements MusicApi {
     this.teardown(true);
     this.gen++;
     this.destroyed = true;
+    this.offVisibility();
     this.listeners.clear();
+    this.nowListeners.clear();
   }
 
   // ---------------------------------------------------------------- internos
@@ -404,6 +569,13 @@ export class Music implements MusicApi {
     for (const n of [link.input, link.analyser, link.level, link.volume, link.duck, link.mute, link.limiter]) n.disconnect();
     this.tabPaused = false;
     this.pauseAttempted = false;
+    this.userPaused = false;
+    this.observed = null;
+    this.tabNow = null;
+    this.stopPolling();
+    this.cancelRefresh?.();
+    this.cancelRefresh = null;
+    this.emitNow();
     if (notify) {
       try {
         this.bridge.ended(link.source.tabId);
@@ -426,7 +598,8 @@ export class Music implements MusicApi {
     const link = this.link;
     const ctx = this.out.context;
     if (!link || !ctx) return;
-    const target = this.wantPaused && !this.tabPaused ? 0 : 1;
+    // A pausa da pessoa não é muda: ela pausou na aba (o ⏯ daqui ou lá).
+    const target = this.wantPaused && !this.tabPaused && !this.userPaused ? 0 : 1;
     if (target === link.muteTarget) return;
     link.muteTarget = target;
     link.mute.gain.setTargetAtTime(target, ctx.currentTime, target === 0 ? DUCK_ATTACK_TC : DUCK_RELEASE_TC);
@@ -449,7 +622,7 @@ export class Music implements MusicApi {
       if (!this.link) return;
       const gen = this.gen;
       let action: 'pause' | 'resume';
-      if (this.wantPaused && !this.tabPaused && !this.pauseAttempted) {
+      if (this.wantPaused && !this.tabPaused && !this.pauseAttempted && !this.userPaused) {
         action = 'pause';
         this.pauseAttempted = true;
       } else if (!this.wantPaused && this.tabPaused) {
@@ -467,13 +640,110 @@ export class Music implements MusicApi {
       if (action === 'pause') {
         // Só conta a pausa que achou o que pausar: sem mídia tocando no DOM (`new Audio()` solto, iframe, botão
         // do Spotify mudado) a aba segue tocando, e o certo é o plano B.
-        if (res.ok && res.acted) this.tabPaused = true;
+        if (res.ok && res.acted) {
+          this.tabPaused = true;
+          this.observed = false;
+        } else if (res.ok && res.idle) {
+          // A aba já estava parada, pela pessoa (o play da leitura não a retoma): sem plano B, sem aviso.
+          this.userPaused = true;
+          this.observed = false;
+        }
       } else {
         this.tabPaused = false; // retomada que falhou não tem outra tentativa: a aba é da pessoa
         this.lastResume = res.ok ? 'tab' : 'mute';
+        if (res.ok && res.acted) this.observed = true;
       }
       this.applyMute();
+      this.emitNow();
     }
+  }
+
+  // ---------------------------------------------------------------- o que toca agora (M3)
+
+  /** Uma ação nossa no player: leituras do que toca começadas antes dela não contam como da pessoa. */
+  private markAction(): void {
+    this.actionSeq++;
+    this.lastActionAt = this.now();
+  }
+
+  /** Avisa a tela se o que toca mudou (título, artista, estado do ⏯, quem segura a pausa, o que dá para fazer). */
+  private emitNow(): void {
+    const now = this.nowPlaying;
+    const key = JSON.stringify(now);
+    if (key === this.lastNowKey) return;
+    this.lastNowKey = key;
+    for (const l of [...this.nowListeners]) {
+      try {
+        l(now ? { ...now, can: { ...now.can } } : null);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  }
+
+  /** Liga o polling: só conectada e com o leitor visível. Pergunta já e a cada NOW_PLAYING_POLL_MS. */
+  private startPolling(): void {
+    if (this.stopPoll || !this.link || this.current.state !== 'connected' || !this.visibility.visible()) return;
+    this.stopPoll = this.poll(() => this.refresh(), NOW_PLAYING_POLL_MS);
+    this.refresh();
+  }
+
+  private stopPolling(): void {
+    this.stopPoll?.();
+    this.stopPoll = null;
+  }
+
+  /** Confere de novo daqui a pouco (depois de uma ação: a faixa e o estado novos). */
+  private refreshSoon(): void {
+    this.cancelRefresh?.();
+    this.cancelRefresh = this.later(() => {
+      this.cancelRefresh = null;
+      if (this.visibility.visible()) this.refresh();
+    }, CONTROL_REFRESH_MS);
+  }
+
+  /** Pergunta à aba o que toca. Fora da fila da pausa: só lê (e instala o gancho do mediaSession). */
+  private refresh(): void {
+    const link = this.link;
+    if (!link || this.destroyed) return;
+    const gen = this.gen;
+    const seq = this.actionSeq;
+    const startedAt = this.now();
+    void this.bridge.now().then((reply) => {
+      if (gen !== this.gen || this.link !== link || this.destroyed) return;
+      this.applyTabReply(reply, seq === this.actionSeq && startedAt - this.lastActionAt >= CONTROL_SETTLE_MS);
+    }, () => {});
+  }
+
+  /**
+   * A resposta do polling. Com `trusted` (nenhuma ação nossa no meio nem logo antes), o play e a pausa feitos
+   * na própria aba contam como da pessoa: pausou lá (tocava e parou sem ser por nós) vira a pausa da pessoa;
+   * deu play lá desfaz a pausa dela, e também a da leitura (a música é dela de novo).
+   */
+  private applyTabReply(reply: MusicControlReply, trusted: boolean): void {
+    if (!reply.ok) {
+      this.tabNow = null; // sem permissão ou fora do ar: o título da aba e nada a controlar
+      this.emitNow();
+      return;
+    }
+    const before = this.observed;
+    const seen = reply.now.playing;
+    this.tabNow = reply.now;
+    if (trusted && seen !== null) {
+      if (seen && (this.userPaused || (this.wantPaused && this.tabPaused))) {
+        // Play na aba, com a música parada pela pessoa ou pela leitura: a música é dela de novo, e nenhuma das
+        // duas pausas vale mais (a leitura só volta a segurar na próxima pausa dela).
+        this.userPaused = false;
+        this.wantPaused = false;
+        this.tabPaused = false;
+        this.pauseAttempted = false;
+      } else if (!seen && before === true && !this.wantPaused && !this.userPaused) {
+        this.userPaused = true; // pausou na aba, sem ser por nós
+      }
+    }
+    if (seen !== null) this.observed = seen; // a aba não diz: fica o último que ela disse
+    this.applyMute();
+    this.emitNow();
   }
 
   /** Uma leitura do medidor e, com música bastante na janela, o ajuste do ganho de nivelamento. */

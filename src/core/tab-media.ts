@@ -15,6 +15,12 @@ export interface TabMediaResult {
   acted: boolean;
   /** media: `<audio>`/`<video>` · spotify: o botão do player do Spotify Web · none: nada a fazer. */
   how: 'media' | 'spotify' | 'none';
+  /**
+   * Só na pausa sem nada a pausar: a aba diz que a música já estava parada (o `playbackState` 'paused' do
+   * mediaSession, o player do Spotify parado, ou mídia do DOM que já tocou e está pausada, sem nenhuma
+   * tocando). Foi a pessoa: não é o plano B, e a retomada da leitura não a toca (M3).
+   */
+  idle?: boolean;
 }
 
 /**
@@ -95,7 +101,21 @@ export function pauseTabMedia(expectedOrigin: string): TabMediaResult {
   }
 
   scope[KEY] = hold;
-  return { acted: how !== 'none', how };
+  if (how !== 'none') return { acted: true, how };
+  // Nada a pausar: parada pela pessoa (a aba diz) ou tocando por onde não achamos (o plano B, mudo).
+  const state = navigator.mediaSession?.playbackState;
+  let idle = state === 'paused';
+  if (!idle && state !== 'playing') {
+    const all = Array.from(document.querySelectorAll('audio, video')) as HTMLMediaElement[];
+    const anyPlaying = all.some((el) => !el.paused && !el.ended);
+    idle = !anyPlaying && all.some((el) => el.paused && el.currentTime > 0);
+  }
+  if (!idle && location.hostname === 'open.spotify.com') {
+    // ESPECÍFICO DO SPOTIFY WEB: o botão existe e diz "Play"/"Tocar".
+    const b = document.querySelector<HTMLElement>('[data-testid="control-button-playpause"]');
+    idle = !!b && state !== 'playing' && !/^paus/i.test(b.getAttribute('aria-label') ?? '');
+  }
+  return idle ? { acted: false, how: 'none', idle: true } : { acted: false, how: 'none' };
 }
 
 /**
@@ -151,5 +171,5 @@ export function parseTabMediaResult(x: unknown): TabMediaResult | null {
   const r = x as Record<string, unknown>;
   if (typeof r.acted !== 'boolean') return null;
   if (r.how !== 'media' && r.how !== 'spotify' && r.how !== 'none') return null;
-  return { acted: r.acted, how: r.how };
+  return r.idle === true && !r.acted ? { acted: false, how: r.how, idle: true } : { acted: r.acted, how: r.how };
 }
