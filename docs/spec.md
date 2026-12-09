@@ -804,6 +804,18 @@ Fontes de leitura: `'Undertone Literata', Georgia, serif` · `'Undertone Atkinso
   nele.
 - Nada sai da máquina: sem rede própria, sem telemetria. A voz é a do sistema/navegador.
 
+### Licença e publicação (09/12/2026)
+
+- **Licença:** desde 09/12/2026 o Undertone é GPL-3.0-or-later, com o código em
+  https://github.com/obelucca/undertone. A GPL vem do espeak-ng, que o phonemizer embute.
+- **O que o `dist` leva:** `LICENSE`, `THIRD_PARTY.md`, `licenses/Apache-2.0.txt` e a OFL das fontes em `fonts/`.
+- **Ícone:** o de 128 tem a arte em 96×96 com 16 px de margem transparente, que é o formato da loja.
+- **Link de apoio:** o popup ganhou no rodapé o link "Apoie o Undertone", para o Buy Me a Coffee, definido em
+  `src/core/links.ts`. Ele só abre a página numa aba nova; a extensão não manda nada para lá.
+- **Pacote:** `npm run package` gera o ZIP da loja e recusa a geração se a versão do manifesto divergir da do
+  `package.json` ou se o link de apoio ainda tiver o marcador.
+- **Material da ficha:** está em `store/`; a política de privacidade fica em `PRIVACY.md`.
+
 ## Fora do MVP
 
 Voz paga com ducking pelo volume real (v0.2), biblioteca de artigos (v0.3),
