@@ -321,7 +321,9 @@ com reticências. Sem botões e sem borda embaixo: os ajustes ficam no "Aa" da i
   **Esperando o áudio** (N4: tocando, mas a voz neural ainda carrega o modelo ou o trecho atrasou;
   `onWaiting`): `aria-busy="true"` no play e um anel de 2 px do acento que pulsa em volta dele (5 px por
   fora, `::before` absoluto: não mexe no layout e cabe nos 64 px da ilha); com `prefers-reduced-motion`,
-  o anel fica parado.
+  o anel fica parado. Espera que passa de 1 s (`WAIT_NOTICE_MS`, a carga fria do modelo) é anunciada **uma
+  vez** pelo aviso (L10, `aria-live`): "Carregando a voz…". Se a espera acaba antes (ou a pessoa pausa), nada
+  é anunciado.
 - **Direita** (56 px, raio 28): `[velocidade][som][Aa]`. O botão da velocidade mostra o valor ("0,9×") e
   abre um painel com as 5 velocidades `0,7× 0,8× 0,9× 1× 1,2×` (`aria-pressed`; escolher fecha o
   painel). O botão do som mostra o som escolhido ("Chuva" ou "Sem som", com o ícone do som; `aria-label`
@@ -399,13 +401,15 @@ variável de tema (testado).
   ordem do `sortVoices`, as online marcadas "(online)", com value `browser:<voiceURI>`. Até o `loadVoices`
   terminar, o grupo do navegador diz "Carregando vozes…" (o select já fica habilitado: a Bella não espera);
   sem nenhuma voz no idioma, "Voz padrão do navegador" (`browser:`). Só o `change` do select grava: uma voz
-  do navegador grava `voice: 'browser'` e `browserVoiceURI`; Bella ou Kristin gravam `voice` e **mantêm o
-  `browserVoiceURI`**, que é a reserva. A do navegador escolhida que sumiu (ou sem preferência) aparece como
+  do navegador da lista grava `voice: 'browser'` e `browserVoiceURI`; a opção provisória ("Carregando
+  vozes…") e a "Voz padrão do navegador" gravam só `voice: 'browser'` (o `browserVoiceURI` lembrado fica);
+  Bella ou Kristin gravam `voice` e **mantêm o `browserVoiceURI`**, que é a reserva. A do navegador escolhida que sumiu (ou sem preferência) aparece como
   a primeira do idioma, sem gravar.
 - **Dica embaixo do select** (`.ut-voice-hint`): carregando, "Carregando a voz…"; pronta, nada; na reserva
   por falha (`load-error`, `synth-error`, `slow`), o motivo (`fallbackNotice`: "A voz Bella não carregou.
   Seguimos com a voz do navegador.") e um botão **"Tentar de novo"** (`retry()` da fachada, da mesma palavra
-  e no mesmo estado; se o foco estava nele quando some, vai para o select); sem isolamento, Worker ou WASM
+  e no mesmo estado; `aria-describedby` no texto da dica, para quem chega pelo Tab ouvir o motivo; se o foco
+  estava nele quando some, vai para o select); sem isolamento, Worker ou WASM
   (`unsupported`), "A voz neural não roda neste navegador; usando a do navegador.", discreto, sem aviso na
   tela. Sem voz do navegador no idioma, "Não encontrei voz em inglês neste navegador." se soma à dica quando
   é a do navegador que fala (e o aviso L11 só sai nesse caso).
@@ -462,16 +466,20 @@ para os testes. Cada leitor cria **um** `AudioOut` e o passa ao `Ambience` (`{ o
 (`new VoiceNarrator(model, events, selection, { out })`): voz e fundo no mesmo `AudioContext`. A seleção
 inicial é `{ choice: settings.voice, browserVoice: null }`; a montagem não emite evento, e a tela lê
 `narrator.status` logo depois do construtor e chama `jumpTo(posição salva)` no mesmo tick (a carga em ócio
-da voz neural prepara a cabeça dali). Quando o `loadVoices` termina, `setVoice` com a **mesma** `choice` e a
-voz do navegador (a escolhida, ou a primeira do idioma): só a reserva muda. Fechar o leitor destrói a
+da voz neural prepara a cabeça dali). Quando o `loadVoices` termina **com pelo menos uma voz no idioma**,
+`setVoice` com a **mesma** `choice` (a de `settings.voice` naquele momento) e a voz do navegador (a do
+`browserVoiceURI` se ela está na lista, senão a primeira do idioma): só a reserva, ou a do navegador
+escolhida, muda; o motor não é trocado. Sem nenhuma voz no idioma, ou com o `loadVoices` falhando, não há
+`setVoice`: a voz do navegador segue a padrão do `lang` (`browserVoice: null`). Fechar o leitor destrói a
 fachada (que encerra o Worker), o ambiente e, por último, o `AudioOut`.
 
 **Ambiente e gestos:** o primeiro play, duplo clique, toque num som ou mexida no "Som ambiente" com um som
 escolhido chama `ambience.start()`; antes dele, ainda síncrono no gesto, `out.ensure()` cria ou retoma o
 contexto (em todo gesto desses, não só no primeiro). A voz vem antes: `narrator.toggle()` e depois a saída.
 Ducking
-liga quando a voz toca e desliga ao pausar; com o volume da voz em 0% não liga (mexer no volume da voz
-tocando reaplica). Pausar a voz **não** para o ambiente. Fechar o leitor para tudo.
+liga só com a voz **soando**: tocando, sem espera de áudio (`onWaiting`) e com o volume da voz acima de 0%.
+Ao pausar ou entrar em espera (carga fria da voz neural, trecho atrasado) o fundo volta; ao sair da espera,
+abaixa de novo (mexer no volume da voz tocando reaplica). Pausar a voz **não** para o ambiente. Fechar o leitor para tudo.
 
 ### Temas (variáveis CSS na raiz `.ut-root`)
 
@@ -526,7 +534,7 @@ Respostas às lacunas que o plano do arquiteto levantou. Valem como parte da spe
 | L8 | "N min" na meta | `max(1, ceil(palavras / 150))`, a 1×; só o "restantes" do rodapé usa a velocidade |
 | L9 | Espaço com foco num botão | se o alvo é `button`, `[role=switch]` ou `[role=slider]`, deixar o comportamento nativo; não é play/pausa |
 | L10 | onde aparece o aviso (`onNotice`) | linha acima do rodapé (desde a F5, logo acima das ilhas; desde a F7, com o painel de ajustes aberto, no alto da tela, acima dele), `role="status"`, some em 4 s |
-| L11 | nenhuma voz no idioma | aviso "Não encontrei voz em inglês neste navegador." e o play segue com a voz padrão do `lang` |
+| L11 | nenhuma voz no idioma | o play segue com a voz padrão do `lang`. Desde o N4, o aviso "Não encontrei voz em inglês neste navegador." (e o mesmo texto na dica da voz) só sai quando é a voz do navegador que fala (escolhida ou reserva); com a neural falando, nada |
 | L12 | `play()` depois do fim | recomeça da palavra 0 |
 | L13 | `reader.html` com id inexistente/podado | tela "Este artigo não está mais guardado. Abra de novo a partir da página." |
 | L14 | erro vindo de atalho (sem popup) | `chrome.action.setBadgeText({tabId, text:'!'})` + `setTitle` com a mensagem, por 4 s |

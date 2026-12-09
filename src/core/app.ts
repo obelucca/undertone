@@ -56,6 +56,8 @@ export const SOUND_NOTE_NEURAL = 'Enquanto a voz fala, o fundo abaixa um pouco; 
 export const VOICE_LOADING_HINT = 'Carregando a voz…';
 export const VOICE_UNSUPPORTED_HINT = 'A voz neural não roda neste navegador; usando a do navegador.';
 export const RETRY_LABEL = 'Tentar de novo';
+/** Espera de áudio mais longa que isto (carga fria do modelo) é anunciada uma vez pelo aviso. */
+export const WAIT_NOTICE_MS = 1000;
 /** Rótulos dos grupos do select VOZ. */
 export const LOCAL_VOICES_GROUP = 'Neste computador';
 export const BROWSER_VOICES_GROUP = 'Do navegador';
@@ -473,6 +475,9 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   let openPop: PopId | null = null;
   let playing = false;
+  /** Tocando, mas sem áudio ainda (carga da voz neural ou trecho atrasado). */
+  let waiting = false;
+  let waitNoticeTimer: ReturnType<typeof setTimeout> | null = null;
   let pointerNear = false;
   let focusInDock = false;
   let compact = false;
@@ -636,8 +641,11 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     if (!picked) return;
     if (picked.choice === 'browser') {
       const v = picked.browserVoiceURI ? voiceByURI.get(picked.browserVoiceURI) ?? null : null;
-      update({ voice: 'browser', browserVoiceURI: v ? v.voiceURI : null });
-      narrator.setVoice({ choice: 'browser', browserVoice: v });
+      // O browserVoiceURI só muda com uma voz de verdade da lista. A opção provisória ("Carregando
+      // vozes…", antes do loadVoices) e a "Voz padrão do navegador" não apagam a voz lembrada.
+      if (v) update({ voice: 'browser', browserVoiceURI: v.voiceURI });
+      else update({ voice: 'browser' });
+      narrator.setVoice({ choice: 'browser', browserVoice: v ?? reserveVoice() });
     } else {
       // A voz do navegador escolhida antes fica guardada: é a reserva.
       update({ voice: picked.choice });
@@ -646,8 +654,10 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     renderVoice();
   });
   // A dica: um texto e, na reserva por falha, o botão "Tentar de novo".
-  const voiceHintText = el(doc, 'span', { class: 'ut-voice-hint-text' });
-  const retryBtn = el(doc, 'button', { type: 'button', class: 'ut-voice-retry', hidden: true }, RETRY_LABEL);
+  const voiceHintText = el(doc, 'span', { class: 'ut-voice-hint-text', id: 'ut-voice-hint-text' });
+  // Pelo Tab, o botão chega sozinho: a descrição é o motivo da reserva.
+  const retryBtn = el(doc, 'button',
+    { type: 'button', class: 'ut-voice-retry', 'aria-describedby': 'ut-voice-hint-text', hidden: true }, RETRY_LABEL);
   // O botão some com o status novo (renderVoice): se o foco estava nele, vai para o select.
   retryBtn.addEventListener('click', () => narrator.retry());
   const voiceHintEl = el(doc, 'p', { class: 'ut-voice-hint', hidden: true }, voiceHintText, retryBtn);
@@ -657,7 +667,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   const voiceVolumeRange = rangeInput('Volume da voz', { min: 0, max: 100, step: 1 }, settings.voiceVolume, percent, (v) => {
     narrator.setVolume(v / 100);
     update({ voiceVolume: v });
-    ambience.duck(narrator.playing && v > 0); // voz muda não abaixa o fundo
+    applyDuck(); // voz muda não abaixa o fundo
   }, 'voz');
   voiceVolumeRange.label.classList.add('ut-voice-volume');
 
@@ -833,7 +843,8 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     onPlayState(isPlaying) {
       if (destroyed) return;
       updatePlay(isPlaying);
-      ambience.duck(isPlaying && settings.voiceVolume > 0); // voz em 0% não abaixa o fundo
+      if (!isPlaying) showWaiting(false); // pausado não espera áudio
+      applyDuck();
     },
     onEnd() {
       if (destroyed) return;
@@ -917,10 +928,33 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     if (target && !target.selected) target.selected = true;
   }
 
-  /** Esperando o áudio: aria-busy no play e o anel que pulsa (CSS), sem mexer no layout. */
+  /**
+   * Esperando o áudio: aria-busy no play e o anel que pulsa (CSS), sem mexer no layout. O fundo volta ao
+   * normal enquanto não há voz; espera que passa de WAIT_NOTICE_MS (carga fria) é anunciada uma vez.
+   */
   function showWaiting(w: boolean): void {
+    if (w === waiting) return;
+    waiting = w;
     if (w) playBtn.setAttribute('aria-busy', 'true');
     else playBtn.removeAttribute('aria-busy');
+    clearWaitNotice();
+    if (w) {
+      waitNoticeTimer = setTimeout(() => {
+        waitNoticeTimer = null;
+        if (!destroyed && waiting) notice(VOICE_LOADING_HINT);
+      }, WAIT_NOTICE_MS);
+    }
+    applyDuck();
+  }
+
+  function clearWaitNotice(): void {
+    if (waitNoticeTimer !== null) clearTimeout(waitNoticeTimer);
+    waitNoticeTimer = null;
+  }
+
+  /** O fundo só abaixa com a voz soando: tocando, sem espera de áudio e com o volume dela acima de 0. */
+  function applyDuck(): void {
+    ambience.duck(playing && !waiting && settings.voiceVolume > 0);
   }
 
   /** O Ambience mudou o estado de carga de um som: guarda, redesenha e, se não carregou, avisa. */
@@ -1484,6 +1518,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       void flushPending();
       if (noticeTimer !== null) clearTimeout(noticeTimer);
       noticeTimer = null;
+      clearWaitNotice();
       clearCompactTimer();
       if (jumpTimer !== null) clearTimeout(jumpTimer);
       jumpTimer = null;

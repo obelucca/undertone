@@ -8,7 +8,7 @@ import {
   paragraphStarts, progressButtonLabel, progressLabel, soundShort, soundSummary, statusText, coveredBottom, wordFraction,
   wordInView, wordText, type KeyTarget,
   BROWSER_VOICES_GROUP, LOCAL_VOICES_GROUP, RETRY_LABEL, SOUND_NOTE_NEURAL, VOICE_LOADING_HINT, parseVoiceValue, soundNote,
-  voiceHint, voiceValue, type ReaderNarrator,
+  voiceHint, voiceValue, WAIT_NOTICE_MS, type ReaderNarrator,
 } from './app.ts';
 import { Narrator } from './narrator.ts';
 import { VoiceNarrator, fallbackNotice } from './voice-narrator.ts';
@@ -2462,6 +2462,108 @@ describe('voz neural na aba Som (N4)', () => {
     assert.equal(m2.q('.ut-notice').textContent, NO_VOICE_NOTICE);
     assert.equal(selected(m2.q('#ut-voice')), 'browser:');
     await m2.done();
+  });
+
+  test('a opção provisória ("Carregando vozes…") não apaga a voz do navegador lembrada', async () => {
+    const m = await mount({ settings: { browserVoiceURI: 'uri-b' }, voices: [] }); // as vozes não chegam (1,5 s)
+    const select = m.q('#ut-voice');
+    assert.equal(m.q('#ut-voice optgroup:last-child option').textContent, 'Carregando vozes…');
+    choose(select, 'browser:uri-b');
+    assert.deepEqual(m.log.filter((l) => l.startsWith('setVoice')), ['setVoice(browser,null)'], 'a padrão do idioma até as vozes chegarem');
+    const s = await settingsSaved();
+    assert.equal(s.voice, 'browser');
+    assert.equal(s.browserVoiceURI, 'uri-b', 'o URI lembrado fica');
+    await m.done();
+  });
+
+  test('"Tentar de novo" tem a dica como descrição (pelo Tab ele chega com o motivo)', async () => {
+    const m = await mount({ status: { state: 'browser', reason: 'slow' } });
+    const id = m.q('.ut-voice-retry').getAttribute('aria-describedby');
+    assert.ok(id);
+    assert.equal(m.q(`#${id}`), m.q('.ut-voice-hint-text'));
+    await m.done();
+  });
+
+  test('ducking só com a voz soando: na espera do áudio o fundo volta; saindo dela, abaixa', async () => {
+    const ducks: boolean[] = [];
+    const undo = spyOn(Ambience.prototype, 'duck', (_o, _s, args) => void ducks.push(args[0] as boolean));
+    try {
+      const m = await mount();
+      m.voice.play = function () { // como o motor neural frio: toca, mas espera o áudio
+        this.log.push('play'); this.playing = true; this.events.onPlayState(true); this.events.onWaiting?.(true);
+      };
+      m.voice.toggle = function () { if (this.playing) this.pause(); else this.play(); };
+      click(m.q('.ut-play'));
+      assert.equal(ducks.at(-1), false, 'tocando sem som ainda: o fundo não abaixa');
+      const input = m.q('.ut-voice-volume input') as HTMLInputElement;
+      input.value = '80';
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      assert.equal(ducks.at(-1), false, 'mexer no volume na espera também não');
+      m.voice.events.onWaiting?.(false);
+      assert.equal(ducks.at(-1), true, 'o som chegou: abaixa');
+      m.voice.events.onWaiting?.(true);
+      assert.equal(ducks.at(-1), false, 'faltou áudio: volta');
+      m.voice.events.onWaiting?.(false);
+      click(m.q('.ut-play')); // pausa
+      assert.equal(ducks.at(-1), false);
+      await m.done();
+    } finally {
+      undo();
+    }
+  });
+
+  test('carga fria: espera de mais de 1 s depois do play anuncia "Carregando a voz…" uma vez; espera curta não', async (t) => {
+    const m = await mount({ status: { state: 'ready', voice: 'kitten-bella' } });
+    await tick();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const notice = () => m.q('.ut-notice').textContent;
+      click(m.q('.ut-play'));
+      m.voice.events.onWaiting?.(true);
+      t.mock.timers.tick(WAIT_NOTICE_MS - 50);
+      m.voice.events.onWaiting?.(false);
+      t.mock.timers.tick(500);
+      assert.equal(notice(), '', 'a espera acabou antes: nada a anunciar');
+      m.voice.events.onWaiting?.(true);
+      t.mock.timers.tick(WAIT_NOTICE_MS);
+      assert.equal(notice(), VOICE_LOADING_HINT);
+      assert.equal(m.q('.ut-notice').getAttribute('aria-live'), 'polite');
+      t.mock.timers.tick(5000); // o aviso some e não volta na mesma espera
+      assert.equal(notice(), '');
+      m.voice.events.onWaiting?.(false);
+      m.voice.events.onWaiting?.(true);
+      click(m.q('.ut-play')); // pausar antes de 1 s cancela o anúncio
+      t.mock.timers.tick(WAIT_NOTICE_MS * 2);
+      assert.equal(notice(), '');
+      m.handle.destroy();
+    } finally {
+      t.mock.timers.reset();
+    }
+    await m.done();
+  });
+
+  test('evento do narrador depois do destroy: não mexe no DOM nem lança', async () => {
+    const m = await mount();
+    const root = m.q('.ut-root');
+    const play = m.q('.ut-play');
+    const word = () => root.querySelector('.ut-w.on')?.getAttribute('data-w');
+    const before = { word: word(), label: play.getAttribute('aria-label'), hint: m.q('.ut-voice-hint-text').textContent, cls: root.className };
+    m.handle.destroy();
+    assert.equal(m.host.querySelector('.ut-root'), null);
+    const ev = m.voice.events;
+    assert.doesNotThrow(() => {
+      ev.onWord(5);
+      ev.onPlayState(true);
+      ev.onWaiting?.(true);
+      ev.onVoiceStatus?.({ state: 'browser', reason: 'load-error' });
+      ev.onNotice('depois do fim');
+      ev.onEnd();
+    });
+    await new Promise((r) => setTimeout(r, WAIT_NOTICE_MS + 100)); // nem o anúncio da espera
+    assert.deepEqual({ word: word(), label: play.getAttribute('aria-label'), hint: root.querySelector('.ut-voice-hint-text')?.textContent, cls: root.className }, before);
+    assert.equal(play.hasAttribute('aria-busy'), false);
+    assert.equal(root.querySelector('.ut-notice')?.textContent, '');
+    await m.done();
   });
 
   test('CSS: o anel da espera pulsa em volta do play, por fora e sem ocupar lugar; parado com reduced-motion', () => {
