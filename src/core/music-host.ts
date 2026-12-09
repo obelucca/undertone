@@ -142,14 +142,26 @@ export class MusicHost {
   }
 
   /**
-   * chrome.tabs.onUpdated da aba da música com URL nova (só vem com a permissão do site): outro site
-   * encerra a música. Mesmo site (outra faixa, outro vídeo) continua.
+   * chrome.tabs.onUpdated com navegação (status 'loading') ou URL nova. Um leitor que navega (recarregou, saiu
+   * da reader.html) perdeu a captura com o documento: sai da lista (se ainda for leitor, avisa de novo ao
+   * carregar) e o que a pausa segurou volta a tocar. A aba da música indo para outro site encerra a música;
+   * mesmo site (outra faixa, outro vídeo) continua. A URL só vem com a permissão do site: sem ela, a captura
+   * segue até a trilha acabar.
    */
-  tabNavigated(tabId: number, url: string): Promise<void> {
+  tabUpdated(tabId: number, url?: string): Promise<void> {
     return this.serial(async () => {
+      const readers = await this.readers();
+      if (tabId in readers) {
+        delete readers[tabId];
+        await this.d.session.set({ [READERS_KEY]: readers });
+      }
       const music = await this.music();
-      if (!music || music.tabId !== tabId) return;
-      if (originOf(url) === music.origin) return;
+      if (!music) return;
+      if (music.readerTabId === tabId) {
+        await this.release(music);
+        return;
+      }
+      if (music.tabId !== tabId || url === undefined || originOf(url) === music.origin) return;
       await this.clearMusic();
       await this.tell({ type: 'music-stop', readerTabId: music.readerTabId });
     });
@@ -302,7 +314,9 @@ export class MusicHost {
     for (const key of Object.keys(readers)) {
       const id = Number(key);
       const tab = Number.isInteger(id) ? await this.d.getTab(id) : null;
-      if (tab && this.d.isReader(tab)) alive.add(id);
+      // Sem a permissão "tabs", o Chrome não dá a URL de outra aba, nem da reader.html: a aba que avisou
+      // (remetente conferido) e ainda existe conta como leitor; navegar a tira da lista (tabUpdated).
+      if (tab && (tab.url === undefined || this.d.isReader(tab))) alive.add(id);
       else {
         delete readers[key];
         dropped = true;

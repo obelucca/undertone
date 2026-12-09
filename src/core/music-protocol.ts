@@ -46,10 +46,10 @@ export function originPattern(origin: string): string {
   return `${origin}/*`;
 }
 
-/** Nome do site para a tela: o host sem o `www.` (`open.spotify.com`, `youtube.com`). */
+/** Nome do site para a tela: o host sem o `www.` (`open.spotify.com`, `youtube.com`, `localhost:8080`). */
 export function siteName(origin: string): string {
   try {
-    return new URL(origin).hostname.replace(/^www\./, '');
+    return new URL(origin).host.replace(/^www\./, '');
   } catch {
     return '';
   }

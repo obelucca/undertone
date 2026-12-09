@@ -75,13 +75,13 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
   return true; // resposta assíncrona: o canal fica aberto até o sendResponse
 });
 
-// A aba da música ou um leitor fechou; a aba da música foi para outro site (a URL só vem com a permissão
-// do site; sem ela, a captura segue até a trilha acabar).
+// A aba da música ou um leitor fechou; um leitor navegou; a aba da música foi para outro site (a URL só vem
+// com a permissão do site; sem ela, a captura segue até a trilha acabar).
 chrome.tabs.onRemoved.addListener((tabId) => {
   void music.tabRemoved(tabId).catch(() => {});
 });
 chrome.tabs.onUpdated.addListener((tabId, info) => {
-  if (typeof info.url === 'string') void music.tabNavigated(tabId, info.url).catch(() => {});
+  if (info.status === 'loading' || typeof info.url === 'string') void music.tabUpdated(tabId, info.url).catch(() => {});
 });
 
 chrome.commands.onCommand.addListener((command, tab) => {

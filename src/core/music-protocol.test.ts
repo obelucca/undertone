@@ -113,6 +113,7 @@ describe('música: origem e site', () => {
     assert.equal(originPattern('https://open.spotify.com'), 'https://open.spotify.com/*');
     assert.equal(siteName('https://www.youtube.com'), 'youtube.com');
     assert.equal(siteName('https://open.spotify.com'), 'open.spotify.com');
+    assert.equal(siteName('http://127.0.0.1:8768'), '127.0.0.1:8768');
     assert.equal(siteName('lixo'), '');
   });
 });

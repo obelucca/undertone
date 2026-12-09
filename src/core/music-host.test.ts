@@ -295,13 +295,34 @@ describe('MusicHost: fim', () => {
     const t = setup();
     await withReaders(t);
     await t.host.handle({ type: 'music-connect', tabId: 7 });
-    await t.host.tabNavigated(7, `${SPOTIFY}/album/2`);
+    await t.host.tabUpdated(7, `${SPOTIFY}/album/2`);
     assert.ok(record(t));
-    await t.host.tabNavigated(99, 'https://other.com/');
+    await t.host.tabUpdated(99, 'https://other.com/');
     assert.ok(record(t));
-    await t.host.tabNavigated(7, 'https://news.example.com/');
+    await t.host.tabUpdated(7, 'https://news.example.com/');
     assert.equal(record(t), undefined);
     assert.deepEqual(t.sent.at(-1), { type: 'music-stop', readerTabId: 11 });
+  });
+
+  test('leitor que recarrega ou sai da reader.html: perde a captura; retoma a mídia e sai da lista', async () => {
+    const t = setup();
+    await withReaders(t);
+    t.granted.add(`${SPOTIFY}/*`);
+    await t.host.handle({ type: 'music-connect', tabId: 7 });
+    await t.host.handle({ type: 'music-media', action: 'pause' }, 11);
+    await t.host.tabUpdated(11); // status 'loading', sem URL (não temos a permissão "tabs")
+    assert.equal(record(t), undefined);
+    assert.equal(t.injected.at(-1)?.func, resumeTabMedia);
+    assert.deepEqual(Object.keys(t.session.get(READERS_KEY) as object), ['10']);
+  });
+
+  test('sem a permissão "tabs" o Chrome não dá a URL do leitor: a aba que avisou e existe é destino', async () => {
+    const t = setup();
+    t.tabs.set(10, { id: 10 });
+    t.tabs.set(7, { id: 7, url: SPOTIFY, title: 'S' });
+    await t.host.handle({ type: 'music-reader' }, 10);
+    await t.host.handle({ type: 'music-connect', tabId: 7 });
+    assert.equal(t.streamRequests[0]?.consumerTabId, 10);
   });
 
   test('Desconectar no popup: o leitor recebe o "pare" e a mídia pausada é retomada', async () => {

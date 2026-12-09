@@ -266,7 +266,9 @@ a aba. Nada sai da máquina.
 
 - **Destino**: o leitor (`reader.html`) usado por último. Cada leitor avisa o background (`music-reader`) ao
   abrir, ao ganhar o foco e ao voltar a ficar visível; o background guarda em `chrome.storage.session`
-  (`musicReaders`) e escolhe o mais recente que ainda está aberto (`pickReader`).
+  (`musicReaders`) e escolhe o mais recente que ainda está aberto (`pickReader`). Sem a permissão `tabs`, o
+  Chrome não dá ao background a URL da própria `reader.html`: vale a aba que avisou (remetente conferido) e
+  ainda existe; navegar (recarregar, sair do leitor) a tira da lista, e o leitor avisa de novo ao carregar.
 - **Conexão**: popup → `music-connect {tabId}` → o background pede
   `chrome.tabCapture.getMediaStreamId({ targetTabId, consumerTabId: leitor })` e difunde
   `music-stream { readerTabId, streamId, tabId, origin, title }`; só o leitor daquela aba responde, depois
@@ -291,9 +293,10 @@ a aba. Nada sai da máquina.
   enquanto pausado. `pause()` devolve `'tab' | 'mute' | 'none'`. Pedidos repetidos ou fora de ordem
   terminam no último pedido; o mudo é função do pedido mais recente, então nunca fica preso.
 - **Fim**: `disconnect()` para as trilhas (o som volta para a aba) e o background retoma o que a pausa segurou.
-  Trilha encerrada (aba fechada, captura encerrada) vira `disconnected`. A aba da música indo para outro site
-  (visível com a permissão do site) e fechar o leitor também encerram; fechar o leitor mata a captura com o
-  documento, e o background retoma a mídia pausada no `tabs.onRemoved`.
+  Trilha encerrada vira `disconnected`. Medido no Chromium 151: fechar a aba da música e navegar para outro
+  site encerram a trilha pelo próprio Chrome (navegar no mesmo site, não); com a permissão do site o
+  background também vê a URL nova e manda o leitor parar. Fechar ou recarregar o leitor mata a captura com o
+  documento, e o background retoma a mídia pausada (`tabs.onRemoved`/`onUpdated`).
 - **Estado para a tela**: `onState(state)` com `idle | connecting | connected | disconnected | error` e
   `{ title, origin }`.
 
