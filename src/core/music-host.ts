@@ -25,8 +25,9 @@ import {
   type MusicPing,
   type MusicPong,
 } from './music-protocol.ts';
+import { controlInTab, parseControlResult, parseSessionResult, sessionInPage, type TabControlAction } from './tab-control.ts';
 import { parseTabMediaResult, pauseTabMedia, resumeTabMedia } from './tab-media.ts';
-import type { MusicCommand, MusicMediaResult, MusicRequest, MusicSource, MusicStatus } from './types.ts';
+import type { MusicCommand, MusicControlReply, MusicMediaResult, MusicRequest, MusicSource, MusicStatus } from './types.ts';
 
 export const READERS_KEY = 'musicReaders';
 export const MUSIC_KEY = 'music';
@@ -34,6 +35,8 @@ export const MUSIC_KEY = 'music';
 export const READER_REPLY_MS = 10_000;
 /** Quanto o background espera a resposta ao ping (um leitor congelado pelo Chrome não responde). */
 export const PING_MS = 1_500;
+/** Tempo limite de cada injeção do controle (M3): aba travada não prende o ⏯ nem o polling. */
+export const SCRIPT_MS = 2_000;
 /** Quanto o background espera um leitor descartado voltar depois de recarregado, e de quanto em quanto pergunta. */
 export const READER_WAKE_MS = 10_000;
 export const WAKE_POLL_MS = 300;
@@ -78,6 +81,11 @@ export interface MusicHostDeps {
    * A `func` confere a origem dentro da aba (a aba pode ter navegado entre a checagem e a injeção).
    */
   runInTab(tabId: number, func: (origin: string) => unknown, origin: string): Promise<unknown>;
+  /**
+   * chrome.scripting.executeScript({ target: { tabId }, world, func, args }) → o result do quadro principal. Só
+   * para o controle do player (tab-control.ts): `sessionInPage` no MAIN e `controlInTab` no ISOLATED.
+   */
+  runScript(tabId: number, world: 'MAIN' | 'ISOLATED', func: (...args: never[]) => unknown, args: unknown[]): Promise<unknown>;
   now(): number;
 }
 
@@ -105,9 +113,12 @@ function source(r: MusicRecord): MusicSource {
   return { tabId: r.tabId, origin: r.origin, title: r.title };
 }
 
+/** O erro do tempo limite (o controle o distingue de uma injeção que falhou). */
+class Timeout extends Error {}
+
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('tempo esgotado')), ms);
+    const t = setTimeout(() => reject(new Timeout('tempo esgotado')), ms);
     p.then(
       (v) => {
         clearTimeout(t);
@@ -147,6 +158,11 @@ export class MusicHost {
           : this.serial(() => this.media(req.action, senderTab));
       case 'music-ended':
         return senderTab === undefined ? Promise.resolve({ ok: false }) : this.serial(() => this.ended(senderTab, req.tabId)).then(() => ({ ok: true }));
+      case 'music-control':
+      case 'music-now':
+        return senderTab === undefined
+          ? Promise.resolve({ ok: false, reason: 'no-music' } satisfies MusicControlReply)
+          : this.serial(() => this.control(req.type === 'music-now' ? 'probe' : req.action, senderTab));
     }
   }
 
@@ -333,7 +349,44 @@ export class MusicHost {
     if (!result) return { ok: false, reason: 'failed' };
     // Só há o que retomar ao soltar a aba se a pausa achou mídia (acted).
     await this.d.session.set({ [MUSIC_KEY]: { ...music, paused: action === 'pause' ? result.acted : false } });
-    return { ok: true, acted: result.acted };
+    return result.idle ? { ok: true, acted: false, idle: true } : { ok: true, acted: result.acted };
+  }
+
+  /**
+   * O controle da pessoa (M3) e o polling do que toca ('probe'). Só na aba conectada a este leitor, com a
+   * permissão do site e a aba ainda nele. Primeiro o mundo MAIN (o gancho do mediaSession e o handler do site),
+   * depois o isolado (o plano B, o esquecimento da pausa da leitura e a leitura do que toca). O ⏯ da pessoa
+   * esquece a pausa da leitura também aqui: soltar a aba não retoma o que ela pausou.
+   */
+  private async control(action: TabControlAction, readerTabId: number): Promise<MusicControlReply> {
+    const music = await this.music();
+    if (!music || music.readerTabId !== readerTabId) return { ok: false, reason: 'no-music' };
+    if (!(await this.allowed(music))) return { ok: false, reason: 'no-permission' };
+    let session = { handled: false, actions: [] as string[] };
+    try {
+      const raw = await withTimeout(this.d.runScript(music.tabId, 'MAIN', sessionInPage, [music.origin, action]), SCRIPT_MS);
+      session = parseSessionResult(raw) ?? session;
+    } catch (e) {
+      // Sem o mundo da página: o plano B. Mas a injeção que só demorou pode ainda chamar o handler: o plano B
+      // por cima daria a ação duas vezes (dois ⏭). Aí é 'failed'.
+      if (e instanceof Timeout) return { ok: false, reason: 'failed' };
+    }
+    let res: ReturnType<typeof parseControlResult> = null;
+    try {
+      res = parseControlResult(
+        await withTimeout(
+          this.d.runScript(music.tabId, 'ISOLATED', controlInTab, [music.origin, action, session.handled, session.actions]),
+          SCRIPT_MS,
+        ),
+      );
+    } catch {
+      res = null; // falhou ou passou do tempo: 'failed'
+    }
+    if (!res) return { ok: false, reason: 'failed' };
+    if ((action === 'play' || action === 'pause') && music.paused) {
+      await this.d.session.set({ [MUSIC_KEY]: { ...music, paused: false } });
+    }
+    return { ok: true, result: res.result, now: res.now };
   }
 
   // ---------------------------------------------------------------- internos

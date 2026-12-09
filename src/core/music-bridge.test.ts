@@ -63,6 +63,13 @@ class FakeMusic implements MusicApi {
     this.disconnects++;
   }
   destroy(): void {}
+  nowPlaying = null;
+  onNowPlaying(): () => void {
+    return () => {};
+  }
+  async control(): Promise<'ok'> {
+    return 'ok';
+  }
 }
 
 const STREAM = { type: 'music-stream', readerTabId: 4, streamId: 's1', tabId: 7, origin: 'https://open.spotify.com', title: 'Spotify' };
@@ -139,6 +146,20 @@ describe('leitor: a ponte da Music até o background', () => {
     assert.deepEqual(await down.media('resume'), { ok: false, reason: 'failed' });
     const weird = runtimeMusicBridge(fakeRuntime(async () => 'x').runtime);
     assert.deepEqual(await weird.media('pause'), { ok: false, reason: 'failed' });
+  });
+
+  test('control e now (M3): mandam o pedido e devolvem a resposta conferida; canal caído vira falha', async () => {
+    const now = { title: 'Faixa', artist: 'Tom', playing: true, can: { playPause: true, previous: true, next: false } };
+    const f = fakeRuntime(async () => ({ ok: true, result: 'ok', now: { ...now, evil: '<x>' } }));
+    const bridge = runtimeMusicBridge(f.runtime);
+    assert.deepEqual(await bridge.control('next'), { ok: true, result: 'ok', now });
+    assert.deepEqual(await bridge.now(), { ok: true, result: 'ok', now });
+    assert.deepEqual(f.sent, [{ type: 'music-control', action: 'next' }, { type: 'music-now' }]);
+    const down = runtimeMusicBridge(fakeRuntime(() => Promise.reject(new Error('Extension context invalidated.'))).runtime);
+    assert.deepEqual(await down.control('play'), { ok: false, reason: 'failed' });
+    assert.deepEqual(await down.now(), { ok: false, reason: 'failed' });
+    const weird = runtimeMusicBridge(fakeRuntime(async () => ({ ok: true, result: 'ok' })).runtime);
+    assert.deepEqual(await weird.control('pause'), { ok: false, reason: 'failed' });
   });
 
   test('ended e o aviso "fui usado": mandam e engolem a rejeição', async () => {

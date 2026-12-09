@@ -10,6 +10,11 @@ class FakeMedia {
   muted = false;
   volume = 1;
   isConnected = true;
+  currentTime = 0;
+  readyState = 4;
+  seeking = false;
+  currentSrc = 'https://example.com/a.mp3';
+  src = 'https://example.com/a.mp3';
   pauses = 0;
   plays = 0;
   private listeners: (() => void)[] = [];
@@ -255,7 +260,8 @@ describe('tab-media: Spotify Web (o botão do player)', () => {
     const idle = new FakeButton('Tocar');
     install({ host: 'open.spotify.com', button: idle });
     delete g[TAB_MEDIA_KEY];
-    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none' }, 'parado: não clica (daria play)');
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none', idle: true },
+      'parado: não clica (daria play), e diz que já estava parada (pela pessoa: M3)');
     assert.equal(idle.clicks, 0);
   });
 
@@ -302,5 +308,53 @@ describe('tab-media: resultado da injeção', () => {
       assert.ok(src.includes(`'${TAB_MEDIA_KEY}'`) || src.includes(`"${TAB_MEDIA_KEY}"`), 'a chave mora dentro da função');
       assert.equal(/TAB_MEDIA_KEY|parseTabMediaResult/.test(src), false, 'nada de fora');
     }
+  });
+});
+
+describe('tab-media: a pausa da leitura acha a música já parada pela pessoa (M3)', () => {
+  test('playbackState "paused" e nada tocando: idle (não é o plano B)', () => {
+    install({ media: [], playback: 'paused' });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none', idle: true });
+  });
+
+  test('mídia do DOM que já tocou e está pausada, nenhuma tocando: idle', () => {
+    const el = Object.assign(new FakeMedia(false), { currentTime: 31 });
+    install({ media: [el] });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none', idle: true });
+  });
+
+  test('fim de faixa com a próxima vindo (autoplay): NÃO é idle, nem com o playbackState dizendo paused (o plano B emudece)', () => {
+    const ended = Object.assign(new FakeMedia(false), { currentTime: 200, ended: true });
+    install({ media: [ended], playback: 'paused' });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none' }, 'só acabou');
+    const next = Object.assign(new FakeMedia(false), { currentTime: 0, readyState: 1 });
+    install({ media: [ended, next], playback: 'paused' });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none' }, 'a próxima carregando');
+    const seeking = Object.assign(new FakeMedia(false), { currentTime: 40, seeking: true });
+    install({ media: [seeking] });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none' }, 'buscando');
+    const mid = Object.assign(new FakeMedia(false), { currentTime: 40 });
+    install({ media: [ended, mid], playback: 'paused' });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none', idle: true }, 'parada no meio: aí sim');
+  });
+
+  test('sem elemento com som no documento: o playbackState paused decide', () => {
+    const muted = Object.assign(new FakeMedia(false), { currentTime: 31, muted: true });
+    install({ media: [muted], playback: 'paused' });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none', idle: true });
+  });
+
+  test('a aba diz que toca, mas não achamos o quê (new Audio() fora do DOM): plano B, sem idle', () => {
+    const el = Object.assign(new FakeMedia(false), { currentTime: 31 });
+    install({ media: [el], playback: 'playing' });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none' });
+    install({ media: [] });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none' }, 'sem nenhum sinal: plano B');
+  });
+
+  test('parseTabMediaResult guarda o idle só sem acted', () => {
+    assert.deepEqual(parseTabMediaResult({ acted: false, how: 'none', idle: true }), { acted: false, how: 'none', idle: true });
+    assert.deepEqual(parseTabMediaResult({ acted: true, how: 'media', idle: true }), { acted: true, how: 'media' });
+    assert.deepEqual(parseTabMediaResult({ acted: false, how: 'none', idle: 1 }), { acted: false, how: 'none' });
   });
 });

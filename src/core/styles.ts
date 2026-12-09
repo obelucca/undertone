@@ -31,6 +31,17 @@ export const ISLAND_VARS = {
  */
 export const ISLAND_CLEARANCE_PX = 112;
 
+/**
+ * Ilha da música (M3). A partir desta largura ela fica à direita da ilha da direita, na mesma linha (e fora da
+ * coluna do texto de 720 px): a coluna 1fr ao lado do transporte tem (largura − 292) / 2, e ela pede a ilha da
+ * direita (226 com o rótulo do som) + 10 + a da música (padding 16 + 8, nota 14 + 6, 3 botões de 36 + 2 × 2, folga
+ * 4 = 164, mais uns 130 de texto): 530, ou seja, 1352 px; com o texto a encolher com reticências, 1320 basta.
+ * Abaixo disso, uma linha abaixo das três ilhas, centralizada, de 44 px (+ 8 de vão): as ilhas sobem 52 px.
+ */
+export const MUSIC_ISLAND_SIDE_MIN_PX = 1320;
+/** Quanto a linha da ilha da música soma embaixo, quando ela fica abaixo das outras (44 + 8 de vão). */
+export const MUSIC_ROW_PX = 52;
+
 const ISLAND_CSS_VARS = Object.entries(ISLAND_VARS).map(([k, v]) => `${k}:${v};`).join('');
 
 export const READER_CSS = `
@@ -96,7 +107,7 @@ export const READER_CSS = `
 /* Sempre pretas, em qualquer tema: tokens próprios, não os do tema. */
 .ut-dock{
   position:absolute;left:0;right:0;bottom:24px;z-index:3;padding:0 16px;
-  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:10px;
+  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:10px;row-gap:8px;
   pointer-events:none;color:var(--isl-text);color-scheme:dark;
 }
 .ut-dock>*{pointer-events:auto}
@@ -163,6 +174,34 @@ export const READER_CSS = `
 .ut-rate{height:36px;min-width:72px;padding:0 12px;border-radius:18px;font-size:13px;font-weight:600;text-align:center}
 .ut-rate:hover{background:var(--isl-raised)}
 .ut-rate[aria-pressed="true"]{background:var(--isl-accent);color:var(--isl-on-accent)}
+
+/* ---------------------------------------------------------------- ilha da música (M3) */
+/* "♪ título · artista" e ⏮ ⏯ ⏭, só com música conectada. Estreita: uma linha abaixo das três ilhas,
+   centralizada (a .ut-dock-right some do layout e a ilha vai para a linha 2 da grade). Larga (≥ 1320 px): à
+   direita da ilha da direita, na mesma linha, fora da coluna do texto (a .ut-dock-right vira uma fila). */
+.ut-dock-right{display:contents}
+.ut-isl-wrap-music{grid-column:1 / -1;grid-row:2;justify-self:center;transform-origin:center top}
+.ut-isl-music{height:44px;border-radius:22px;gap:2px;padding:0 6px 0 14px;min-width:0;max-width:100%}
+.ut-isl-music-now{display:flex;align-items:center;gap:6px;min-width:0;margin-right:4px;font-size:12px}
+.ut-isl-music-now .ut-ico{width:14px;height:14px;color:var(--isl-accent)}
+.ut-isl-music-text{min-width:0;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ut-mbtn{width:36px;height:36px;border-radius:18px;display:grid;place-items:center;flex:none;color:var(--isl-text)}
+.ut-mbtn .ut-ico{width:14px;height:14px}
+.ut-mbtn:hover{background:var(--isl-raised)}
+.ut-mbtn.ut-m-toggle{background:var(--isl-raised)}
+.ut-mbtn.ut-m-toggle:hover{background:var(--isl-line)}
+.ut-mbtn[aria-disabled="true"],.ut-drawer .ut-music-btn[aria-disabled="true"]{opacity:.4;cursor:default;background:transparent}
+/* Com a ilha numa linha a mais, o texto ganha a folga dela embaixo e o cartão de ajustes acaba acima dela. */
+.ut-root.ut-has-music .ut-scroll{scroll-padding-bottom:${ISLAND_CLEARANCE_PX + MUSIC_ROW_PX}px}
+.ut-root.ut-has-music .ut-drawer{max-height:calc(100% - ${116 + MUSIC_ROW_PX}px)}
+@media (min-width:${MUSIC_ISLAND_SIDE_MIN_PX}px){
+  .ut-dock-right{display:flex;align-items:center;gap:10px;justify-self:start;min-width:0;max-width:100%}
+  .ut-dock-right>.ut-isl-wrap-right{flex:none}
+  .ut-isl-wrap-music{grid-column:auto;grid-row:auto;justify-self:auto;flex:0 1 auto;transform-origin:left center}
+  .ut-isl-music{height:56px;border-radius:28px;padding:0 8px 0 16px}
+  .ut-root.ut-has-music .ut-scroll{scroll-padding-bottom:${ISLAND_CLEARANCE_PX}px}
+  .ut-root.ut-has-music .ut-drawer{max-height:calc(100% - 116px)}
+}
 
 /* ---------------------------------------------------------------- cartão de ajustes (prancha P1) */
 /* "P1 · Cartão flutuante à direita": um cartão preto (o vocabulário das ilhas, em qualquer tema) solto das
@@ -270,6 +309,17 @@ export const READER_CSS = `
 .ut-drawer .ut-music-title{color:var(--isl-muted);margin-left:6px}
 .ut-drawer .ut-music-state{font-size:12px;color:var(--isl-muted)}
 .ut-drawer .ut-music-actions{display:flex;justify-content:center}
+/* M3: "♪ título · artista" (13 px, a nota no acento) e ⏮ ⏯ ⏭: o ⏯ de 40 px no acento, os outros de 36 px
+   no preto do cartão com o anel, como o "Desconectar". */
+.ut-drawer .ut-music-now{display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;font-size:13px}
+.ut-drawer .ut-music-now .ut-ico{width:14px;height:14px;color:var(--isl-accent)}
+.ut-drawer .ut-music-track{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ut-drawer .ut-music-controls{display:flex;align-items:center;justify-content:center;gap:12px}
+.ut-drawer .ut-music-btn{width:36px;height:36px;border-radius:18px;display:grid;place-items:center;background:var(--isl-bg);color:var(--isl-text);box-shadow:inset 0 0 0 1px var(--isl-line)}
+.ut-drawer .ut-music-btn .ut-ico{width:14px;height:14px}
+.ut-drawer .ut-music-btn:hover{box-shadow:inset 0 0 0 1px var(--isl-accent)}
+.ut-drawer .ut-music-btn.ut-m-toggle{width:40px;height:40px;border-radius:20px;background:var(--isl-accent);color:var(--isl-on-accent);box-shadow:none}
+.ut-drawer .ut-music-btn.ut-m-toggle .ut-ico{width:16px;height:16px}
 .ut-drawer .ut-music-off{height:32px;padding:0 16px;border-radius:16px;background:var(--isl-bg);color:var(--isl-text);font-size:12px;font-weight:600;white-space:nowrap;box-shadow:inset 0 0 0 1px var(--isl-line)}
 /* Hover antes do escolhido: o escolhido vale por cima. Escolhido (fonte, som que toca): fundo #2E3B5E (--isl-on),
    texto branco e anel 1 px --isl-accent por dentro. O tema tem regra própria. */
@@ -281,7 +331,7 @@ export const READER_CSS = `
 
 /* Compacto: tocando e longe. As laterais somem e o centro vira só o play com o anel em volta.
    Nada sai da ordem do Tab: um foco de teclado nas ilhas desfaz o compacto. */
-.ut-root.ut-compact .ut-isl-wrap-left,.ut-root.ut-compact .ut-isl-wrap-right{opacity:0;transform:scale(.92);pointer-events:none}
+.ut-root.ut-compact .ut-isl-wrap-left,.ut-root.ut-compact .ut-isl-wrap-right,.ut-root.ut-compact .ut-isl-wrap-music{opacity:0;transform:scale(.92);pointer-events:none}
 .ut-root.ut-compact .ut-isl-transport{gap:0}
 .ut-root.ut-compact .ut-tbtn{width:0;opacity:0;pointer-events:none}
 .ut-root.ut-compact .ut-ring-big{opacity:1}

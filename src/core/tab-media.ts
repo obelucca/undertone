@@ -15,6 +15,15 @@ export interface TabMediaResult {
   acted: boolean;
   /** media: `<audio>`/`<video>` · spotify: o botão do player do Spotify Web · none: nada a fazer. */
   how: 'media' | 'spotify' | 'none';
+  /**
+   * Só na pausa sem nada a pausar: a aba diz que a música já estava parada. Com `<audio>`/`<video>` com som
+   * no documento, só eles decidem: nenhum tocando e algum parado NO MEIO (pausado, sem ter acabado, com dados
+   * e sem busca), com o `playbackState` sem dizer 'playing'. Faixa que acabou ou a próxima carregando
+   * (autoplay) não é pausa: aí é o plano B, e a música fica muda. Sem elemento com som no documento, o
+   * `playbackState` 'paused' do mediaSession ou o player do Spotify parado. Foi a pessoa: não é o plano B, e a
+   * retomada da leitura não a toca (M3).
+   */
+  idle?: boolean;
 }
 
 /**
@@ -95,7 +104,26 @@ export function pauseTabMedia(expectedOrigin: string): TabMediaResult {
   }
 
   scope[KEY] = hold;
-  return { acted: how !== 'none', how };
+  if (how !== 'none') return { acted: true, how };
+  // Nada a pausar: parada pela pessoa (a aba diz) ou tocando por onde não achamos (o plano B, mudo).
+  const state = navigator.mediaSession?.playbackState;
+  const heard = (Array.from(document.querySelectorAll('audio, video')) as HTMLMediaElement[])
+    .filter((el) => !el.muted && el.volume > 0 && !!(el.currentSrc || el.src));
+  let idle: boolean;
+  if (heard.length > 0) {
+    // Parada no meio: não acabou (`ended` é fim de faixa, talvez com a próxima vindo), tem dados e não busca.
+    const stoppedMid = (el: HTMLMediaElement): boolean =>
+      el.paused && !el.ended && !el.seeking && el.readyState >= 3 && el.currentTime > 0;
+    idle = state !== 'playing' && !heard.some((el) => !el.paused) && heard.some(stoppedMid);
+  } else {
+    idle = state === 'paused';
+  }
+  if (!idle && location.hostname === 'open.spotify.com') {
+    // ESPECÍFICO DO SPOTIFY WEB: o botão existe e diz "Play"/"Tocar".
+    const b = document.querySelector<HTMLElement>('[data-testid="control-button-playpause"]');
+    idle = !!b && state !== 'playing' && !/^paus/i.test(b.getAttribute('aria-label') ?? '');
+  }
+  return idle ? { acted: false, how: 'none', idle: true } : { acted: false, how: 'none' };
 }
 
 /**
@@ -151,5 +179,5 @@ export function parseTabMediaResult(x: unknown): TabMediaResult | null {
   const r = x as Record<string, unknown>;
   if (typeof r.acted !== 'boolean') return null;
   if (r.how !== 'media' && r.how !== 'spotify' && r.how !== 'none') return null;
-  return { acted: r.acted, how: r.how };
+  return r.idle === true && !r.acted ? { acted: false, how: r.how, idle: true } : { acted: r.acted, how: r.how };
 }

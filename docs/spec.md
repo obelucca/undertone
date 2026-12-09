@@ -311,7 +311,8 @@ a aba. Nada sai da máquina.
   (`onPlayState(true)`) → `resume()`; o fim do artigo (`onEnd`) pausa como uma pausa. **Conectar com a
   leitura parada não pausa** (quem conecta quer ouvir), e esperar a voz (`onWaiting`) não é transição. Se a
   pausa cair no plano B (`'mute'`), o aviso "Não consegui pausar a música nesse site; ela fica sem som
-  enquanto a leitura está parada." sai **uma vez por conexão**.
+  enquanto a leitura está parada." sai **uma vez por conexão**. A pausa feita pela pessoa (o ⏯ da tela, ou na
+  própria aba) não é desfeita pelo `resume()` da leitura (M3, "Controle da música" abaixo).
 - **Fim**: `disconnect()` para as trilhas (o som volta para a aba) e o background retoma o que a pausa segurou.
   Trilha encerrada vira `disconnected`. Medido no Chromium 151: fechar a aba da música e navegar para outro
   site encerram a trilha pelo próprio Chrome (navegar no mesmo site, não); com a permissão do site o
@@ -321,6 +322,96 @@ a aba. Nada sai da máquina.
   ele antes ou depois do fim da trilha; o "Desconectar" (popup ou gaveta) dá `idle`.
 - **Estado para a tela**: `onState(state)` com `idle | connecting | connected | disconnected | error` e
   `{ title, origin }`.
+
+### Controle da música (M3: `core/tab-control.ts`, pedido do Cleber em 09/12/2026)
+
+⏮ voltar, ⏯ tocar/pausar e ⏭ passar, mais o nome da música e do artista que tocam, em dois lugares da tela (o
+cartão MÚSICA e a ilha da música, abaixo em "A tela"). A `MusicApi` ganha `control(action)` (`'play' |
+'pause' | 'previous' | 'next'` → `'ok' | 'unsupported' | 'failed'`), `nowPlaying` e `onNowPlaying`
+(`{ title?, artist?, playing?, hold?, can: { playPause, previous, next } }`; `null` sem música conectada).
+
+- **Pausa da pessoa × pausa da leitura**: a pausa da LEITURA (a de "Pausa junto com a leitura") volta sozinha com
+  o play da leitura. A pausa da PESSOA (o ⏯ daqui) **não**: dar play na leitura não retoma a música. O play da
+  pessoa toca **mesmo com a leitura parada** e desfaz a pausa da leitura (a próxima pausa da leitura segura de
+  novo). ⏮ e ⏭ não mexem em pausa nenhuma (vão ao player). Com a aba pausada pela leitura, a faixa nova pode
+  sair tocando sozinha: o mudo cobre o começo dela e, se a aba disser "tocando" (na resposta do ⏮/⏭ ou no
+  polling), a leitura segura de novo (pausa na aba, ou mudo no plano B); se não sair tocando, a retomada da
+  leitura a retoma como antes. `hold` diz quem segura: `'reading'` ou `'person'`.
+- **O ⏯ que não chegou ao player** (`'unsupported'` ou `'failed'`): a pausa não vira da pessoa, e o play
+  devolve as pausas como estavam (a da leitura, a retomada dela e a da pessoa; a aba só esquece a pausa da
+  leitura quando o ⏯ chegou). Exceção: play com a música **só emudecida** pela leitura (o plano B: a aba nunca
+  parou) é tirar o mudo, que já faz a música voltar; vale `'ok'`, sem aviso, mesmo sem permissão do site.
+- **A pausa da pessoa só segura com a aba confirmando parada** (a resposta do ⏯ ou a leitura da aba). Enquanto
+  o ⏯ ainda vai, ou se a aba disse "tocando" depois, a pausa da leitura age como sempre (emudece e pausa).
+- **O que a pessoa faz na própria aba da música também conta**, quando dá para ver:
+  - a pausa da leitura que acha a música **já parada** (`pauseTabMedia` devolve `idle`) vira pausa da pessoa:
+    sem plano B, sem o aviso dele, e o play da leitura não a retoma. Com `<audio>`/`<video>` com som no
+    documento, só eles decidem: nenhum tocando e algum **parado no meio** (pausado, sem `ended`, com
+    `readyState >= 3` e sem `seeking`), com o `playbackState` sem dizer 'playing'. **Fim de faixa** (`ended`)
+    e a próxima carregando (autoplay) **não são** `idle`: a pausa da leitura que cai nesse instante vai para o
+    plano B (a música fica muda até o play da leitura). Sem elemento com som no documento (o Spotify toca por um
+    fora dele), o `playbackState` 'paused' ou o player do Spotify parado;
+  - pelo polling (abaixo): tocava e passou a parada sem ser por nós, em **duas leituras confiáveis seguidas**
+    (`PERSON_PAUSE_READS`: uma só pode ser o instante entre duas faixas) → pausa da pessoa; deu play lá com a
+    música parada pela pessoa ou pela leitura → a música é dela de novo (nenhuma das duas pausas vale). Leitura
+    do polling começada até `CONTROL_SETTLE_MS` (1,5 s) depois da **resposta** de uma ação nossa (o ⏯, ⏮/⏭, a
+    pausa ou a retomada da leitura) só atualiza o nome: o player pode não ter reagido ainda;
+  - pelo **medidor** (o RMS que já nivela o volume): com a pausa dada como da pessoa, som acima de
+    `SILENCE_DBFS` por `HEARD_READS` leituras seguidas (~1 s, fora da calma acima) desmente a pausa. Se ela
+    veio de um `idle` com a leitura parada, a aba só parecia parada: a leitura volta a segurar (pausa de novo, e
+    até a retomada um novo `idle` não vale, então fica mudo em vez de entrar em laço). Senão, foi play da
+    pessoa onde a aba não diz (`playing` nulo): como o play visto na aba, a música é dela de novo.
+  - Isso usa o mecanismo de antes (a lista do que a pausa da leitura segurou e o observador do Spotify em
+    `tab-media.ts`): o ⏯ da pessoa **esquece** essa lista na aba (e o background marca `paused: false`), então
+    nem a retomada da leitura nem o soltar da aba tocam o que a pessoa pausou.
+- **Caminho principal, Media Session**: o background injeta, só na aba conectada a este leitor, só com a
+  permissão do site e com a aba ainda nele (a origem conferida de novo dentro da aba), duas funções:
+  1. `sessionInPage`, no **mundo MAIN** (`chrome.scripting.executeScript({ world: 'MAIN' })`): embrulha
+     `navigator.mediaSession.setActionHandler` (uma vez por documento) para guardar os handlers que o site
+     registrar **daí em diante**, e chama o guardado da ação (`play`, `pause`, `previoustrack`, `nexttrack`)
+     com `{ action }`. Handler registrado antes do gancho não é visto: o gancho entra no primeiro polling (logo
+     ao conectar), e muitos players registram de novo a cada faixa ou play.
+  2. `controlInTab`, no **mundo isolado**: esquece a pausa da leitura (só no ⏯ que chegou ao player), cai nos planos B se o handler
+     não foi chamado, e lê o que toca: `navigator.mediaSession.metadata` (`title`, `artist`; o mundo isolado
+     enxerga o mesmo objeto, medido no Chromium 151) e se toca. Elemento de mídia **com som** manda mais que o
+     `playbackState` (o site pode esquecer de atualizá-lo): algum tocando é "tocando"; nenhum tocando e algum
+     parado no meio é "parada". Sem elemento que decida (só mudos, acabados ou carregando), o `playbackState`,
+     o rótulo do botão do Spotify e, por fim, "não sei" (`null`). Sem metadata, o título da aba.
+  Cada injeção tem **tempo limite** de `SCRIPT_MS` (2 s): aba travada dá `'failed'`. O MAIN que só demorou
+  também dá `'failed'` (sem plano B por cima: o handler ainda pode rodar, e seria a ação duas vezes).
+- **Plano B por site** (seletores comentados como específicos no código, depois do Media Session):
+  - Spotify Web: `[data-testid="control-button-skip-back"]`, `control-button-playpause` (só clica se o estado
+    é o outro) e `control-button-skip-forward`;
+  - YouTube Music: `ytmusic-player-bar .previous-button` e `.next-button`;
+  - YouTube: `.ytp-next-button`; o "anterior" volta ao início do vídeo.
+  - Botão com `disabled` ou `aria-disabled="true"` não conta.
+- **Plano B genérico**: ⏯ pelo elemento de mídia (play na principal; pausa nas que tocam); ⏮ volta ao início
+  (`currentTime = 0`); ⏭ não tem (fica desabilitado). Sem nada disso, `'unsupported'`. `can` diz o que dá:
+  handler registrado, botão do site ou mídia no DOM.
+- **Metadados e polling**: ao conectar, a cada ação (e de novo 1,5 s depois, `CONTROL_REFRESH_MS`, para pegar a
+  faixa nova) e a cada `NOW_PLAYING_POLL_MS` (5 s) **só enquanto há música conectada e o leitor está visível**
+  (`visibilitychange`): conectar com o leitor escondido não pergunta nada até ele aparecer, e escondido ou
+  desconectado, o polling para. Uma pergunta por vez: com uma em andamento, o tique seguinte não pergunta. Sem a permissão do site, `nowPlaying` fica
+  com o título da aba da conexão e nada a controlar. O ⏯ reflete o estado real (`playbackState` ou a mídia) e as
+  nossas pausas: segurada pela leitura ou pela pessoa, mostra "Tocar música".
+- **Precauções do mundo MAIN** (a página pode trocar qualquer global e ler o que deixarmos lá): lá só vai a
+  `sessionInPage`, sem nada da extensão (nem id, nem URL, nem mensagem); a chave dos handlers é um
+  `Symbol.for` que a página também vê (o pior que ela consegue é nos fazer chamar uma função dela, o que ela já
+  faz sozinha); o que volta de lá é conferido (`parseSessionResult`: um booleano e as quatro ações conhecidas) e
+  nenhuma decisão de segurança depende dele. A leitura do que toca é no mundo isolado. Título e artista são texto
+  do site: só string, sem caracteres de controle, de largura zero, de direção, hífen suave (U+00AD) e marca
+  árabe (U+061C), espaços juntos, no máximo 200 code points (o corte não parte um emoji ao meio; `cleanNowText`), limpos na aba, no background e de novo no leitor (`parseControlReply`), e a tela
+  só os usa por `textContent`. O Map dos handlers pode ser forjado pela página: a lista das ações sai dele num
+  laço de no máximo 16 passos, sem `Array.from` (um iterador sem fim não trava a injeção). **Risco aceito: a
+  página pode saber que o Undertone está ali.** Ela vê o `setActionHandler` embrulhado (o `toString` dele não
+  é o nativo) e a chave `Symbol.for('undertone.mediaSession.handlers')` depois do primeiro polling; um site pode
+  então se comportar diferente com a extensão. Não expõe nada da extensão (id, mensagem, artigo) e só acontece
+  nas abas que a pessoa conectou como música. **Sem capa**: a CSP do leitor tem `img-src 'self' http: https: data:`, mas a
+  tela não mostra a capa, e ela não é lida (nada de URL de artwork atravessa).
+- **Mensagens**: `music-control { action }` e `music-now`, do leitor ao background, com o remetente conferido
+  (`isReaderSender`) e o formato validado (`parseMusicRequest`: só as quatro ações), como as outras; só o leitor
+  da música conectada recebe resposta (`no-music` para os outros). Resposta: `{ ok: true, result, now }` ou
+  `{ ok: false, reason: 'no-music' | 'no-permission' | 'failed' }`.
 
 ## Preferências (`core/settings.ts`)
 
@@ -443,6 +534,17 @@ leitura). Os ajustes abrem pelo "Aa" e pelo som da ilha da direita. A prancha P1
   inteira, e fica guardada entre uma abertura e outra.
 - O aviso (L10) fica logo acima das ilhas, centrado na coluna do texto, também com a gaveta aberta (ao
   lado, a dock encolhe com a coluna; por cima, a dock passa por cima dela).
+- **Ilha da música** (M3), **só com música conectada**: `div.ut-isl-music[role=group][aria-label="Música"]`,
+  no vocabulário das ilhas (`--isl-*`, preta em qualquer tema, raio de pílula, a sombra delas): a nota (ícone 14
+  px no acento) e "título · artista" (12 px, cortado com reticências, `title` com o texto inteiro; sem título nem
+  artista, o site), e ⏮ ⏯ ⏭ de 36 px (o ⏯ em #1E1F24). **Posição** (escolhida pelo coordenador do M3): a partir
+  de **1320 px** (`MUSIC_ISLAND_SIDE_MIN_PX`) ela fica **à direita da ilha da direita**, na mesma linha, 56 px de
+  altura, fora da coluna do texto de 720 px (em 1366×768 não cobre nada do texto a mais); mais estreita, **numa
+  linha abaixo das três**, centralizada, de 44 px (+ 8 de vão: as ilhas sobem 52 px, `MUSIC_ROW_PX`). Nessa
+  linha a mais, o texto ganha a folga dela (`scroll-padding-bottom` 164 px) e o cartão de ajustes acaba acima
+  dela; a rolagem automática já desconta, porque mede a `.ut-dock` inteira. **Compacta junto** com as laterais
+  (opacidade + escala 0,92), e o foco do mouse nela vai para a raiz ao compactar. Some com o foco nela
+  (desconectou): o foco vai para a raiz.
 
 **Cartão de ajustes (prancha "P1 · Cartão flutuante à direita", 09/12/2026):** um `aside#ut-drawer`
 (`aria-label="Ajustes"`, `tabindex="-1"`; no código segue o nome "gaveta", da M2), irmão da área de rolagem
@@ -515,8 +617,11 @@ destaque #8FA8E0, escolhido #2E3B5E com anel 1 px #8FA8E0 por dentro e texto bra
     ícone do Undertone nela e escolha Usar esta aba como música." (`.ut-note` num fundo #1E1F24, raio 20),
     sem controle de volume;
   - **conectando/conectada**: um cartão (`.ut-card`). Primeira linha, centralizada: o site (origem sem
-    protocolo nem `www.`, peso 600) e o título da aba em #A0A0A8, cortados com reticências; embaixo o estado em
-    12 px #A0A0A8 ("conectando…", "tocando" ou "pausada com a leitura"). Depois **"Volume da música"** (0–100,
+    protocolo nem `www.`, peso 600) e, só conectando, o título da aba em #A0A0A8, cortados com reticências;
+    embaixo o estado em 12 px #A0A0A8 ("conectando…", "tocando", "pausada com a leitura" ou "pausada", esta a da
+    pessoa). **Conectada (M3)**, acima do volume: a linha "♪ título · artista" (13 px, nota no acento,
+    reticências, `title` inteiro; sem metadados, o título da aba) e os botões ⏮ ⏯ ⏭ (`role=group`
+    "Controles da música"; ⏮ ⏭ de 36 px no preto do cartão com anel #2A2B30, o ⏯ de 40 px no acento). Depois **"Volume da música"** (0–100,
     padrão 57%), o mesmo range dos outros volumes, que chama `music.setVolume(v)` e grava `musicVolume`; e o
     botão **"Desconectar"**, uma pílula de 32 px (raio 16, #0A0A0C com anel #2A2B30; nome acessível
     "Desconectar a música"). O `title` com site e título completos fica na linha da fonte;
@@ -607,7 +712,16 @@ destaque #8FA8E0, escolhido #2E3B5E com anel 1 px #8FA8E0 por dentro e texto bra
 `Espaço` play/pausa · `←`/`→` palavra · `Shift+←`/`Shift+→` frase · `Esc` fecha o painel da ilha, depois a
 gaveta de ajustes. Numa aba da gaveta (`role=tab`), `←`/`→` trocam a aba e não movem a palavra; num outro
 controle da gaveta, as setas não fazem nada nosso. Com o foco na própria gaveta (um clique no fundo dela), as
-setas e o Espaço são da leitura. O listener é de captura na `window`.
+setas e o Espaço são da leitura. Nos botões da **ilha da música** (M3), como nos controles da gaveta, o Espaço é do
+botão e as setas não são da leitura (`inPanel`). Sem atalho novo para a música. O listener é de captura na
+`window`.
+
+**Botões do controle da música** (M3), na ilha e no cartão: `aria-label` "Música anterior", "Tocar música" /
+"Pausar música" (o ⏯ troca o rótulo, o `title` e o ícone conforme o que vai fazer; sem `aria-pressed`, que
+somado ao rótulo que muda confundiria) e "Próxima música". ⏮ e ⏭ que o player não deixa ficam
+`aria-disabled="true"` (opacidade .4), continuando no Tab. O ⏯ fica sempre habilitado: o que não chega ao player
+dá um aviso (L10): "Não consigo controlar a música nesse site." (sem permissão, sem player) ou "Não consegui
+falar com a aba da música. Tente de novo.".
 
 **Voz e saída de áudio (N4):** `mountReader(host, article, deps?)`, com `deps { createNarrator?, audioOut? }`
 para os testes. Cada leitor cria **um** `AudioOut` e o passa ao `Ambience` (`{ out }`) e à fachada

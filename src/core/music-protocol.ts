@@ -1,13 +1,17 @@
 // Fronteira das mensagens da música (M1): popup ↔ background ↔ leitor. Funções puras, sem DOM e sem
 // `chrome` no topo: o background, o popup e o leitor importam este arquivo, e os testes também.
 // Toda mensagem é validada campo a campo e copiada (propriedade a mais não atravessa a fronteira).
-import type { MusicCommand, MusicMediaResult, MusicRequest, MusicSource, MusicStatus } from './types.ts';
+import type {
+  MusicCan, MusicCommand, MusicControlAction, MusicControlReply, MusicMediaResult, MusicRequest, MusicSource, MusicStatus,
+} from './types.ts';
 
 /** Teto do título da aba que atravessa as mensagens (é texto do site). */
 export const MAX_MUSIC_TITLE_CHARS = 1_000;
 /** O streamId do tabCapture é um token curto; isto só barra lixo. */
 export const MAX_STREAM_ID_CHARS = 512;
 const MAX_ORIGIN_CHARS = 2_048;
+/** Teto do título e do artista do que toca agora (M3): texto do site, que vai para uma linha com reticências. */
+export const MAX_NOW_TEXT_CHARS = 200;
 
 // Textos que a pessoa vê.
 export const MUSIC_NO_READER = 'Abra um artigo no Undertone e clique aqui de novo';
@@ -56,6 +60,28 @@ export function siteName(origin: string): string {
   }
 }
 
+/**
+ * Texto do que toca agora (título, artista), vindo da aba da música: não confiável. Só string; os caracteres de
+ * controle, de largura zero e de direção (que embaralhariam a linha) viram espaço; espaços juntos viram um; e
+ * corta em MAX_NOW_TEXT_CHARS. A tela só o usa por textContent.
+ */
+export function cleanNowText(x: unknown): string {
+  if (typeof x !== 'string') return '';
+  const flat = x
+    .slice(0, MAX_NOW_TEXT_CHARS * 10)
+    .replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Corte por code point (Array.from): não parte um par substituto (emoji) ao meio.
+  return Array.from(flat).slice(0, MAX_NOW_TEXT_CHARS).join('');
+}
+
+const CONTROL_ACTIONS: readonly MusicControlAction[] = ['play', 'pause', 'previous', 'next'];
+
+function isControlAction(x: unknown): x is MusicControlAction {
+  return typeof x === 'string' && (CONTROL_ACTIONS as readonly string[]).includes(x);
+}
+
 function title(x: unknown): string {
   return typeof x === 'string' ? x.slice(0, MAX_MUSIC_TITLE_CHARS) : '';
 }
@@ -74,6 +100,10 @@ export function parseMusicRequest(x: unknown): MusicRequest | null {
       return x.action === 'pause' || x.action === 'resume' ? { type: 'music-media', action: x.action } : null;
     case 'music-ended':
       return isTabId(x.tabId) ? { type: 'music-ended', tabId: x.tabId } : null;
+    case 'music-control':
+      return isControlAction(x.action) ? { type: 'music-control', action: x.action } : null;
+    case 'music-now':
+      return { type: 'music-now' };
     default:
       return null;
   }
@@ -138,7 +168,42 @@ export function parseMusicStatus(x: unknown): MusicStatus {
 /** Resposta do `music-media`. Formato estranho ou canal caído vira falha (a tela cai no plano B). */
 export function parseMediaResult(x: unknown): MusicMediaResult {
   if (isRecord(x)) {
-    if (x.ok === true && typeof x.acted === 'boolean') return { ok: true, acted: x.acted };
+    if (x.ok === true && typeof x.acted === 'boolean') {
+      return x.idle === true && !x.acted ? { ok: true, acted: false, idle: true } : { ok: true, acted: x.acted };
+    }
+    if (x.ok === false && (x.reason === 'no-music' || x.reason === 'no-permission' || x.reason === 'failed')) {
+      return { ok: false, reason: x.reason };
+    }
+  }
+  return { ok: false, reason: 'failed' };
+}
+
+function parseCan(x: unknown): MusicCan {
+  const r = isRecord(x) ? x : {};
+  return { playPause: r.playPause === true, previous: r.previous === true, next: r.next === true };
+}
+
+/**
+ * Resposta do `music-control` e do `music-now` (M3), lida pelo leitor. O que toca veio da página da música, passou
+ * pelo background e é conferido de novo aqui: textos limpos e cortados, `playing` só booleano ou null, `can` só
+ * `true` explícito. Formato estranho ou canal caído vira falha.
+ */
+export function parseControlReply(x: unknown): MusicControlReply {
+  if (isRecord(x)) {
+    if (x.ok === true && (x.result === 'ok' || x.result === 'unsupported') && isRecord(x.now)) {
+      const t = cleanNowText(x.now.title);
+      const a = cleanNowText(x.now.artist);
+      return {
+        ok: true,
+        result: x.result,
+        now: {
+          title: t,
+          artist: a === t ? '' : a,
+          playing: typeof x.now.playing === 'boolean' ? x.now.playing : null,
+          can: parseCan(x.now.can),
+        },
+      };
+    }
     if (x.ok === false && (x.reason === 'no-music' || x.reason === 'no-permission' || x.reason === 'failed')) {
       return { ok: false, reason: x.reason };
     }
