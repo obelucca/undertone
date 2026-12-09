@@ -6,7 +6,7 @@
 // o som dela para o leitor aberto. O clique no ícone é o gesto que o Chrome exige para capturar a aba
 // (activeTab), e o clique no botão é o gesto que libera o pedido da permissão daquele site, usada só para
 // pausar e retomar a mídia junto com a leitura.
-import { MUSIC_FAILED, originOf, originPattern, parseMusicStatus, siteName } from './core/music-protocol.ts';
+import { MUSIC_FAILED, MUSIC_NO_READER, originOf, originPattern, parseMusicStatus, siteName } from './core/music-protocol.ts';
 import type { Message, MessageResult, MusicPopupMessage, MusicSource } from './core/types.ts';
 import { applyMusic, applyState, setShortcut, setTabTitle, type MusicView } from './popup-view.ts';
 
@@ -25,7 +25,9 @@ openBtn?.addEventListener('click', () => void open());
 
 // ---------------------------------------------------------------- música
 
-const music: MusicView = { here: null, reader: false, connected: null, busy: false, error: null };
+const music: MusicView = { here: null, noReader: false, connected: null, busy: false, error: null };
+/** O background achou leitor aberto (no status). Sem ele, o clique não pede a permissão do site. */
+let reader = false;
 /** A aba ativa, quando ela serve de música: id, origem e se a permissão do site já está dada. */
 let musicTab: { id: number; origin: string; granted: boolean } | null = null;
 void loadMusic();
@@ -47,10 +49,10 @@ async function loadMusic(): Promise<void> {
       music.here = siteName(origin);
     }
     const status = parseMusicStatus(await chrome.runtime.sendMessage({ type: 'music-status' } satisfies MusicPopupMessage));
-    music.reader = status.reader;
+    reader = status.reader;
     music.connected = status.music ? connectedView(status.music) : null;
   } catch {
-    // background fora do ar: a seção fica como está (sem leitor, o botão desabilitado)
+    // background fora do ar: a seção fica como está (o clique tenta de novo e mostra o erro)
   }
   applyMusic(document, music);
 }
@@ -63,11 +65,13 @@ function connectedView(src: MusicSource): MusicView['connected'] {
  * SÍNCRONO até o pedido da permissão: o Chrome só mostra o pedido dentro do gesto. A conexão vai junto, sem
  * esperar a resposta: negar a permissão não impede a música (só a pausa cai no plano B), e o pedido pode
  * fechar o popup antes de ele ver a resposta; o background termina sozinho.
+ * Sem leitor no status, não pede a permissão (seria pedir à toa) e pergunta ao background mesmo assim: ele
+ * procura os leitores de novo e, sem nenhum, a resposta vira a dica de abrir um artigo.
  */
 function onUseAsMusic(): void {
   const tab = musicTab;
-  if (!tab || music.busy || !music.reader) return;
-  if (!tab.granted) {
+  if (!tab || music.busy) return;
+  if (reader && !tab.granted) {
     chrome.permissions
       .request({ origins: [originPattern(tab.origin)] })
       .then((granted) => {
@@ -81,6 +85,7 @@ function onUseAsMusic(): void {
 async function connectMusic(tabId: number): Promise<void> {
   music.busy = true;
   music.error = null;
+  music.noReader = false;
   applyMusic(document, music);
   try {
     const res = (await chrome.runtime.sendMessage({ type: 'music-connect', tabId } satisfies MusicPopupMessage)) as unknown;
@@ -88,6 +93,10 @@ async function connectMusic(tabId: number): Promise<void> {
     if (r && r.ok === true) {
       const status = parseMusicStatus({ ok: true, reader: true, music: r.music });
       music.connected = status.music ? connectedView(status.music) : null;
+      reader = true;
+    } else if (r && r.error === MUSIC_NO_READER) {
+      music.noReader = true;
+      reader = false;
     } else {
       music.error = r && typeof r.error === 'string' && r.error ? r.error : MUSIC_FAILED;
     }

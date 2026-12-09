@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { announceReader, listenMusicCommands, runtimeMusicBridge, type ReaderRuntime } from './music-bridge.ts';
+import { announceReader, listenMusicCommands, readerPresence, runtimeMusicBridge, type ReaderRuntime } from './music-bridge.ts';
 import type { MusicApi, MusicSource, MusicState } from './types.ts';
 
 const RID = 'abcdefghijklmnop';
@@ -147,5 +147,47 @@ describe('leitor: a ponte da Music até o background', () => {
     announceReader(f.runtime);
     await new Promise((r) => setTimeout(r, 0));
     assert.deepEqual(f.sent, [{ type: 'music-ended', tabId: 7 }, { type: 'music-reader' }]);
+  });
+});
+
+describe('leitor: o ping do background ("quem está aí?")', () => {
+  test('em difusão: responde com a aba, o carimbo de uso e a música que toca aqui', async () => {
+    const f = fakeRuntime();
+    const music = new FakeMusic();
+    listenMusicCommands({ music, runtime: f.runtime, tabId: 4, usedAt: () => 1234 });
+    let r = await f.deliver({ type: 'music-ping' });
+    assert.deepEqual(r.response, { ok: true, tabId: 4, usedAt: 1234, music: null });
+    music.state = { state: 'connected', title: 'S', origin: 'https://open.spotify.com' };
+    r = await f.deliver({ type: 'music-ping', readerTabId: 4 });
+    assert.deepEqual(r.response, { ok: true, tabId: 4, usedAt: 1234, music: 'https://open.spotify.com' });
+    assert.equal(music.connects.length, 0);
+  });
+
+  test('ping para outro leitor, de quem não é o background ou malformado: não responde', async () => {
+    const f = fakeRuntime();
+    listenMusicCommands({ music: new FakeMusic(), runtime: f.runtime, tabId: 4 });
+    assert.equal((await f.deliver({ type: 'music-ping', readerTabId: 5 })).response, undefined);
+    assert.equal((await f.deliver({ type: 'music-ping', readerTabId: 'x' })).response, undefined);
+    assert.equal((await f.deliver({ type: 'music-ping' }, { id: RID, url: `chrome-extension://${RID}/popup.html` })).response, undefined);
+    assert.equal((await f.deliver({ type: 'music-ping' }, { id: RID, url: BG.url, tab: { id: 1 } as chrome.tabs.Tab })).response, undefined);
+  });
+
+  test('sem o carimbo passado: responde 0', async () => {
+    const f = fakeRuntime();
+    listenMusicCommands({ music: new FakeMusic(), runtime: f.runtime, tabId: 4 });
+    assert.deepEqual((await f.deliver({ type: 'music-ping' })).response, { ok: true, tabId: 4, usedAt: 0, music: null });
+  });
+
+  test('readerPresence: o aviso "fui usado" grava o carimbo que o ping devolve', async () => {
+    const f = fakeRuntime();
+    let clock = 50;
+    const p = readerPresence(f.runtime, () => clock);
+    assert.equal(p.usedAt(), 0);
+    p.announce();
+    clock = 80;
+    assert.equal(p.usedAt(), 50);
+    p.announce();
+    assert.equal(p.usedAt(), 80);
+    assert.deepEqual(f.sent, [{ type: 'music-reader' }, { type: 'music-reader' }]);
   });
 });

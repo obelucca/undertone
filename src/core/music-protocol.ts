@@ -10,7 +10,8 @@ export const MAX_STREAM_ID_CHARS = 512;
 const MAX_ORIGIN_CHARS = 2_048;
 
 // Textos que a pessoa vê.
-export const MUSIC_NO_READER = 'Abra um artigo no Undertone primeiro';
+export const MUSIC_NO_READER = 'Abra um artigo no Undertone e clique aqui de novo';
+export const MUSIC_READER_ASLEEP = 'A aba do artigo não acordou. Clique nela e tente de novo.';
 export const MUSIC_BAD_TAB = 'Esta aba não pode ser usada como música.';
 export const MUSIC_CAPTURE_FAILED = 'O Chrome não deixou capturar o som desta aba.';
 export const MUSIC_READER_FAILED = 'O leitor não conseguiu receber o som desta aba.';
@@ -158,4 +159,42 @@ export function pickReader(seen: Record<string, number>, alive: (tabId: number) 
     if (!best || at > best.at || (at === best.at && id > best.id)) best = { id, at };
   }
   return best ? best.id : null;
+}
+
+// ---------------------------------------------------------------- o ping (quem está aí?)
+
+/**
+ * Background → leitores: "quem está aí?". Serve para achar os leitores vivos quando a lista guardada não
+ * acha nenhum (a sessão foi limpa, uma navegação no próprio documento o tirou da lista, um aviso se perdeu),
+ * e para saber quando um leitor acordado por recarga já escuta. Sem `readerTabId`, todo leitor vivo
+ * responde e vale a primeira resposta (o `runtime.sendMessage` entrega só uma); com ele, só aquele leitor.
+ * Fica fora do `MusicCommand` de types.ts: é conversa interna do background com o leitor.
+ */
+export type MusicPing = { type: 'music-ping'; readerTabId?: number };
+
+/** A resposta do leitor ao ping: a aba dele, quando foi usado por último (ms) e a origem da música que toca nele. */
+export interface MusicPong {
+  tabId: number;
+  usedAt: number;
+  /** Origem da aba cuja captura está aberta neste documento (estado "connected"), ou null. */
+  music: string | null;
+}
+
+/** Ping do background. Formato estranho: null. */
+export function parseMusicPing(x: unknown): MusicPing | null {
+  if (!isRecord(x) || x.type !== 'music-ping') return null;
+  if (x.readerTabId === undefined) return { type: 'music-ping' };
+  return isTabId(x.readerTabId) ? { type: 'music-ping', readerTabId: x.readerTabId } : null;
+}
+
+/**
+ * Resposta ao ping, validada: `{ ok: true, tabId, usedAt, music }`. O carimbo vem do relógio do leitor: um do
+ * futuro (relógio adiantado, lixo) vira `now`, para não passar à frente de quem foi usado de fato depois.
+ * `music` que não é origem http(s) vira null.
+ */
+export function parseMusicPong(x: unknown, now: number): MusicPong | null {
+  if (!isRecord(x) || x.ok !== true || !isTabId(x.tabId)) return null;
+  const at = x.usedAt;
+  if (typeof at !== 'number' || !Number.isFinite(at) || at < 0) return null;
+  return { tabId: x.tabId, usedAt: Math.min(at, now), music: isOrigin(x.music) ? x.music : null };
 }

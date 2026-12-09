@@ -2,7 +2,7 @@
 // a escuta dos comandos dele (a captura nova, o "pare"). Sem DOM de interface. O `chrome.runtime` vem de
 // fora (os testes passam um falso).
 import type { MusicBridge } from './music.ts';
-import { isBackgroundSender, parseMediaResult, parseMusicCommand } from './music-protocol.ts';
+import { isBackgroundSender, parseMediaResult, parseMusicCommand, parseMusicPing } from './music-protocol.ts';
 import type { MusicApi, MusicMediaResult, MusicReaderMessage } from './types.ts';
 
 /** O pedaço do chrome.runtime que o leitor usa. */
@@ -41,16 +41,27 @@ export interface ListenOptions {
   runtime: ReaderRuntime;
   /** A aba deste leitor (chrome.tabs.getCurrent). Comando para outra aba é ignorado. */
   tabId: number;
+  /** Quando este leitor foi usado por último (ms), para a resposta ao ping. Padrão: 0. */
+  usedAt?: () => number;
 }
 
 /**
  * Escuta os comandos do background para ESTE leitor. O background difunde pelo runtime e todo leitor
  * aberto recebe: só responde quem é o `readerTabId` (os outros não respondem, e o canal fica para o
  * certo). Só aceita do próprio background. Devolve como parar de escutar.
+ * O ping ("quem está aí?") é respondido com a aba, o carimbo de uso e a música que toca aqui; o ping com
+ * `readerTabId` só por aquele leitor.
  */
-export function listenMusicCommands({ music, runtime, tabId }: ListenOptions): () => void {
+export function listenMusicCommands({ music, runtime, tabId, usedAt = () => 0 }: ListenOptions): () => void {
   const backgroundUrl = runtime.getURL('background.js');
   const listener = (raw: unknown, sender: chrome.runtime.MessageSender, sendResponse: (r: unknown) => void): boolean => {
+    const ping = parseMusicPing(raw);
+    if (ping) {
+      if ((ping.readerTabId !== undefined && ping.readerTabId !== tabId) || !isBackgroundSender(sender, runtime.id, backgroundUrl)) return false;
+      const playing = music.state.state === 'connected' ? music.state.origin : null;
+      sendResponse({ ok: true, tabId, usedAt: usedAt(), music: playing });
+      return false;
+    }
     const cmd = parseMusicCommand(raw);
     if (!cmd || cmd.readerTabId !== tabId || !isBackgroundSender(sender, runtime.id, backgroundUrl)) return false;
     if (cmd.type === 'music-stop') {
@@ -66,6 +77,21 @@ export function listenMusicCommands({ music, runtime, tabId }: ListenOptions): (
   };
   runtime.onMessage.addListener(listener);
   return () => runtime.onMessage.removeListener(listener);
+}
+
+/**
+ * A presença deste leitor: `announce` avisa o background que ele foi usado agora (é o destino da próxima
+ * música) e guarda o carimbo, que `usedAt` devolve ao ping.
+ */
+export function readerPresence(runtime: ReaderRuntime, now: () => number = Date.now): { announce(): void; usedAt(): number } {
+  let at = 0;
+  return {
+    announce() {
+      at = now();
+      announceReader(runtime);
+    },
+    usedAt: () => at,
+  };
 }
 
 /** Avisa o background que este leitor foi usado agora (é o destino da próxima música). */

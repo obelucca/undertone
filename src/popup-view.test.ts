@@ -256,7 +256,7 @@ describe('popup: contraste', () => {
 // ------------------------------------------------------------ música (M1)
 
 describe('popup: seção "Música"', () => {
-  const base: MusicView = { here: null, reader: true, connected: null, busy: false, error: null };
+  const base: MusicView = { here: null, noReader: false, connected: null, busy: false, error: null };
   const view = (over: Partial<MusicView>): MusicView => ({ ...base, ...over });
 
   test('começa escondida; marcação acessível', () => {
@@ -287,13 +287,24 @@ describe('popup: seção "Música"', () => {
     assert.ok(hidden(doc, '#music-hint'));
   });
 
-  test('sem leitor aberto: a ação fica desabilitada com a dica', () => {
+  test('sem leitor aberto: a ação segue habilitada; o clique mostra a dica numa linha, sem tom de erro', () => {
     const doc = popup();
-    applyMusic(doc, view({ here: 'youtube.com', reader: false }));
-    assert.equal((q(doc, '#music-use') as HTMLButtonElement).disabled, true);
+    applyMusic(doc, view({ here: 'youtube.com' }));
+    assert.equal((q(doc, '#music-use') as HTMLButtonElement).disabled, false);
+    assert.ok(hidden(doc, '#music-hint'), 'antes do clique, nada de dica');
+    applyMusic(doc, view({ here: 'youtube.com', noReader: true }));
+    assert.equal((q(doc, '#music-use') as HTMLButtonElement).disabled, false, 'segue clicável: abrir o artigo e clicar de novo');
+    assert.ok(!hidden(doc, '#music-hint'));
     assert.equal(text(doc, '#music-hint'), MUSIC_NO_READER_HINT);
-    assert.equal(MUSIC_NO_READER_HINT, 'Abra um artigo no Undertone primeiro');
+    assert.equal(MUSIC_NO_READER_HINT, 'Abra um artigo no Undertone e clique aqui de novo');
     assert.equal(q(doc, '#music-hint').hasAttribute('data-tone'), false);
+  });
+
+  test('o erro do background passa à frente da dica de leitor', () => {
+    const doc = popup();
+    applyMusic(doc, view({ here: 'youtube.com', noReader: true, error: 'falhou' }));
+    assert.equal(text(doc, '#music-hint'), 'falhou');
+    assert.equal(q(doc, '#music-hint').getAttribute('data-tone'), 'error');
   });
 
   test('conectando: desabilitada, aria-busy, "Conectando…"', () => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
   MAX_MUSIC_TITLE_CHARS, MAX_STREAM_ID_CHARS, isBackgroundSender, isOrigin, isReaderSender, originOf, originPattern,
-  parseMediaResult, parseMusicCommand, parseMusicRequest, parseMusicSource, parseMusicStatus, pickReader, requestFrom,
+  parseMediaResult, parseMusicCommand, parseMusicPing, parseMusicPong, parseMusicRequest, parseMusicSource, parseMusicStatus, pickReader, requestFrom,
   siteName,
 } from './music-protocol.ts';
 
@@ -129,5 +129,26 @@ describe('música: o leitor de destino', () => {
     assert.equal(pickReader({ 3: 100 }, () => false), null);
     assert.equal(pickReader({ 3: 100, 4: 100 }, all), 4, 'empate: o aberto depois');
     assert.equal(pickReader({ x: 900, 2: Number.NaN, 6: 50 } as unknown as Record<string, number>, all), 6);
+  });
+});
+
+describe('música: o ping', () => {
+  test('parseMusicPing: em difusão ou para um leitor; o resto é null', () => {
+    assert.deepEqual(parseMusicPing({ type: 'music-ping' }), { type: 'music-ping' });
+    assert.deepEqual(parseMusicPing({ type: 'music-ping', readerTabId: 3, x: 1 }), { type: 'music-ping', readerTabId: 3 });
+    for (const bad of [null, 'music-ping', { type: 'music-ping', readerTabId: -1 }, { type: 'music-ping', readerTabId: 1.5 }, { type: 'music-stop', readerTabId: 1 }]) {
+      assert.equal(parseMusicPing(bad), null, JSON.stringify(bad));
+    }
+    assert.equal(parseMusicCommand({ type: 'music-ping', readerTabId: 3 }), null, 'ping não é comando');
+    assert.equal(parseMusicRequest({ type: 'music-ping' }), null, 'nem pedido ao background');
+  });
+
+  test('parseMusicPong: valida e copia; carimbo do futuro vira agora; música só origem http(s)', () => {
+    assert.deepEqual(parseMusicPong({ ok: true, tabId: 4, usedAt: 10, music: 'https://open.spotify.com', x: 1 }, 100), { tabId: 4, usedAt: 10, music: 'https://open.spotify.com' });
+    assert.deepEqual(parseMusicPong({ ok: true, tabId: 4, usedAt: 500 }, 100), { tabId: 4, usedAt: 100, music: null });
+    assert.deepEqual(parseMusicPong({ ok: true, tabId: 4, usedAt: 0, music: 'javascript:alert(1)' }, 100), { tabId: 4, usedAt: 0, music: null });
+    for (const bad of [null, {}, { ok: true }, { ok: false, tabId: 4, usedAt: 1 }, { ok: true, tabId: '4', usedAt: 1 }, { ok: true, tabId: 4, usedAt: -1 }, { ok: true, tabId: 4, usedAt: Infinity }]) {
+      assert.equal(parseMusicPong(bad, 100), null, JSON.stringify(bad));
+    }
   });
 });

@@ -31,7 +31,7 @@ const music = new MusicHost({
   getTab: async (tabId) => {
     try {
       const tab = await chrome.tabs.get(tabId);
-      return tab.id === undefined ? null : { id: tab.id, url: tab.url ?? tab.pendingUrl, title: tab.title };
+      return tab.id === undefined ? null : { id: tab.id, url: tab.url ?? tab.pendingUrl, title: tab.title, discarded: tab.discarded };
     } catch {
       return null; // aba fechada
     }
@@ -40,6 +40,8 @@ const music = new MusicHost({
   getMediaStreamId: (opts) => chrome.tabCapture.getMediaStreamId(opts),
   // Difusão: todo leitor aberto recebe, e só o da aba `readerTabId` responde (music-bridge.ts).
   sendToReader: (cmd) => chrome.runtime.sendMessage(cmd),
+  // Acorda um leitor descartado pela Economia de memória (não precisa da permissão "tabs").
+  reloadTab: (tabId) => chrome.tabs.reload(tabId),
   hasHostPermission: (pattern) => chrome.permissions.contains({ origins: [pattern] }),
   // Só na aba da música, só no quadro principal, e só a pausa ou a retomada de tab-media.ts.
   runInTab: async (tabId, func, origin) => {
@@ -82,6 +84,10 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (info.status === 'loading' || typeof info.url === 'string') void music.tabUpdated(tabId, info.url).catch(() => {});
+});
+// Descarte (Economia de memória): a aba fica na barra com outro id e sem documento (music-host.ts).
+chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
+  void music.tabReplaced(addedTabId, removedTabId).catch(() => {});
 });
 
 chrome.commands.onCommand.addListener((command, tab) => {

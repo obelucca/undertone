@@ -122,8 +122,8 @@ export const MUSIC_NO_READER_HINT = MUSIC_NO_READER;
 export interface MusicView {
   /** O site da aba ativa, se ela pode virar a música (http/https e não é o leitor); senão null. */
   here: string | null;
-  /** Há leitor do Undertone aberto para receber a música. */
-  reader: boolean;
+  /** A pessoa clicou em "Usar esta aba como música" e não havia leitor aberto: a dica de abrir um artigo. */
+  noReader: boolean;
   /** A aba conectada: o site, o título dela e se é a aba ativa. */
   connected: { site: string; title: string; isHere: boolean } | null;
   /** Conectando. */
@@ -135,7 +135,8 @@ export interface MusicView {
 /**
  * A seção "Música": some quando não há nada a mostrar (a aba não serve e nada está conectado). Com uma aba
  * conectada, mostra qual é e o "Desconectar". "Usar esta aba como música" aparece quando a aba ativa serve
- * e não é a que já toca; sem leitor aberto, fica desabilitada com a dica. Texto só por textContent.
+ * e não é a que já toca, e só fica desabilitada enquanto conecta: sem leitor aberto, o clique é que mostra a
+ * dica de abrir um artigo (um botão apagado não diz o que fazer). Texto só por textContent.
  */
 export function applyMusic(doc: Document, view: MusicView): void {
   const section = byId(doc, 'music');
@@ -157,7 +158,7 @@ export function applyMusic(doc: Document, view: MusicView): void {
   const offerHere = view.here !== null && !view.connected?.isHere;
   if (use) {
     setHidden(use, !offerHere);
-    use.disabled = !view.reader || view.busy;
+    use.disabled = view.busy;
     if (view.busy) use.setAttribute('aria-busy', 'true');
     else use.removeAttribute('aria-busy');
     const label = use.querySelector('.label');
@@ -171,7 +172,7 @@ export function applyMusic(doc: Document, view: MusicView): void {
 
   const hint = byId(doc, 'music-hint');
   if (hint) {
-    const text = view.error ?? (offerHere && !view.reader ? MUSIC_NO_READER_HINT : '');
+    const text = view.error ?? (offerHere && view.noReader ? MUSIC_NO_READER_HINT : '');
     hint.textContent = text;
     if (view.error) hint.setAttribute('data-tone', 'error');
     else hint.removeAttribute('data-tone');
