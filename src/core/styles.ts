@@ -129,6 +129,10 @@ export const READER_CSS = `
 .ut-play{position:relative;z-index:1;width:46px;height:46px;border-radius:23px;display:grid;place-items:center;flex:none;background:var(--isl-accent);color:var(--isl-on-accent)}
 .ut-play .ut-ico{width:18px;height:18px}
 .ut-ring-big{position:absolute;left:0;top:0;width:64px;height:64px;opacity:0;pointer-events:none;transition:opacity .2s ease}
+/* Esperando o áudio (carga da voz neural ou geração atrasada): aria-busy no play e um anel do acento que
+   pulsa em volta dele, por fora e sem ocupar lugar (cabe nos 64 px da ilha). Parado com reduced-motion. */
+.ut-play[aria-busy="true"]::before{content:'';position:absolute;inset:-5px;border-radius:50%;border:2px solid var(--isl-accent);pointer-events:none;animation:ut-wait 1.2s ease-in-out infinite}
+@keyframes ut-wait{0%,100%{opacity:.25;transform:scale(.94)}50%{opacity:.9;transform:scale(1.04)}}
 
 .ut-isl-right{height:56px;border-radius:28px;gap:4px;padding:0 8px;min-width:0}
 .ut-ratebtn{height:40px;padding:0 12px;border-radius:20px;font-size:12px;font-weight:600;white-space:nowrap;flex:none}
@@ -206,7 +210,13 @@ export const READER_CSS = `
 .ut-drawer .ut-switch[aria-checked="true"] .ut-track{background:var(--isl-accent)}
 .ut-drawer .ut-switch[aria-checked="true"] .ut-knob{left:19px;background:var(--isl-bg)}
 .ut-drawer .ut-select{width:100%;height:40px;padding:0 12px;border-radius:20px;border:1px solid var(--isl-line);background:var(--isl-raised);color:var(--isl-text);font-size:13px;text-align:center;text-align-last:center}
-.ut-drawer .ut-voice-hint{font-size:12px;color:var(--isl-muted);margin:0}
+.ut-drawer .ut-select optgroup{color:var(--isl-muted);font-style:normal}
+.ut-drawer .ut-select option{color:var(--isl-text)}
+.ut-drawer .ut-voice-hint{font-size:12px;line-height:1.45;color:var(--isl-muted);margin:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 10px}
+.ut-drawer .ut-voice-hint-text:empty{display:none}
+/* "Tentar de novo": pílula pequena, 28 px (o toque ainda passa de 24 px). */
+.ut-drawer .ut-voice-retry{height:28px;padding:0 12px;border-radius:14px;background:var(--isl-raised);color:var(--isl-text);font-size:12px;font-weight:600;white-space:nowrap;box-shadow:inset 0 0 0 1px var(--isl-line)}
+.ut-drawer .ut-voice-retry:hover{box-shadow:inset 0 0 0 1px var(--isl-accent)}
 .ut-drawer .ut-sounds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%}
 .ut-drawer .ut-sound-toggle{height:64px;border-radius:16px;background:var(--isl-raised);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:0 4px;font-size:12px;text-align:center}
 .ut-drawer .ut-sound-toggle .ut-ico{width:18px;height:18px;color:var(--isl-muted)}
@@ -307,5 +317,6 @@ export const READER_CSS = `
   .ut-text .ut-b,.ut-text .ut-meta{transition:none}
   .ut-isl-wrap,.ut-tbtn,.ut-ring-big{transition:none}
   .ut-drawer .ut-sound-toggle[aria-busy="true"]::after{animation:none}
+  .ut-play[aria-busy="true"]::before{animation:none;opacity:.8}
 }
 `;

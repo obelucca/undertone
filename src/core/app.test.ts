@@ -3,16 +3,21 @@ import { after, before, describe, test, type TestContext } from 'node:test';
 import { parseHTML } from 'linkedom';
 import { Ambience } from './ambience.ts';
 import {
-  COMPACT_DELAY_MS, JUMP_MESSAGE_MS, NO_VOICE_NOTICE, POINTER_NEAR_PX, SOUND_NOTE, areaAbove, canCompact, createHighlighter, formatRate,
+  COMPACT_DELAY_MS, JUMP_MESSAGE_MS, NO_VOICE_NOTICE, VOICE_UNSUPPORTED_HINT, POINTER_NEAR_PX, SOUND_NOTE, areaAbove, canCompact, createHighlighter, formatRate,
   fractionToWord, isPointerNear, islandProgress, jumpMessage, keyAction, metaMinutes, minutesLeft, mountReader, nearestRate,
   paragraphStarts, progressButtonLabel, progressLabel, soundShort, soundSummary, statusText, coveredBottom, wordFraction,
   wordInView, wordText, type KeyTarget,
+  BROWSER_VOICES_GROUP, LOCAL_VOICES_GROUP, RETRY_LABEL, SOUND_NOTE_NEURAL, VOICE_LOADING_HINT, parseVoiceValue, soundNote,
+  voiceHint, voiceValue, type ReaderNarrator,
 } from './app.ts';
 import { Narrator } from './narrator.ts';
+import { VoiceNarrator, fallbackNotice } from './voice-narrator.ts';
 import { LINE_HEIGHT_RANGE, SIZE_RANGE, WIDTH_RANGE, flushPending, setStorage, type StorageLike } from './settings.ts';
 import { ISLAND_CLEARANCE_PX, ISLAND_VARS, READER_CSS } from './styles.ts';
 import { THEMES, THEME_IDS } from './themes.ts';
-import type { Article, Block, BlockKind, ReadingModel, Sentence, Word } from './types.ts';
+import type {
+  Article, AudioOutApi, Block, BlockKind, NarratorEvents, ReadingModel, Sentence, VoiceSelection, VoiceStatus, Word,
+} from './types.ts';
 
 // ---------------------------------------------------------------- modelo feito à mão (independe do P1)
 
@@ -570,9 +575,11 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     assert.equal(rates[4].getAttribute('aria-pressed'), 'true');
     assert.equal(rates[2].getAttribute('aria-pressed'), 'false');
 
-    // sem voz no idioma (linkedom não tem speechSynthesis): aviso L11
+    // sem voz no idioma (linkedom não tem speechSynthesis): aviso L11. No Node também não há Worker nem
+    // isolamento: a Bella não roda, e a dica diz as duas coisas.
     await new Promise((r) => setTimeout(r, 1700));
-    assert.equal(root.querySelector('.ut-voice-hint')?.textContent, NO_VOICE_NOTICE);
+    assert.equal(root.querySelector('.ut-voice-hint-text')?.textContent, `${VOICE_UNSUPPORTED_HINT} ${NO_VOICE_NOTICE}`);
+    assert.equal((root.querySelector('.ut-voice-retry') as HTMLElement).hidden, true, 'sem "Tentar de novo": não é falha que passa');
 
     handle.destroy();
     handle.destroy(); // idempotente
@@ -623,11 +630,29 @@ function spyOn<T extends object>(proto: T, name: keyof T & string, fn: (orig: (.
   };
 }
 
+/**
+ * O narrador do navegador de verdade precisa de speechSynthesis: aqui só o estado de tocar importa. A
+ * fachada (VoiceNarrator) chama play/pause do motor (no Node, a voz do navegador): os dois viram a troca
+ * do estado, com o onPlayState que o motor emitiria. `onCall` conta cada play ou pausa.
+ */
+function fakePlayPause(onCall?: () => void) {
+  const set = (to: boolean) => (_o: unknown, self: unknown) => {
+    onCall?.();
+    const n = self as { playing: boolean; events: { onPlayState(p: boolean): void } };
+    n.playing = to;
+    n.events.onPlayState(to);
+  };
+  const undos = [spyOn(Narrator.prototype, 'play', set(true)), spyOn(Narrator.prototype, 'pause', set(false))];
+  return () => {
+    for (const u of undos) u();
+  };
+}
+
 describe('ordem dentro do gesto: a voz antes do som', () => {
   async function withSpies(run: (log: string[]) => Promise<void>) {
     const log: string[] = [];
     const undos = [
-      spyOn(Narrator.prototype, 'toggle', () => void log.push('narrator.toggle')),
+      fakePlayPause(() => void log.push('narrator.toggle')),
       spyOn(Narrator.prototype, 'jumpTo', (orig, self, args) => {
         if (args[1]) log.push('narrator.jumpTo(play)');
         return orig.apply(self, args);
@@ -1036,11 +1061,7 @@ describe('ilhas no linkedom', () => {
   test('compacto: tocando e longe por 2,5 s; ponteiro perto, foco de teclado ou pausa desfazem', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     // O narrador de verdade precisa de speechSynthesis: aqui só o estado de tocar importa.
-    const undo = spyOn(Narrator.prototype, 'toggle', (_o, self) => {
-      const n = self as unknown as { playing: boolean; events: { onPlayState(p: boolean): void } };
-      n.playing = !n.playing;
-      n.events.onPlayState(n.playing);
-    });
+    const undo = fakePlayPause();
     const hadHeight = Object.getOwnPropertyDescriptor(dom.window, 'innerHeight');
     Object.defineProperty(dom.window, 'innerHeight', { configurable: true, value: 800 });
     try {
@@ -1112,12 +1133,7 @@ describe('ilhas no linkedom', () => {
   async function playingTab(t: TestContext) {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     let toggles = 0;
-    const undoToggle = spyOn(Narrator.prototype, 'toggle', (_o, self) => {
-      toggles++;
-      const n = self as unknown as { playing: boolean; events: { onPlayState(p: boolean): void } };
-      n.playing = !n.playing;
-      n.events.onPlayState(n.playing);
-    });
+    const undoToggle = fakePlayPause(() => void toggles++);
     let focused: Element | null = null;
     const undoFocus = spyOn(dom.HTMLElement.prototype as unknown as { focus(): void }, 'focus', (_o, self) => {
       focused = self as Element;
@@ -1426,11 +1442,7 @@ describe('painel de ajustes (P2) no linkedom', () => {
 
   test('não compacta com o painel de ajustes aberto', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    const undo = spyOn(Narrator.prototype, 'toggle', (_o, self) => {
-      const n = self as unknown as { playing: boolean; events: { onPlayState(p: boolean): void } };
-      n.playing = !n.playing;
-      n.events.onPlayState(n.playing);
-    });
+    const undo = fakePlayPause();
     try {
       const { root, q, done } = await mountTab();
       const compact = () => root.classList.contains('ut-compact');
@@ -1508,7 +1520,7 @@ describe('painel de ajustes (P2): foco, setas, rolagem e destroy', () => {
     const undos = [
       ...(['backWord', 'forwardWord', 'backSentence', 'forwardSentence'] as const).map((name) =>
         spyOn(Narrator.prototype, name, () => void log.push(name))),
-      spyOn(Narrator.prototype, 'toggle', () => void log.push('toggle')),
+      fakePlayPause(() => void log.push('toggle')),
     ];
     try {
       const { q, done } = await mountTab();
@@ -1924,7 +1936,7 @@ describe('volumes na aba Som (F9)', () => {
 
   test('volume da voz: narrator.setVolume(v/100) na montagem e ao mexer; grava voiceVolume', async () => {
     const calls: number[] = [];
-    const undo = spyOn(Narrator.prototype, 'setVolume', (orig, self, args) => (calls.push(args[0] as number), orig.apply(self, args)));
+    const undo = spyOn(VoiceNarrator.prototype, 'setVolume', (orig, self, args) => (calls.push(args[0] as number), orig.apply(self, args)));
     try {
       const { q, done } = await mountWith({ voiceVolume: 40 });
       assert.deepEqual(calls, [0.4], 'a preferência salva chega ao narrador');
@@ -2076,11 +2088,7 @@ describe('correções do F9 (revisão e QA)', () => {
   test('voz em 0% não abaixa o fundo; mexer no volume da voz tocando reaplica o ducking', async () => {
     const ducks: boolean[] = [];
     const undos = [
-      spyOn(Narrator.prototype, 'toggle', (_o, self) => {
-        const n = self as unknown as { playing: boolean; events: { onPlayState(p: boolean): void } };
-        n.playing = !n.playing;
-        n.events.onPlayState(n.playing);
-      }),
+      fakePlayPause(),
       spyOn(Ambience.prototype, 'duck', (_o, _s, args) => void ducks.push(args[0] as boolean)),
       spyOn(Ambience.prototype, 'start', () => Promise.resolve()),
     ];
@@ -2099,5 +2107,371 @@ describe('correções do F9 (revisão e QA)', () => {
     } finally {
       for (const u of undos) u();
     }
+  });
+});
+
+// ---------------------------------------------------------------- voz neural na aba Som (N4)
+
+describe('voz na aba Som: funções puras (N4)', () => {
+  test('value do select: a voz neural, ou browser:<uri>; e o caminho de volta', () => {
+    assert.equal(voiceValue('kitten-bella', 'uri-a'), 'kitten-bella', 'a reserva não entra no value da neural');
+    assert.equal(voiceValue('browser', 'uri-a'), 'browser:uri-a');
+    assert.equal(voiceValue('browser', null), 'browser:');
+    assert.deepEqual(parseVoiceValue('piper-kristin'), { choice: 'piper-kristin', browserVoiceURI: null });
+    assert.deepEqual(parseVoiceValue('browser:uri:com:dois-pontos'), { choice: 'browser', browserVoiceURI: 'uri:com:dois-pontos' });
+    assert.deepEqual(parseVoiceValue('browser:'), { choice: 'browser', browserVoiceURI: null });
+    assert.equal(parseVoiceValue('outra'), null);
+  });
+
+  test('dica: carregando, pronta, reserva por falha (com "Tentar de novo"), sem suporte, escolhida', () => {
+    assert.deepEqual(voiceHint({ state: 'loading', voice: 'kitten-bella' }, 'kitten-bella'), { text: VOICE_LOADING_HINT, retry: false });
+    assert.deepEqual(voiceHint({ state: 'ready', voice: 'kitten-bella' }, 'kitten-bella'), { text: '', retry: false });
+    for (const reason of ['load-error', 'synth-error', 'slow'] as const) {
+      assert.deepEqual(voiceHint({ state: 'browser', reason }, 'piper-kristin'),
+        { text: fallbackNotice(reason, 'piper-kristin'), retry: true }, reason);
+    }
+    assert.deepEqual(voiceHint({ state: 'browser', reason: 'unsupported' }, 'kitten-bella'), { text: VOICE_UNSUPPORTED_HINT, retry: false });
+    assert.deepEqual(voiceHint({ state: 'browser', reason: 'chosen' }, 'browser'), { text: '', retry: false });
+    assert.deepEqual(voiceHint({ state: 'browser', reason: 'chosen' }, 'browser', true), { text: NO_VOICE_NOTICE, retry: false },
+      'sem voz no idioma, a do navegador é a padrão (L11)');
+    assert.deepEqual(voiceHint({ state: 'ready', voice: 'kitten-bella' }, 'kitten-bella', true), { text: '', retry: false },
+      'com a neural falando, faltar voz do navegador não importa');
+  });
+
+  test('nota do som por motor: neural fica por cima; a do navegador, a de antes', () => {
+    assert.equal(soundNote({ state: 'loading', voice: 'kitten-bella' }), SOUND_NOTE_NEURAL);
+    assert.equal(soundNote({ state: 'ready', voice: 'piper-kristin' }), SOUND_NOTE_NEURAL);
+    assert.equal(soundNote({ state: 'browser', reason: 'slow' }), SOUND_NOTE);
+    assert.equal(soundNote({ state: 'browser', reason: 'chosen' }), SOUND_NOTE);
+  });
+});
+
+/** Narrador falso: registra as chamadas num log compartilhado e deixa o teste emitir os eventos. */
+class FakeVoice implements ReaderNarrator {
+  current = 0;
+  playing = false;
+  statusValue: VoiceStatus;
+  readonly events: NarratorEvents;
+  readonly selection: VoiceSelection;
+  readonly out: AudioOutApi;
+  readonly log: string[];
+  /** Como a fachada: o construtor não emite nada (a tela lê o `status`). */
+  constructor(log: string[], events: NarratorEvents, selection: VoiceSelection, out: AudioOutApi, status: VoiceStatus) {
+    this.log = log;
+    this.events = events;
+    this.selection = selection;
+    this.out = out;
+    this.statusValue = status;
+  }
+  get status(): VoiceStatus { return this.statusValue; }
+  play() { this.log.push('play'); this.playing = true; this.events.onPlayState(true); }
+  pause() { this.log.push('pause'); this.playing = false; this.events.onPlayState(false); }
+  toggle() {
+    this.log.push('toggle');
+    this.playing = !this.playing;
+    this.events.onPlayState(this.playing);
+  }
+  jumpTo(i: number, play?: boolean) { this.log.push(`jumpTo(${i}${play ? ',play' : ''})`); this.current = i; }
+  backWord() { this.log.push('backWord'); }
+  forwardWord() { this.log.push('forwardWord'); }
+  backSentence() { this.log.push('backSentence'); }
+  forwardSentence() { this.log.push('forwardSentence'); }
+  setRate(r: number) { this.log.push(`setRate(${r})`); }
+  setVolume(v: number) { this.log.push(`setVolume(${v})`); }
+  setVoice(sel: VoiceSelection) { this.log.push(`setVoice(${sel.choice},${sel.browserVoice?.voiceURI ?? 'null'})`); }
+  retry() { this.log.push('retry'); }
+  preload() { this.log.push('preload'); }
+  destroy() { this.log.push('narrator.destroy'); }
+  /** O que a fachada faria: muda o status e avisa a tela. */
+  emitStatus(s: VoiceStatus) { this.statusValue = s; this.events.onVoiceStatus?.(s); }
+}
+
+describe('voz neural na aba Som (N4)', () => {
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  type FakeSpeechVoice = Pick<SpeechSynthesisVoice, 'voiceURI' | 'name' | 'lang' | 'localService' | 'default'>;
+  const VOICES: FakeSpeechVoice[] = [
+    { voiceURI: 'uri-a', name: 'Alice', lang: 'en-US', localService: true, default: false },
+    { voiceURI: 'uri-b', name: 'Bob', lang: 'en-GB', localService: false, default: false },
+    { voiceURI: 'uri-pt', name: 'Paula', lang: 'pt-BR', localService: true, default: false },
+  ];
+  const g = globalThis as { speechSynthesis?: unknown };
+
+  async function mount(opts: { status?: VoiceStatus; settings?: Record<string, unknown>; voices?: FakeSpeechVoice[] | null; pos?: number } = {}) {
+    await flushPending();
+    saved.delete('settings');
+    saved.delete('positions');
+    if (opts.settings) saved.set('settings', opts.settings);
+    if (opts.pos !== undefined) saved.set('positions', { 'https://ex.com/artigo': { i: opts.pos, t: 1 } });
+    const voices = opts.voices === undefined ? VOICES : opts.voices;
+    const oldSynth = g.speechSynthesis;
+    if (voices) g.speechSynthesis = { getVoices: () => voices, addEventListener() {}, removeEventListener() {} };
+    const log: string[] = [];
+    const out: AudioOutApi = {
+      ensure() {
+        log.push('out.ensure');
+        throw new Error('sem Web Audio no Node'); // o Ambience pega a rejeição; a tela pega a exceção
+      },
+      context: null,
+      ambientIn: null,
+      voiceIn: null,
+      destroy() { log.push('out.destroy'); },
+    };
+    const made: FakeVoice[] = [];
+    const host = dom.document.createElement('div');
+    dom.document.body.appendChild(host);
+    const status = opts.status ?? { state: 'loading', voice: 'kitten-bella' };
+    const handle = await mountReader(host, article(['One two three four.', 'Five six seven.']), {
+      audioOut: out,
+      createNarrator: (_m, events, selection, o) => {
+        const f = new FakeVoice(log, events, selection, o, status);
+        made.push(f);
+        return f;
+      },
+    });
+    const q = (sel: string) => host.querySelector(sel) as HTMLElement;
+    return {
+      host, q, log, out, handle, voice: made[0], made,
+      async done() {
+        handle.destroy();
+        host.remove();
+        g.speechSynthesis = oldSynth;
+        await flushPending();
+        saved.delete('settings');
+        saved.delete('positions');
+      },
+    };
+  }
+
+  /**
+   * Escolhe uma opção do select e dispara change. No linkedom o selected de outro grupo não sai sozinho, e
+   * desmarcar uma opção desmarca a marcada do mesmo grupo: primeiro limpa tudo, depois marca.
+   */
+  function choose(select: HTMLElement, value: string) {
+    const all = [...select.querySelectorAll('option')] as HTMLOptionElement[];
+    for (const o of all) if (o.selected) o.selected = false;
+    const target = all.find((o) => o.value === value);
+    assert.ok(target, value);
+    target.selected = true;
+    select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  }
+  const selected = (select: HTMLElement) => (select as HTMLSelectElement).value;
+  const settingsSaved = async () => {
+    await flushPending();
+    return saved.get('settings') as Record<string, unknown>;
+  };
+
+  test('montagem não emite: a tela lê o status depois do construtor ("Carregando a voz…") e a nota da neural', async () => {
+    const m = await mount();
+    assert.equal(m.made.length, 1, 'um narrador');
+    assert.deepEqual(m.voice.selection, { choice: 'kitten-bella', browserVoice: null }, 'Bella é o padrão; a reserva chega com as vozes');
+    assert.equal(m.voice.out, m.out, 'a fachada recebe a saída de áudio do leitor');
+    assert.equal(m.q('.ut-voice-hint').hidden, false);
+    assert.equal(m.q('.ut-voice-hint-text').textContent, VOICE_LOADING_HINT);
+    assert.equal(m.q('.ut-voice-retry').hidden, true);
+    assert.equal(m.q('.ut-drawer .ut-note').textContent, SOUND_NOTE_NEURAL);
+    m.voice.emitStatus({ state: 'ready', voice: 'kitten-bella' });
+    assert.equal(m.q('.ut-voice-hint').hidden, true, 'pronta: a dica some');
+    await m.done();
+  });
+
+  test('a posição salva vai por jumpTo logo depois do construtor, antes da velocidade e do volume', async () => {
+    const m = await mount({ pos: 6, settings: { voiceVolume: 40 } });
+    assert.deepEqual(m.log.slice(0, 3), ['jumpTo(6)', 'setRate(0.9)', 'setVolume(0.4)']);
+    assert.equal(m.q('.ut-w.on').getAttribute('data-w'), '6');
+    await m.done();
+  });
+
+  test('select VOZ: "Neste computador" (Bella, Kristin) e "Do navegador" (browser:<uri>, "(online)"); a reserva vai à fachada', async () => {
+    const m = await mount();
+    const select = m.q('#ut-voice');
+    assert.equal((select as HTMLSelectElement).disabled, false, 'a Bella não espera as vozes do navegador');
+    const groups = [...select.querySelectorAll('optgroup')];
+    assert.deepEqual(groups.map((o) => o.getAttribute('label')), [LOCAL_VOICES_GROUP, BROWSER_VOICES_GROUP]);
+    const opts = (grp: Element) => [...grp.querySelectorAll('option')].map((o) => [(o as HTMLOptionElement).value, o.textContent]);
+    assert.deepEqual(opts(groups[0]), [['kitten-bella', 'Bella'], ['piper-kristin', 'Kristin']]);
+    assert.equal(selected(select), 'kitten-bella');
+    await tick();
+    assert.deepEqual(opts(groups[1]), [['browser:uri-a', 'Alice'], ['browser:uri-b', 'Bob (online)']], 'só o idioma do artigo');
+    assert.equal(selected(select), 'kitten-bella', 'as vozes chegarem não muda a escolha');
+    assert.deepEqual(m.log.filter((l) => l.startsWith('setVoice')), ['setVoice(kitten-bella,uri-a)'],
+      'mesma escolha: só a reserva (a primeira do idioma, sem gravar)');
+    assert.equal((await settingsSaved())?.browserVoiceURI ?? null, null);
+    await m.done();
+  });
+
+  test('change: voz do navegador grava voice "browser" + browserVoiceURI; Bella/Kristin gravam voice e mantêm a reserva', async () => {
+    const m = await mount();
+    await tick();
+    const select = m.q('#ut-voice');
+    m.log.length = 0;
+    choose(select, 'browser:uri-b');
+    assert.deepEqual(m.log, ['setVoice(browser,uri-b)']);
+    let s = await settingsSaved();
+    assert.equal(s.voice, 'browser');
+    assert.equal(s.browserVoiceURI, 'uri-b');
+    assert.equal(selected(select), 'browser:uri-b');
+
+    m.log.length = 0;
+    choose(select, 'piper-kristin');
+    assert.deepEqual(m.log, ['setVoice(piper-kristin,uri-b)'], 'a do navegador escolhida antes vira a reserva');
+    s = await settingsSaved();
+    assert.equal(s.voice, 'piper-kristin');
+    assert.equal(s.browserVoiceURI, 'uri-b', 'a reserva continua lembrada');
+    assert.equal(selected(select), 'piper-kristin');
+
+    m.log.length = 0;
+    choose(select, 'kitten-bella');
+    assert.deepEqual(m.log, ['setVoice(kitten-bella,uri-b)']);
+    assert.equal((await settingsSaved()).voice, 'kitten-bella');
+    await m.done();
+  });
+
+  test('reserva por falha: o motivo e "Tentar de novo", que chama retry; a nota volta à do navegador', async () => {
+    const m = await mount({ status: { state: 'browser', reason: 'load-error' }, settings: { voice: 'piper-kristin' } });
+    assert.equal(m.q('.ut-voice-hint-text').textContent, fallbackNotice('load-error', 'piper-kristin'));
+    const retry = m.q('.ut-voice-retry');
+    assert.equal(retry.tagName, 'BUTTON');
+    assert.equal(retry.textContent, RETRY_LABEL);
+    assert.equal(retry.hidden, false);
+    assert.equal(m.q('.ut-drawer .ut-note').textContent, SOUND_NOTE, 'na reserva, a nota da voz do navegador');
+    assert.equal(selected(m.q('#ut-voice')), 'piper-kristin', 'o select continua com a escolha da pessoa');
+    click(retry);
+    assert.deepEqual(m.log.filter((l) => l === 'retry'), ['retry']);
+    m.voice.emitStatus({ state: 'loading', voice: 'piper-kristin' });
+    assert.equal(m.q('.ut-voice-hint-text').textContent, VOICE_LOADING_HINT);
+    assert.equal(retry.hidden, true);
+    assert.equal(m.q('.ut-drawer .ut-note').textContent, SOUND_NOTE_NEURAL);
+    m.voice.emitStatus({ state: 'browser', reason: 'slow' });
+    assert.equal(m.q('.ut-voice-hint-text').textContent, fallbackNotice('slow', 'piper-kristin'));
+    assert.equal(retry.hidden, false);
+    await m.done();
+  });
+
+  test('"Tentar de novo" com o foco nele: quando ele some, o foco vai ao select', async () => {
+    let focused: Element | null = null;
+    const undo = spyOn(dom.HTMLElement.prototype as unknown as { focus(): void }, 'focus', (_o, self) => {
+      focused = self as Element;
+    });
+    Object.defineProperty(dom.document, 'activeElement', { configurable: true, get: () => focused });
+    try {
+      const m = await mount({ status: { state: 'browser', reason: 'synth-error' } });
+      const retry = m.q('.ut-voice-retry');
+      focused = retry;
+      m.voice.retry = () => m.voice.emitStatus({ state: 'loading', voice: 'kitten-bella' }); // a fachada avisa dentro do retry
+      click(retry);
+      assert.equal(retry.hidden, true);
+      assert.equal(focused, m.q('#ut-voice'));
+      await m.done();
+    } finally {
+      undo();
+      delete (dom.document as { activeElement?: unknown }).activeElement;
+    }
+  });
+
+  test('sem suporte (sem isolamento, Worker ou WASM): aviso discreto, sem "Tentar de novo"', async () => {
+    const m = await mount({ status: { state: 'browser', reason: 'unsupported' } });
+    await tick();
+    assert.equal(m.q('.ut-voice-hint-text').textContent, VOICE_UNSUPPORTED_HINT);
+    assert.equal(m.q('.ut-voice-retry').hidden, true);
+    assert.equal(m.q('.ut-notice').textContent, '', 'não é aviso na tela: só a dica');
+    await m.done();
+  });
+
+  test('esperando o áudio: aria-busy no play (o anel é do CSS); sai com onWaiting(false)', async () => {
+    const m = await mount();
+    const play = m.q('.ut-play');
+    assert.equal(play.hasAttribute('aria-busy'), false);
+    m.voice.events.onWaiting?.(true);
+    assert.equal(play.getAttribute('aria-busy'), 'true');
+    m.voice.events.onWaiting?.(false);
+    assert.equal(play.hasAttribute('aria-busy'), false);
+    await m.done();
+  });
+
+  test('gesto: a voz primeiro, depois out.ensure() síncrono; o Ambience usa a MESMA saída (o segundo ensure é dele)', async () => {
+    const m = await mount();
+    m.log.length = 0;
+    click(m.q('.ut-play'));
+    assert.deepEqual(m.log, ['toggle', 'out.ensure', 'out.ensure'], 'tudo dentro do clique');
+    m.log.length = 0;
+    (m.q('.ut-w[data-w="2"]')).dispatchEvent(new dom.window.Event('dblclick', { bubbles: true, cancelable: true }));
+    assert.deepEqual(m.log.slice(0, 2), ['jumpTo(2,play)', 'out.ensure'], 'duplo clique: o salto, depois a saída');
+    m.log.length = 0;
+    click(m.q('.ut-sound-toggle[data-id=chuva]'));
+    assert.equal(m.log[0], 'out.ensure', 'ligar um som também retoma a saída');
+    await m.done();
+  });
+
+  test('ducking continua: abaixa só com a voz tocando e o volume da voz acima de 0', async () => {
+    const ducks: boolean[] = [];
+    const undo = spyOn(Ambience.prototype, 'duck', (_o, _s, args) => void ducks.push(args[0] as boolean));
+    try {
+      const m = await mount();
+      click(m.q('.ut-play'));
+      click(m.q('.ut-play'));
+      assert.deepEqual(ducks, [true, false]);
+      await m.done();
+    } finally {
+      undo();
+    }
+  });
+
+  test('destroy fecha a fachada (o Worker vai junto) e depois a saída de áudio', async () => {
+    const m = await mount();
+    m.log.length = 0;
+    m.handle.destroy();
+    assert.deepEqual(m.log.filter((l) => l.endsWith('destroy')), ['narrator.destroy', 'out.destroy']);
+    await m.done();
+  });
+
+  test('migração da v0.1: voiceURI salvo abre com a Bella e a voz do navegador lembrada como reserva', async () => {
+    const m = await mount({ settings: { voiceURI: 'uri-b' } });
+    assert.equal(m.voice.selection.choice, 'kitten-bella');
+    assert.equal(selected(m.q('#ut-voice')), 'kitten-bella');
+    await tick();
+    assert.deepEqual(m.log.filter((l) => l.startsWith('setVoice')), ['setVoice(kitten-bella,uri-b)'], 'a reserva é a voz de antes');
+    choose(m.q('#ut-voice'), 'piper-kristin'); // grava: a chave velha sai, a reserva fica
+    const s = await settingsSaved();
+    assert.equal(s.browserVoiceURI, 'uri-b');
+    assert.equal('voiceURI' in s, false);
+    await m.done();
+  });
+
+  test('voz do navegador escolhida que sumiu: a primeira do idioma no select, sem gravar', async () => {
+    const m = await mount({ status: { state: 'browser', reason: 'chosen' }, settings: { voice: 'browser', browserVoiceURI: 'uri-velha' } });
+    await tick();
+    assert.equal(selected(m.q('#ut-voice')), 'browser:uri-a');
+    assert.deepEqual(m.log.filter((l) => l.startsWith('setVoice')), ['setVoice(browser,uri-a)']);
+    assert.equal((await settingsSaved())?.browserVoiceURI ?? 'uri-velha', 'uri-velha', 'não grava a troca');
+    await m.done();
+  });
+
+  test('sem voz do navegador no idioma: "Voz padrão do navegador" no grupo; o aviso L11 só se for ela a falar', async () => {
+    const m = await mount({ voices: [VOICES[2]] }); // só uma voz em português: nenhuma no idioma do artigo
+    await tick();
+    const browserOpts = [...m.q('#ut-voice').querySelectorAll('optgroup')[1].querySelectorAll('option')];
+    assert.deepEqual(browserOpts.map((o) => [(o as HTMLOptionElement).value, o.textContent]), [['browser:', 'Voz padrão do navegador']]);
+    assert.equal(m.q('.ut-voice-hint-text').textContent, VOICE_LOADING_HINT, 'a Bella carregando não precisa dela');
+    assert.equal(m.q('.ut-notice').textContent, '');
+    m.voice.emitStatus({ state: 'browser', reason: 'load-error' });
+    assert.equal(m.q('.ut-voice-hint-text').textContent, `${fallbackNotice('load-error', 'kitten-bella')} ${NO_VOICE_NOTICE}`);
+    await m.done();
+
+    const m2 = await mount({ voices: [VOICES[2]], status: { state: 'browser', reason: 'chosen' }, settings: { voice: 'browser' } });
+    await tick();
+    assert.equal(m2.q('.ut-notice').textContent, NO_VOICE_NOTICE);
+    assert.equal(selected(m2.q('#ut-voice')), 'browser:');
+    await m2.done();
+  });
+
+  test('CSS: o anel da espera pulsa em volta do play, por fora e sem ocupar lugar; parado com reduced-motion', () => {
+    const css = READER_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+    const ring = /\.ut-play\[aria-busy="true"\]::before\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    assert.match(ring, /position:absolute/);
+    assert.match(ring, /pointer-events:none/);
+    assert.match(ring, /animation:ut-wait/);
+    assert.match(css, /@keyframes ut-wait/);
+    const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion:reduce)'));
+    assert.match(reduced, /\.ut-play\[aria-busy="true"\]::before\{animation:none/);
   });
 });
