@@ -9,8 +9,8 @@ Requisitos conferidos em 09/12/2026 nas páginas listadas em "Fontes", no fim.
       para `https://github.com/obelucca/undertone/blob/main/PRIVACY.md`, e a GPL pede o código-fonte acessível.
 - [x] **Link de apoio**: o `SUPPORT_URL` de `src/core/links.ts` e o `.github/FUNDING.yml` apontam para
       https://www.buymeacoffee.com/coffeetoundertone.
-- [ ] **Idioma e descrição curta** (decisão pendente, ver abaixo).
-- [ ] `npm run package` → `release/undertone-<versão>.zip` (0.2.0: ~115 MB). Ele confere que a versão do
+- [x] **Idioma e descrição curta**: ficha em inglês e português (Cleber, 09/12/2026), ver abaixo.
+- [x] `npm run package` → `release/undertone-<versão>.zip` (1.0.0: ~115 MB). Ele confere que a versão do
       `manifest.json` é a do `package.json` e põe o `manifest.json` na raiz do ZIP. Limite da loja: 2 GB.
 - [ ] Carregar o `dist/` sem compactação num perfil limpo e passar o caminho feliz: abrir um artigo, tocar com a
       Bella, trocar tema, ligar um som, conectar uma aba de música, pausar.
@@ -23,29 +23,25 @@ Requisitos conferidos em 09/12/2026 nas páginas listadas em "Fontes", no fim.
 ### Idioma e descrição curta
 
 O nome e a descrição curta da ficha vêm do `manifest.json` (`name` e `description`, este com no máximo 132
-caracteres). Hoje o manifesto não tem `_locales` e a descrição é em português ("Ouça artigos com a palavra marcada
-na tela e um som ambiente por baixo."). Duas saídas:
+caracteres).
 
-1. **Publicar em português (Brasil)** como está: a interface é em português, e a ficha fica coerente. A descrição
-   detalhada vai a de `listing-pt-BR.md`. Nada muda no código.
-2. **Ficha em inglês e português**: acrescentar `_locales/en/messages.json` e `_locales/pt_BR/messages.json`,
-   `default_locale` e `__MSG_...__` no `name`/`description` do manifesto (com o teste do manifesto). Aí a loja
-   aceita uma descrição detalhada por idioma (`listing-en.md` e `listing-pt-BR.md`). A interface continua em
-   português; a ficha em inglês já avisa isso.
+**Decidido em 09/12/2026: ficha em inglês e português.** O manifesto usa `_locales/en` (padrão) e `_locales/pt_BR`,
+com `name`, `description`, o título do ícone e o atalho em `__MSG_...__`. A descrição detalhada vai uma por idioma
+(`listing-en.md` e `listing-pt-BR.md`). A interface continua em português, e a ficha em inglês avisa isso.
 
 ## No painel
 
-1. **Add new item** → escolher `release/undertone-0.2.0.zip` → **Upload**. Se o manifesto e o ZIP forem válidos,
+1. **Add new item** → escolher `release/undertone-1.0.0.zip` → **Upload**. Se o manifesto e o ZIP forem válidos,
    abre a edição do item. (Conta nova publica no máximo dois itens.)
 2. **Store listing**
-   - Descrição detalhada: `listing-pt-BR.md` (e `listing-en.md`, se a opção 2 acima).
+   - Descrição detalhada: `listing-en.md` (English) e `listing-pt-BR.md` (Português do Brasil).
    - **Categoria sugerida: Accessibility** ("Extensions designed to enhance the browsing experience for
      individuals with visual impairments, hearing loss…"; leitura em voz alta, palavra marcada, fonte Atkinson
      Hyperlegible). Alternativa: **Education** (aprender inglês lendo e ouvindo).
-   - **Idioma**: Português (Brasil) na opção 1; English e Português (Brasil) na opção 2.
+   - **Idioma**: English e Português (Brasil).
    - Ícone da loja 128×128: `dist/icons/icon-128.png` (arte de 96×96 com 16 px de margem transparente, como a loja
      pede; gerado pelo `build.mjs`, ver `src/build/icon.ts`).
-   - Capturas e bloco promocional (acima).
+   - Capturas e bloco promocional: `store/images/`.
    - Homepage URL: `https://github.com/obelucca/undertone`. Support URL: `https://github.com/obelucca/undertone/issues`.
    - Mature content: não.
 3. **Privacy practices**: tudo em `privacy-tab.md` (propósito único, justificativa de cada permissão, código remoto
@@ -74,9 +70,10 @@ As políticas do programa **não proíbem** link de doação, e não há regra e
 
 ## O que falta
 
-- [ ] Repositório público e `main` no ar (o link da política depende disso).
-- [ ] Usuário do Buy Me a Coffee no lugar do marcador.
-- [ ] Decidir o idioma da ficha (opção 1 ou 2).
+- [x] Repositório público e `main` no ar.
+- [x] Usuário do Buy Me a Coffee.
+- [x] Idioma da ficha: inglês e português.
+- [x] Web history: **Sim** na aba de privacidade (Cleber, 09/12/2026).
 - [ ] Capturas de tela 1280×800 e o bloco promocional 440×280, depois dos controles de música.
 - [ ] Link da loja no `README.md` (está `TODO`) depois de publicado.
 

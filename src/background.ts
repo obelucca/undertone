@@ -202,7 +202,8 @@ async function flagError(tabId: number, message: string): Promise<void> {
     return; // aba fechada
   }
   setTimeout(() => {
-    const title = chrome.runtime.getManifest().action?.default_title ?? 'Undertone';
+    // O manifesto guarda "__MSG_actionTitle__": o texto traduzido vem do chrome.i18n.
+    const title = chrome.i18n?.getMessage('actionTitle') || 'Undertone';
     chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
     chrome.action.setTitle({ tabId, title }).catch(() => {});
   }, BADGE_MS);

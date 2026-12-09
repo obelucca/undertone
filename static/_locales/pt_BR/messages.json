@@ -1,0 +1,9 @@
+{
+  "extName": { "message": "Undertone", "description": "Nome da extensão (não traduzir)." },
+  "extDescription": {
+    "message": "Ouça artigos em inglês com a palavra falada marcada na tela, voz neural que roda no seu computador e um som ambiente por baixo.",
+    "description": "Descrição curta da loja e de chrome://extensions (até 132 caracteres)."
+  },
+  "actionTitle": { "message": "Undertone", "description": "Dica do ícone na barra do Chrome." },
+  "cmdOpenReader": { "message": "Abrir o artigo na tela do Undertone", "description": "Atalho Alt+Shift+U em chrome://extensions/shortcuts." }
+}

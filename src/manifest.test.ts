@@ -38,8 +38,22 @@ test('comandos: só open-reader (Alt+Shift+U)', () => {
   assert.equal(commands['open-reader'].suggested_key?.default, 'Alt+Shift+U');
 });
 
-test('versão 0.2.0 (voz neural)', () => {
-  assert.equal(manifest.version, '0.2.0');
+test('versão 1.0.0 (primeira publicação na Chrome Web Store)', () => {
+  assert.equal(manifest.version, '1.0.0');
+});
+
+test('nome, descrição, título e atalho vêm de _locales (en padrão e pt_BR), com descrição de até 132 caracteres', () => {
+  assert.equal(manifest.default_locale, 'en');
+  assert.equal(manifest.name, '__MSG_extName__');
+  assert.equal(manifest.description, '__MSG_extDescription__');
+  for (const locale of ['en', 'pt_BR']) {
+    const messages = JSON.parse(readFileSync(new URL(`../static/_locales/${locale}/messages.json`, import.meta.url), 'utf8')) as Record<string, { message: string }>;
+    for (const key of ['extName', 'extDescription', 'actionTitle', 'cmdOpenReader']) {
+      assert.ok(messages[key]?.message, `${locale}: ${key}`);
+    }
+    assert.equal(messages.extName.message, 'Undertone');
+    assert.ok(messages.extDescription.message.length <= 132, `${locale}: descrição curta com ${messages.extDescription.message.length}`);
+  }
 });
 
 test('isolamento: COOP same-origin e COEP credentialless, exatos', () => {
