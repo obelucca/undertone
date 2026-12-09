@@ -4,7 +4,7 @@ import { AMBIENT_MAX_RMS, DUCK_FACTOR, FAST_TC, LIMITER, LIMITER_MAKEUP } from '
 import { FakeContext, FakeOut, type FakeNode } from './audio-test-helpers.ts';
 import {
   BURST_HEADROOM, DUCK_ATTACK_TC, DUCK_RELEASE_TC, INITIAL_LEVEL, LEVEL_DOWN_TC, LEVEL_MAX_DB, LEVEL_MIN_DB, LEVEL_UP_TC,
-  CONTROL_REFRESH_MS, CONTROL_SETTLE_MS, MEASURE_FFT, MEASURE_MS, MEASURE_WINDOW_MS, MIN_READINGS, MUSIC_DUCK_DB, NOW_PLAYING_POLL_MS, MUSIC_DUCK_FACTOR, MUSIC_TARGET_RMS, Music, SILENCE_DBFS, levelFor, musicVolumeGain,
+  CONTROL_REFRESH_MS, CONTROL_SETTLE_MS, HEARD_READS, PERSON_PAUSE_READS, MEASURE_FFT, MEASURE_MS, MEASURE_WINDOW_MS, MIN_READINGS, MUSIC_DUCK_DB, NOW_PLAYING_POLL_MS, MUSIC_DUCK_FACTOR, MUSIC_TARGET_RMS, Music, SILENCE_DBFS, levelFor, musicVolumeGain,
   tabConstraints, timeConstant,
 } from './music.ts';
 import type { MusicBridge } from './music.ts';
@@ -815,6 +815,7 @@ describe('Music: o que toca agora e o polling (M3)', () => {
   test('resposta do polling que chega depois de desconectar é largada', async () => {
     const t = setup();
     await t.music.connect('s', SRC);
+    await flush(); // a pergunta da conexão já voltou (uma por vez)
     let answer!: (r: MusicControlReply) => void;
     t.bridge.now = () => new Promise((r) => (answer = r));
     t.pollTick();
@@ -875,8 +876,9 @@ describe('Music: o controle da pessoa (M3)', () => {
     assert.equal(await t.music.pause(), 'mute');
     assert.equal(t.chain().mute.gain.value, 0);
     t.bridge.controlReply = () => ({ ok: false, reason: 'no-permission' });
-    assert.equal(await t.music.control('play'), 'unsupported');
+    assert.equal(await t.music.control('play'), 'ok', 'tirar o mudo É o play: a aba tocava o tempo todo (sem aviso)');
     assert.equal(t.chain().mute.gain.value, 1, 'o play da pessoa tira o mudo mesmo sem chegar ao player');
+    assert.equal(t.music.nowPlaying?.hold, undefined);
   });
 
   test('pausa que não chegou ao player: unsupported ou failed, e a pausa não vira da pessoa', async () => {
@@ -924,9 +926,12 @@ describe('Music: play e pausa feitos na própria aba (M3)', () => {
     t.bridge.nowReply = () => ({ ok: true, result: 'ok', now: NOW({ playing: playingNow }) });
   };
 
-  test('tocava e o polling viu parada sem ser por nós: a pausa é da pessoa, e o play da leitura não a desfaz', async () => {
+  test('tocava e o polling viu parada sem ser por nós DUAS vezes seguidas: a pausa é da pessoa, e o play da leitura não a desfaz', async () => {
     const t = await playing();
     say(t, false);
+    t.pollTick();
+    await flush();
+    assert.equal(t.music.nowPlaying?.hold, undefined, 'uma leitura só pode ser troca de faixa');
     t.pollTick();
     await flush();
     assert.equal(t.music.nowPlaying?.hold, 'person');
@@ -985,5 +990,187 @@ describe('Music: play e pausa feitos na própria aba (M3)', () => {
     assert.equal(t.music.nowPlaying?.hold, 'person');
     await t.music.resume();
     assert.deepEqual(t.bridge.calls, ['pause']);
+  });
+});
+
+describe('Music: troca de faixa, pausa que não confirmou e ⏮/⏭ com a leitura segurando (M3)', () => {
+  async function playing() {
+    const t = setup();
+    t.bridge.nowReply = () => ({ ok: true, result: 'ok', now: NOW({ playing: true }) });
+    await t.music.connect('s', SRC);
+    await flush();
+    return t;
+  }
+  const say = (t: Awaited<ReturnType<typeof playing>>, playingNow: boolean | null) => {
+    t.bridge.nowReply = () => ({ ok: true, result: 'ok', now: NOW({ playing: playingNow }) });
+  };
+  const LOUD = lin(-20);
+
+  test('fim de faixa com autoplay e a leitura pausa nessa hora: a música fica muda, e a faixa nova tocando não a desfaz', async () => {
+    const t = await playing();
+    t.bridge.reply = () => ({ ok: true, acted: false }); // tab-media: acabou/carregando não é idle
+    assert.equal(await t.music.pause(), 'mute');
+    assert.equal(t.chain().mute.gain.value, 0);
+    assert.equal(t.music.nowPlaying?.hold, 'reading');
+    t.advance(CONTROL_SETTLE_MS);
+    t.pollTick(); // a faixa nova saiu tocando
+    await flush();
+    assert.equal(t.chain().mute.gain.value, 0, 'continua muda');
+    assert.equal(t.music.nowPlaying?.hold, 'reading');
+    await t.music.resume();
+    assert.equal(t.chain().mute.gain.value, 1);
+  });
+
+  test(`"parada" só vira pausa da pessoa com ${PERSON_PAUSE_READS} leituras seguidas: o instante parado entre faixas não conta`, async () => {
+    const t = await playing();
+    say(t, false);
+    t.pollTick();
+    await flush();
+    say(t, true); // a próxima começou
+    t.pollTick();
+    await flush();
+    say(t, false);
+    t.pollTick();
+    await flush();
+    assert.equal(t.music.nowPlaying?.hold, undefined, 'nunca duas seguidas');
+    t.pollTick();
+    await flush();
+    assert.equal(t.music.nowPlaying?.hold, 'person');
+  });
+
+  test('a calma depois de uma ação conta da RESPOSTA dela (o background pode demorar)', async () => {
+    const t = await playing();
+    let answer!: (r: MusicControlReply) => void;
+    t.bridge.control = () => new Promise((r) => (answer = r));
+    const p = t.music.control('pause');
+    t.advance(3_000); // a ida ao background demorou
+    await flush();
+    answer({ ok: true, result: 'ok', now: NOW({ playing: false }) });
+    assert.equal(await p, 'ok');
+    say(t, true); // o player ainda não reagiu
+    t.pollTick(CONTROL_SETTLE_MS - 1);
+    await flush();
+    assert.equal(t.music.nowPlaying?.hold, 'person', 'contada do pedido, esta leitura teria virado "deu play na aba"');
+  });
+
+  test('o polling não pergunta de novo com uma pergunta em andamento', async () => {
+    const t = await playing();
+    let n = 0;
+    t.bridge.now = () => {
+      n++;
+      return new Promise(() => {});
+    };
+    t.pollTick();
+    t.pollTick();
+    t.runLater();
+    assert.equal(n, 1);
+  });
+
+  test('pausa da leitura com o ⏯ da pessoa ainda a caminho: emudece já; se o ⏯ não chegou, a leitura pausa a aba', async () => {
+    const t = await playing();
+    let answer!: (r: MusicControlReply) => void;
+    t.bridge.control = () => new Promise((r) => (answer = r));
+    const c = t.music.control('pause');
+    const p = t.music.pause();
+    assert.equal(t.chain().mute.gain.value, 0, 'sem a confirmação, a pausa da pessoa não segura nada');
+    await flush();
+    answer({ ok: false, reason: 'no-permission' });
+    assert.equal(await c, 'unsupported');
+    assert.equal(await p, 'tab');
+    assert.deepEqual(t.bridge.calls, ['pause'], 'não ficou presa: a leitura pausou a aba');
+    assert.equal(t.music.nowPlaying?.hold, 'reading');
+  });
+
+  test('pausa da pessoa que a aba não confirma (playing null): o medidor ouvindo música a desfaz, e a leitura volta a segurar', async () => {
+    const t = await playing();
+    t.bridge.controlReply = () => ({ ok: true, result: 'ok', now: NOW({ playing: null }) });
+    say(t, null);
+    assert.equal(await t.music.control('pause'), 'ok');
+    assert.equal(t.music.nowPlaying?.hold, 'person');
+    for (let i = 0; i < HEARD_READS; i++) t.read(LOUD); // ~1 s, ainda dentro da calma: pode ser o rabo do som
+    assert.equal(t.music.nowPlaying?.hold, 'person');
+    t.advance(CONTROL_SETTLE_MS);
+    for (let i = 0; i < HEARD_READS - 1; i++) t.read(LOUD);
+    t.read(lin(SILENCE_DBFS - 10)); // um silêncio zera a conta
+    for (let i = 0; i < HEARD_READS - 1; i++) t.read(LOUD);
+    assert.equal(t.music.nowPlaying?.hold, 'person');
+    t.read(LOUD);
+    assert.equal(t.music.nowPlaying?.hold, undefined, 'a pessoa deu play onde a aba não diz');
+    assert.equal(t.music.nowPlaying?.playing, true);
+    assert.equal(await t.music.pause(), 'tab');
+    assert.deepEqual(t.bridge.calls, ['pause'], 'a pausa da leitura agiu');
+  });
+
+  test('idle que o medidor desmente: a leitura volta a segurar, e idle não vale até a retomada (mudo, sem laço)', async () => {
+    const t = await playing();
+    t.bridge.reply = (a) => (a === 'pause' ? { ok: true, acted: false, idle: true } : { ok: true, acted: true });
+    assert.equal(await t.music.pause(), 'tab');
+    assert.equal(t.music.nowPlaying?.hold, 'person');
+    t.advance(CONTROL_SETTLE_MS);
+    for (let i = 0; i < HEARD_READS; i++) t.read(LOUD);
+    await flush();
+    assert.deepEqual(t.bridge.calls, ['pause', 'pause'], 'tentou pausar de novo');
+    assert.equal(t.music.nowPlaying?.hold, 'reading');
+    assert.equal(t.chain().mute.gain.value, 0, 'a aba disse idle de novo: não vale, fica mudo');
+    t.advance(CONTROL_SETTLE_MS);
+    for (let i = 0; i < HEARD_READS * 3; i++) t.read(LOUD);
+    await flush();
+    assert.deepEqual(t.bridge.calls, ['pause', 'pause'], 'sem laço');
+    await t.music.resume();
+    assert.equal(t.chain().mute.gain.value, 1);
+  });
+
+  test('play da pessoa que não chegou ao player, com a aba pausada pela leitura: as pausas voltam a valer', async () => {
+    const t = await playing();
+    assert.equal(await t.music.pause(), 'tab');
+    t.bridge.controlReply = () => ({ ok: false, reason: 'failed' });
+    assert.equal(await t.music.control('play'), 'failed');
+    assert.equal(t.music.nowPlaying?.hold, 'reading');
+    assert.equal(t.chain().mute.gain.value, 1, 'a aba segue pausada: sem mudo');
+    await t.music.resume();
+    assert.deepEqual(t.bridge.calls, ['pause', 'resume'], 'a retomada da leitura ainda retoma');
+  });
+
+  test('⏭ com a aba pausada pela leitura: não mexe na pausa; a faixa nova saindo tocando é segurada de novo', async () => {
+    const t = await playing();
+    assert.equal(await t.music.pause(), 'tab');
+    t.bridge.controlReply = () => ({ ok: true, result: 'ok', now: NOW({ playing: false }) });
+    assert.equal(await t.music.control('next'), 'ok');
+    assert.equal(t.music.nowPlaying?.hold, 'reading');
+    assert.equal(t.chain().mute.gain.value, 0, 'o mudo cobre o começo da faixa nova');
+    say(t, true);
+    t.runLater();
+    await flush();
+    assert.deepEqual(t.bridge.calls, ['pause', 'pause'], 'pausou de novo na aba');
+    assert.equal(t.chain().mute.gain.value, 1);
+    assert.equal(t.music.nowPlaying?.hold, 'reading');
+    await t.music.resume();
+    assert.deepEqual(t.bridge.calls, ['pause', 'pause', 'resume']);
+  });
+
+  test('⏮ com a aba pausada pela leitura e a faixa que NÃO sai tocando: a retomada da leitura a retoma', async () => {
+    const t = await playing();
+    assert.equal(await t.music.pause(), 'tab');
+    t.bridge.controlReply = () => ({ ok: true, result: 'ok', now: NOW({ playing: false }) });
+    assert.equal(await t.music.control('previous'), 'ok');
+    say(t, false);
+    t.runLater();
+    await flush();
+    assert.deepEqual(t.bridge.calls, ['pause']);
+    await t.music.resume();
+    assert.deepEqual(t.bridge.calls, ['pause', 'resume']);
+    assert.equal(t.chain().mute.gain.value, 1);
+  });
+
+  test('⏭ já respondendo "tocando": a leitura segura de novo sem esperar o polling; plano B fica mudo', async () => {
+    const t = await playing();
+    assert.equal(await t.music.pause(), 'tab');
+    t.bridge.reply = () => ({ ok: true, acted: false }); // a pausa nova não acha o que pausar
+    t.bridge.controlReply = () => ({ ok: true, result: 'ok', now: NOW({ playing: true }) });
+    assert.equal(await t.music.control('next'), 'ok');
+    await flush();
+    assert.deepEqual(t.bridge.calls, ['pause', 'pause']);
+    assert.equal(t.chain().mute.gain.value, 0, 'plano B: mudo');
+    assert.equal(t.music.nowPlaying?.hold, 'reading');
   });
 });

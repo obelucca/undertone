@@ -20,6 +20,8 @@ class FakeMedia {
   ended = false;
   muted = false;
   volume = 1;
+  readyState = 4;
+  seeking = false;
   currentTime = 0;
   currentSrc = 'https://example.com/a.mp3';
   src = 'https://example.com/a.mp3';
@@ -172,6 +174,36 @@ describe('tab-control: o gancho do mediaSession (mundo MAIN)', () => {
     assert.equal(ms?.originalCalls, 1, 'o original foi chamado uma vez, não três');
   });
 
+  test('Map forjado pela página com iterador sem fim: no máximo 16 passos, só strings, sem travar', () => {
+    const { ms, origin } = install();
+    let steps = 0;
+    class Evil extends Map<string, unknown> {
+      override keys(): MapIterator<string> {
+        const it = {
+          next: () => {
+            steps++;
+            return { done: false, value: steps % 2 ? 'nexttrack' : (42 as unknown as string) };
+          },
+          [Symbol.iterator]() {
+            return it;
+          },
+        };
+        return it as unknown as MapIterator<string>;
+      }
+    }
+    Object.defineProperty(ms, Symbol.for('undertone.mediaSession.handlers'), { value: new Evil(), configurable: true });
+    const r = session(origin, 'probe') as { handled: boolean; actions: unknown[] };
+    assert.equal(steps, 16);
+    assert.ok(r.actions.length <= 16);
+    assert.ok(r.actions.every((a) => a === 'nexttrack'));
+    const broken = new Map<string, unknown>();
+    broken.keys = () => {
+      throw new Error('hostil');
+    };
+    Object.defineProperty(ms, Symbol.for('undertone.mediaSession.handlers'), { value: broken, configurable: true });
+    assert.deepEqual(session(origin, 'probe'), { handled: false, actions: [] });
+  });
+
   test('a aba navegou para outra origem: não instala nem chama nada', () => {
     const { ms } = install();
     assert.equal(session('https://open.spotify.com', 'next'), null);
@@ -287,6 +319,10 @@ describe('tab-control: o plano B por site e genérico (mundo isolado)', () => {
     g[TAB_MEDIA_KEY] = hold();
     control(origin, 'previous', false, []);
     assert.equal(Object.hasOwn(globalThis, TAB_MEDIA_KEY), true, '⏮ não mexe na pausa da leitura');
+    install({ media: [] }); // sem como tocar: o play não chega ao player
+    assert.equal((control(origin, 'play', false, []) as Reply).result, 'unsupported');
+    assert.equal(Object.hasOwn(globalThis, TAB_MEDIA_KEY), true, 'play que não chegou: a pausa da leitura continua valendo');
+    install({ media: [new FakeMedia(false, 10)] });
     control(origin, 'play', false, []);
     assert.equal(Object.hasOwn(globalThis, TAB_MEDIA_KEY), false);
     assert.equal(disconnected, 1);
@@ -342,6 +378,29 @@ describe('tab-control: o que toca agora', () => {
       },
     };
     assert.equal((control(origin, 'probe', false, []) as Reply).now.title, 'Aba da música');
+  });
+
+  test('elemento com som manda mais que o playbackState; acabado ou carregando não é "parado"', () => {
+    const ms = new FakeSession();
+    ms.playbackState = 'paused';
+    install({ session: ms, media: [new FakeMedia(true, 3)] });
+    assert.equal((control('https://example.com', 'probe', false, []) as Reply).now.playing, true, 'o site esqueceu de dizer playing');
+    ms.playbackState = 'playing';
+    install({ session: ms, media: [new FakeMedia(false, 40)] });
+    assert.equal((control('https://example.com', 'probe', false, []) as Reply).now.playing, false, 'parado no meio, com dados');
+    const mutedPlaying = Object.assign(new FakeMedia(true, 3), { muted: true });
+    install({ session: ms, media: [mutedPlaying, new FakeMedia(false, 40)] });
+    assert.equal((control('https://example.com', 'probe', false, []) as Reply).now.playing, false, 'vídeo mudo de fundo não conta');
+
+    // Fim de faixa e a próxima carregando (autoplay): o elemento não decide; fica o mediaSession, ou "não sei".
+    const ended = Object.assign(new FakeMedia(false, 200), { ended: true });
+    const loading = Object.assign(new FakeMedia(false, 0), { readyState: 1 });
+    const seeking = Object.assign(new FakeMedia(false, 50), { seeking: true });
+    install({ session: null, media: [ended, loading, seeking] });
+    assert.equal((control('https://example.com', 'probe', false, []) as Reply).now.playing, null);
+    ms.playbackState = 'playing';
+    install({ session: ms, media: [ended, loading] });
+    assert.equal((control('https://example.com', 'probe', false, []) as Reply).now.playing, true);
   });
 
   test('artista igual ao título não se repete', () => {

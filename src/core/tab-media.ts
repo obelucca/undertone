@@ -16,9 +16,12 @@ export interface TabMediaResult {
   /** media: `<audio>`/`<video>` · spotify: o botão do player do Spotify Web · none: nada a fazer. */
   how: 'media' | 'spotify' | 'none';
   /**
-   * Só na pausa sem nada a pausar: a aba diz que a música já estava parada (o `playbackState` 'paused' do
-   * mediaSession, o player do Spotify parado, ou mídia do DOM que já tocou e está pausada, sem nenhuma
-   * tocando). Foi a pessoa: não é o plano B, e a retomada da leitura não a toca (M3).
+   * Só na pausa sem nada a pausar: a aba diz que a música já estava parada. Com `<audio>`/`<video>` com som
+   * no documento, só eles decidem: nenhum tocando e algum parado NO MEIO (pausado, sem ter acabado, com dados
+   * e sem busca), com o `playbackState` sem dizer 'playing'. Faixa que acabou ou a próxima carregando
+   * (autoplay) não é pausa: aí é o plano B, e a música fica muda. Sem elemento com som no documento, o
+   * `playbackState` 'paused' do mediaSession ou o player do Spotify parado. Foi a pessoa: não é o plano B, e a
+   * retomada da leitura não a toca (M3).
    */
   idle?: boolean;
 }
@@ -104,11 +107,16 @@ export function pauseTabMedia(expectedOrigin: string): TabMediaResult {
   if (how !== 'none') return { acted: true, how };
   // Nada a pausar: parada pela pessoa (a aba diz) ou tocando por onde não achamos (o plano B, mudo).
   const state = navigator.mediaSession?.playbackState;
-  let idle = state === 'paused';
-  if (!idle && state !== 'playing') {
-    const all = Array.from(document.querySelectorAll('audio, video')) as HTMLMediaElement[];
-    const anyPlaying = all.some((el) => !el.paused && !el.ended);
-    idle = !anyPlaying && all.some((el) => el.paused && el.currentTime > 0);
+  const heard = (Array.from(document.querySelectorAll('audio, video')) as HTMLMediaElement[])
+    .filter((el) => !el.muted && el.volume > 0 && !!(el.currentSrc || el.src));
+  let idle: boolean;
+  if (heard.length > 0) {
+    // Parada no meio: não acabou (`ended` é fim de faixa, talvez com a próxima vindo), tem dados e não busca.
+    const stoppedMid = (el: HTMLMediaElement): boolean =>
+      el.paused && !el.ended && !el.seeking && el.readyState >= 3 && el.currentTime > 0;
+    idle = state !== 'playing' && !heard.some((el) => !el.paused) && heard.some(stoppedMid);
+  } else {
+    idle = state === 'paused';
   }
   if (!idle && location.hostname === 'open.spotify.com') {
     // ESPECÍFICO DO SPOTIFY WEB: o botão existe e diz "Play"/"Tocar".

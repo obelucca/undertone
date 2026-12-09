@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, test, type TestContext } from 'node:test';
-import { MUSIC_KEY, MusicHost, PING_MS, READERS_KEY, READER_REPLY_MS, READER_WAKE_MS, type HostTab, type MusicRecord } from './music-host.ts';
+import {
+  MUSIC_KEY, MusicHost, PING_MS, READERS_KEY, READER_REPLY_MS, READER_WAKE_MS, SCRIPT_MS, type HostTab, type MusicRecord,
+} from './music-host.ts';
 import { MUSIC_BAD_TAB, MUSIC_CAPTURE_FAILED, MUSIC_NO_READER, MUSIC_READER_ASLEEP, MUSIC_READER_FAILED, type MusicPing } from './music-protocol.ts';
 import { controlInTab, sessionInPage } from './tab-control.ts';
 import { pauseTabMedia, resumeTabMedia } from './tab-media.ts';
@@ -696,6 +698,27 @@ describe('MusicHost: o controle do player (M3)', () => {
     assert.equal(res.now.artist, '');
     assert.equal(res.now.playing, null);
     assert.deepEqual(res.now.can, { playPause: false, previous: true, next: false });
+  });
+
+  test('injeção que não volta: failed em SCRIPT_MS; o MAIN atrasado não cai no plano B (seria a ação duas vezes)', async (tc: TestContext) => {
+    const t = await connected(true);
+    tc.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      t.env.script = () => new Promise(() => {}); // a aba travou
+      const p = t.host.handle({ type: 'music-control', action: 'next' }, 11);
+      for (let i = 0; i < 50 && t.scripts.length === 0; i++) await new Promise((r) => setImmediate(r));
+      tc.mock.timers.tick(SCRIPT_MS);
+      assert.deepEqual(await p, { ok: false, reason: 'failed' });
+      assert.deepEqual(t.scripts.map((x) => x.world), ['MAIN'], 'o isolado (plano B) não roda depois do MAIN que só demorou');
+
+      t.env.script = (world) => (world === 'MAIN' ? { handled: false, actions: [] } : new Promise(() => {}));
+      const q = t.host.handle({ type: 'music-now' }, 11);
+      for (let i = 0; i < 50 && t.scripts.length < 3; i++) await new Promise((r) => setImmediate(r));
+      tc.mock.timers.tick(SCRIPT_MS);
+      assert.deepEqual(await q, { ok: false, reason: 'failed' }, 'o isolado travado também');
+    } finally {
+      tc.mock.timers.reset();
+    }
   });
 
   test('music-media: a pausa que achou a música parada pela pessoa (idle) volta com idle', async () => {

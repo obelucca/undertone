@@ -35,6 +35,8 @@ export const MUSIC_KEY = 'music';
 export const READER_REPLY_MS = 10_000;
 /** Quanto o background espera a resposta ao ping (um leitor congelado pelo Chrome não responde). */
 export const PING_MS = 1_500;
+/** Tempo limite de cada injeção do controle (M3): aba travada não prende o ⏯ nem o polling. */
+export const SCRIPT_MS = 2_000;
 /** Quanto o background espera um leitor descartado voltar depois de recarregado, e de quanto em quanto pergunta. */
 export const READER_WAKE_MS = 10_000;
 export const WAKE_POLL_MS = 300;
@@ -111,9 +113,12 @@ function source(r: MusicRecord): MusicSource {
   return { tabId: r.tabId, origin: r.origin, title: r.title };
 }
 
+/** O erro do tempo limite (o controle o distingue de uma injeção que falhou). */
+class Timeout extends Error {}
+
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('tempo esgotado')), ms);
+    const t = setTimeout(() => reject(new Timeout('tempo esgotado')), ms);
     p.then(
       (v) => {
         clearTimeout(t);
@@ -359,17 +364,23 @@ export class MusicHost {
     if (!(await this.allowed(music))) return { ok: false, reason: 'no-permission' };
     let session = { handled: false, actions: [] as string[] };
     try {
-      session = parseSessionResult(await this.d.runScript(music.tabId, 'MAIN', sessionInPage, [music.origin, action])) ?? session;
-    } catch {
-      // sem o mundo da página: o plano B
+      const raw = await withTimeout(this.d.runScript(music.tabId, 'MAIN', sessionInPage, [music.origin, action]), SCRIPT_MS);
+      session = parseSessionResult(raw) ?? session;
+    } catch (e) {
+      // Sem o mundo da página: o plano B. Mas a injeção que só demorou pode ainda chamar o handler: o plano B
+      // por cima daria a ação duas vezes (dois ⏭). Aí é 'failed'.
+      if (e instanceof Timeout) return { ok: false, reason: 'failed' };
     }
     let res: ReturnType<typeof parseControlResult> = null;
     try {
       res = parseControlResult(
-        await this.d.runScript(music.tabId, 'ISOLATED', controlInTab, [music.origin, action, session.handled, session.actions]),
+        await withTimeout(
+          this.d.runScript(music.tabId, 'ISOLATED', controlInTab, [music.origin, action, session.handled, session.actions]),
+          SCRIPT_MS,
+        ),
       );
     } catch {
-      res = null;
+      res = null; // falhou ou passou do tempo: 'failed'
     }
     if (!res) return { ok: false, reason: 'failed' };
     if ((action === 'play' || action === 'pause') && music.paused) {

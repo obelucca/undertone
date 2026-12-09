@@ -6,10 +6,10 @@
 //      guardar os handlers que o site registrar DAÍ EM DIANTE (muitos players registram de novo a cada faixa ou
 //      play), e dispara o handler guardado da ação pedida. É o caminho principal: o que o próprio site faz com as
 //      teclas de mídia do teclado.
-//   2. `controlInTab`, no mundo isolado da extensão: esquece a pausa da leitura (o ⏯ da pessoa manda mais que
-//      ela), cai no plano B quando o handler não foi capturado (o botão do player, por site, e por fim o
-//      elemento de mídia) e lê o que toca agora (`mediaSession.metadata`, que o mundo isolado enxerga, e o
-//      `playbackState`; sem eles, o título da aba e o estado dos `<audio>`/`<video>`).
+//   2. `controlInTab`, no mundo isolado da extensão: cai no plano B quando o handler não foi capturado (o botão
+//      do player, por site, e por fim o elemento de mídia), esquece a pausa da leitura quando o ⏯ chegou ao
+//      player (o ⏯ da pessoa manda mais que ela) e lê o que toca agora (`mediaSession.metadata`, que o mundo
+//      isolado enxerga, e se toca: o elemento de mídia com som, senão o `playbackState`; sem metadata, o título).
 //
 // MUNDO MAIN NÃO É NOSSO: a página pode ter trocado qualquer global (Map, Object, Symbol, o próprio
 // mediaSession) e pode ler o que deixarmos nela. Por isso: lá só vai a `sessionInPage`, sem nada da extensão
@@ -87,12 +87,24 @@ export function sessionInPage(expectedOrigin: string, action: string): unknown {
       handled = false; // o handler do site quebrou: o plano B tenta
     }
   }
-  return { handled, actions: Array.from(handlers.keys()).slice(0, 16) };
+  // O Map pode ser da página (forjado, com um iterador sem fim): no máximo 16 passos, sem Array.from.
+  const actions: string[] = [];
+  try {
+    const it = handlers.keys();
+    for (let i = 0; i < 16; i++) {
+      const step = it.next();
+      if (!step || step.done) break;
+      if (typeof step.value === 'string') actions.push(step.value);
+    }
+  } catch {
+    // iterador quebrado: fica o que deu
+  }
+  return { handled, actions };
 }
 
 /**
- * MUNDO ISOLADO. Para play e pausa, esquece a pausa da leitura guardada por tab-media.ts (a da pessoa manda
- * mais). Sem o handler (`handled` false), o plano B: o botão do player por site e, por fim, o elemento de
+ * MUNDO ISOLADO. Para play e pausa que chegaram ao player, esquece a pausa da leitura guardada por tab-media.ts
+ * (a da pessoa manda mais). Sem o handler (`handled` false), o plano B: o botão do player por site e, por fim, o elemento de
  * mídia (⏯ tocar e pausar; ⏮ volta ao início; ⏭ não tem). Depois lê o que toca agora.
  */
 export function controlInTab(expectedOrigin: string, action: string, handled: boolean, actions: unknown): unknown {
@@ -126,9 +138,13 @@ export function controlInTab(expectedOrigin: string, action: string, handled: bo
 
   const media = Array.from(document.querySelectorAll('audio, video')) as HTMLMediaElement[];
   const audible = (el: HTMLMediaElement): boolean => !el.muted && el.volume > 0;
-  // A mídia principal: a que toca com som; senão a que já tocou e parou; senão a primeira com fonte.
+  // Parada de verdade: pausada no meio, com dados e sem busca. Faixa que acabou (`ended`) ou carregando a
+  // próxima (autoplay) não conta: é troca de faixa, não pausa.
+  const stoppedMid = (el: HTMLMediaElement): boolean =>
+    el.paused && !el.ended && !el.seeking && el.readyState >= 3 && el.currentTime > 0;
+  // A mídia principal: a que toca com som; senão a que parou no meio; senão a primeira com fonte.
   const main = media.find((el) => !el.paused && !el.ended && audible(el))
-    ?? media.find((el) => el.paused && el.currentTime > 0 && !el.ended)
+    ?? media.find((el) => stoppedMid(el))
     ?? media.find((el) => !!(el.currentSrc || el.src)) ?? null;
 
   const sessionState = (): string | undefined => navigator.mediaSession?.playbackState;
@@ -137,31 +153,20 @@ export function controlInTab(expectedOrigin: string, action: string, handled: bo
     if (!b) return null;
     return /^paus/i.test(b.getAttribute('aria-label') ?? '');
   };
+  // Elemento de mídia com som manda mais que o `playbackState` (que o site pode esquecer de atualizar): tocando
+  // é tocando; parado no meio, sem nenhum tocando, é parado. Sem elemento que decida, o mediaSession, o botão
+  // do Spotify e, por fim, "não sei".
   const playingNow = (): boolean | null => {
+    const heard = media.filter((el) => audible(el) && !!(el.currentSrc || el.src));
+    if (heard.some((el) => !el.paused && !el.ended)) return true;
+    if (heard.some((el) => stoppedMid(el))) return false;
     const s = sessionState();
     if (s === 'playing') return true;
     if (s === 'paused') return false;
-    if (media.some((el) => !el.paused && !el.ended && audible(el))) return true;
     const sp = spotifyPlaying();
     if (sp !== null) return sp;
-    if (media.some((el) => el.paused && (el.currentTime > 0 || !!el.currentSrc))) return false;
     return null;
   };
-
-  // O ⏯ da pessoa manda mais que a pausa da leitura: a lista do que ela segurou é esquecida (a retomada da
-  // leitura não toca mais nada, e o background não retoma ao soltar a aba).
-  if (action === 'play' || action === 'pause') {
-    const KEY = '__undertoneMusicHold';
-    const scope = globalThis as unknown as Record<string, unknown>;
-    if (Object.hasOwn(scope, KEY)) {
-      try {
-        (scope[KEY] as { watch?: MutationObserver | null } | null)?.watch?.disconnect();
-      } catch {
-        // observador de um documento que já foi
-      }
-      delete scope[KEY];
-    }
-  }
 
   let result: 'ok' | 'unsupported' = 'ok';
   let how: 'session' | 'site' | 'media' | 'none' = handled ? 'session' : 'none';
@@ -226,10 +231,27 @@ export function controlInTab(expectedOrigin: string, action: string, handled: bo
     }
   }
 
+  // O ⏯ da pessoa que chegou ao player manda mais que a pausa da leitura: a lista do que ela segurou é
+  // esquecida (a retomada da leitura não toca mais nada, e o background não retoma ao soltar a aba). Se não
+  // chegou, a lista fica: a pausa da leitura continua valendo, e a retomada dela também.
+  if ((action === 'play' || action === 'pause') && result === 'ok') {
+    const KEY = '__undertoneMusicHold';
+    const scope = globalThis as unknown as Record<string, unknown>;
+    if (Object.hasOwn(scope, KEY)) {
+      try {
+        (scope[KEY] as { watch?: MutationObserver | null } | null)?.watch?.disconnect();
+      } catch {
+        // observador de um documento que já foi
+      }
+      delete scope[KEY];
+    }
+  }
+
   // O que toca agora. Texto do site: sem HTML (é string, e a tela só usa textContent), limpo e cortado.
+  // Corte por code point (Array.from): não parte um par substituto (emoji) ao meio.
   const clean = (x: unknown): string =>
     typeof x === 'string'
-      ? x.slice(0, 2_000).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200)
+      ? Array.from(x.slice(0, 2_000).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, 200).join('')
       : '';
   let title = '';
   let artist = '';

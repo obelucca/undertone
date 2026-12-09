@@ -333,15 +333,34 @@ cartão MÚSICA e a ilha da música, abaixo em "A tela"). A `MusicApi` ganha `co
 - **Pausa da pessoa × pausa da leitura**: a pausa da LEITURA (a de "Pausa junto com a leitura") volta sozinha com
   o play da leitura. A pausa da PESSOA (o ⏯ daqui) **não**: dar play na leitura não retoma a música. O play da
   pessoa toca **mesmo com a leitura parada** e desfaz a pausa da leitura (a próxima pausa da leitura segura de
-  novo). ⏮ e ⏭ não mexem em pausa nenhuma (vão ao player). `hold` diz quem segura: `'reading'` ou `'person'`.
+  novo). ⏮ e ⏭ não mexem em pausa nenhuma (vão ao player). Com a aba pausada pela leitura, a faixa nova pode
+  sair tocando sozinha: o mudo cobre o começo dela e, se a aba disser "tocando" (na resposta do ⏮/⏭ ou no
+  polling), a leitura segura de novo (pausa na aba, ou mudo no plano B); se não sair tocando, a retomada da
+  leitura a retoma como antes. `hold` diz quem segura: `'reading'` ou `'person'`.
+- **O ⏯ que não chegou ao player** (`'unsupported'` ou `'failed'`): a pausa não vira da pessoa, e o play
+  devolve as pausas como estavam (a da leitura, a retomada dela e a da pessoa; a aba só esquece a pausa da
+  leitura quando o ⏯ chegou). Exceção: play com a música **só emudecida** pela leitura (o plano B: a aba nunca
+  parou) é tirar o mudo, que já faz a música voltar; vale `'ok'`, sem aviso, mesmo sem permissão do site.
+- **A pausa da pessoa só segura com a aba confirmando parada** (a resposta do ⏯ ou a leitura da aba). Enquanto
+  o ⏯ ainda vai, ou se a aba disse "tocando" depois, a pausa da leitura age como sempre (emudece e pausa).
 - **O que a pessoa faz na própria aba da música também conta**, quando dá para ver:
-  - a pausa da leitura que acha a música **já parada** (`pauseTabMedia` devolve `idle`: `playbackState`
-    'paused', o player do Spotify parado, ou mídia do DOM que já tocou e está pausada, sem nenhuma tocando) vira
-    pausa da pessoa: sem plano B, sem o aviso dele, e o play da leitura não a retoma;
-  - pelo polling (abaixo): tocava e passou a parada sem ser por nós → pausa da pessoa; deu play lá com a música
-    parada pela pessoa ou pela leitura → a música é dela de novo (nenhuma das duas pausas vale). Leitura do
-    polling começada até `CONTROL_SETTLE_MS` (1,5 s) depois de uma ação nossa (o ⏯, a pausa ou a retomada da
-    leitura) só atualiza o nome: o player pode não ter reagido ainda.
+  - a pausa da leitura que acha a música **já parada** (`pauseTabMedia` devolve `idle`) vira pausa da pessoa:
+    sem plano B, sem o aviso dele, e o play da leitura não a retoma. Com `<audio>`/`<video>` com som no
+    documento, só eles decidem: nenhum tocando e algum **parado no meio** (pausado, sem `ended`, com
+    `readyState >= 3` e sem `seeking`), com o `playbackState` sem dizer 'playing'. **Fim de faixa** (`ended`)
+    e a próxima carregando (autoplay) **não são** `idle`: a pausa da leitura que cai nesse instante vai para o
+    plano B (a música fica muda até o play da leitura). Sem elemento com som no documento (o Spotify toca por um
+    fora dele), o `playbackState` 'paused' ou o player do Spotify parado;
+  - pelo polling (abaixo): tocava e passou a parada sem ser por nós, em **duas leituras confiáveis seguidas**
+    (`PERSON_PAUSE_READS`: uma só pode ser o instante entre duas faixas) → pausa da pessoa; deu play lá com a
+    música parada pela pessoa ou pela leitura → a música é dela de novo (nenhuma das duas pausas vale). Leitura
+    do polling começada até `CONTROL_SETTLE_MS` (1,5 s) depois da **resposta** de uma ação nossa (o ⏯, ⏮/⏭, a
+    pausa ou a retomada da leitura) só atualiza o nome: o player pode não ter reagido ainda;
+  - pelo **medidor** (o RMS que já nivela o volume): com a pausa dada como da pessoa, som acima de
+    `SILENCE_DBFS` por `HEARD_READS` leituras seguidas (~1 s, fora da calma acima) desmente a pausa. Se ela
+    veio de um `idle` com a leitura parada, a aba só parecia parada: a leitura volta a segurar (pausa de novo, e
+    até a retomada um novo `idle` não vale, então fica mudo em vez de entrar em laço). Senão, foi play da
+    pessoa onde a aba não diz (`playing` nulo): como o play visto na aba, a música é dela de novo.
   - Isso usa o mecanismo de antes (a lista do que a pausa da leitura segurou e o observador do Spotify em
     `tab-media.ts`): o ⏯ da pessoa **esquece** essa lista na aba (e o background marca `paused: false`), então
     nem a retomada da leitura nem o soltar da aba tocam o que a pessoa pausou.
@@ -352,10 +371,14 @@ cartão MÚSICA e a ilha da música, abaixo em "A tela"). A `MusicApi` ganha `co
      registrar **daí em diante**, e chama o guardado da ação (`play`, `pause`, `previoustrack`, `nexttrack`)
      com `{ action }`. Handler registrado antes do gancho não é visto: o gancho entra no primeiro polling (logo
      ao conectar), e muitos players registram de novo a cada faixa ou play.
-  2. `controlInTab`, no **mundo isolado**: esquece a pausa da leitura (só no ⏯), cai nos planos B se o handler
+  2. `controlInTab`, no **mundo isolado**: esquece a pausa da leitura (só no ⏯ que chegou ao player), cai nos planos B se o handler
      não foi chamado, e lê o que toca: `navigator.mediaSession.metadata` (`title`, `artist`; o mundo isolado
-     enxerga o mesmo objeto, medido no Chromium 151) e `playbackState`; sem metadata, o título da aba; sem
-     `playbackState`, o estado dos `<audio>`/`<video>` (ou o rótulo do botão do Spotify).
+     enxerga o mesmo objeto, medido no Chromium 151) e se toca. Elemento de mídia **com som** manda mais que o
+     `playbackState` (o site pode esquecer de atualizá-lo): algum tocando é "tocando"; nenhum tocando e algum
+     parado no meio é "parada". Sem elemento que decida (só mudos, acabados ou carregando), o `playbackState`,
+     o rótulo do botão do Spotify e, por fim, "não sei" (`null`). Sem metadata, o título da aba.
+  Cada injeção tem **tempo limite** de `SCRIPT_MS` (2 s): aba travada dá `'failed'`. O MAIN que só demorou
+  também dá `'failed'` (sem plano B por cima: o handler ainda pode rodar, e seria a ação duas vezes).
 - **Plano B por site** (seletores comentados como específicos no código, depois do Media Session):
   - Spotify Web: `[data-testid="control-button-skip-back"]`, `control-button-playpause` (só clica se o estado
     é o outro) e `control-button-skip-forward`;
@@ -367,7 +390,8 @@ cartão MÚSICA e a ilha da música, abaixo em "A tela"). A `MusicApi` ganha `co
   handler registrado, botão do site ou mídia no DOM.
 - **Metadados e polling**: ao conectar, a cada ação (e de novo 1,5 s depois, `CONTROL_REFRESH_MS`, para pegar a
   faixa nova) e a cada `NOW_PLAYING_POLL_MS` (5 s) **só enquanto há música conectada e o leitor está visível**
-  (`visibilitychange`); escondido ou desconectado, o polling para. Sem a permissão do site, `nowPlaying` fica
+  (`visibilitychange`): conectar com o leitor escondido não pergunta nada até ele aparecer, e escondido ou
+  desconectado, o polling para. Uma pergunta por vez: com uma em andamento, o tique seguinte não pergunta. Sem a permissão do site, `nowPlaying` fica
   com o título da aba da conexão e nada a controlar. O ⏯ reflete o estado real (`playbackState` ou a mídia) e as
   nossas pausas: segurada pela leitura ou pela pessoa, mostra "Tocar música".
 - **Precauções do mundo MAIN** (a página pode trocar qualquer global e ler o que deixarmos lá): lá só vai a
@@ -375,9 +399,14 @@ cartão MÚSICA e a ilha da música, abaixo em "A tela"). A `MusicApi` ganha `co
   `Symbol.for` que a página também vê (o pior que ela consegue é nos fazer chamar uma função dela, o que ela já
   faz sozinha); o que volta de lá é conferido (`parseSessionResult`: um booleano e as quatro ações conhecidas) e
   nenhuma decisão de segurança depende dele. A leitura do que toca é no mundo isolado. Título e artista são texto
-  do site: só string, sem caracteres de controle, de largura zero e de direção, espaços juntos, no máximo 200
-  caracteres (`cleanNowText`), limpos na aba, no background e de novo no leitor (`parseControlReply`), e a tela
-  só os usa por `textContent`. **Sem capa**: a CSP do leitor tem `img-src 'self' http: https: data:`, mas a
+  do site: só string, sem caracteres de controle, de largura zero, de direção, hífen suave (U+00AD) e marca
+  árabe (U+061C), espaços juntos, no máximo 200 code points (o corte não parte um emoji ao meio; `cleanNowText`), limpos na aba, no background e de novo no leitor (`parseControlReply`), e a tela
+  só os usa por `textContent`. O Map dos handlers pode ser forjado pela página: a lista das ações sai dele num
+  laço de no máximo 16 passos, sem `Array.from` (um iterador sem fim não trava a injeção). **Risco aceito: a
+  página pode saber que o Undertone está ali.** Ela vê o `setActionHandler` embrulhado (o `toString` dele não
+  é o nativo) e a chave `Symbol.for('undertone.mediaSession.handlers')` depois do primeiro polling; um site pode
+  então se comportar diferente com a extensão. Não expõe nada da extensão (id, mensagem, artigo) e só acontece
+  nas abas que a pessoa conectou como música. **Sem capa**: a CSP do leitor tem `img-src 'self' http: https: data:`, mas a
   tela não mostra a capa, e ela não é lida (nada de URL de artwork atravessa).
 - **Mensagens**: `music-control { action }` e `music-now`, do leitor ao background, com o remetente conferido
   (`isReaderSender`) e o formato validado (`parseMusicRequest`: só as quatro ações), como as outras; só o leitor

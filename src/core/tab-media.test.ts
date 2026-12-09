@@ -10,6 +10,11 @@ class FakeMedia {
   muted = false;
   volume = 1;
   isConnected = true;
+  currentTime = 0;
+  readyState = 4;
+  seeking = false;
+  currentSrc = 'https://example.com/a.mp3';
+  src = 'https://example.com/a.mp3';
   pauses = 0;
   plays = 0;
   private listeners: (() => void)[] = [];
@@ -315,6 +320,27 @@ describe('tab-media: a pausa da leitura acha a música já parada pela pessoa (M
   test('mídia do DOM que já tocou e está pausada, nenhuma tocando: idle', () => {
     const el = Object.assign(new FakeMedia(false), { currentTime: 31 });
     install({ media: [el] });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none', idle: true });
+  });
+
+  test('fim de faixa com a próxima vindo (autoplay): NÃO é idle, nem com o playbackState dizendo paused (o plano B emudece)', () => {
+    const ended = Object.assign(new FakeMedia(false), { currentTime: 200, ended: true });
+    install({ media: [ended], playback: 'paused' });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none' }, 'só acabou');
+    const next = Object.assign(new FakeMedia(false), { currentTime: 0, readyState: 1 });
+    install({ media: [ended, next], playback: 'paused' });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none' }, 'a próxima carregando');
+    const seeking = Object.assign(new FakeMedia(false), { currentTime: 40, seeking: true });
+    install({ media: [seeking] });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none' }, 'buscando');
+    const mid = Object.assign(new FakeMedia(false), { currentTime: 40 });
+    install({ media: [ended, mid], playback: 'paused' });
+    assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none', idle: true }, 'parada no meio: aí sim');
+  });
+
+  test('sem elemento com som no documento: o playbackState paused decide', () => {
+    const muted = Object.assign(new FakeMedia(false), { currentTime: 31, muted: true });
+    install({ media: [muted], playback: 'paused' });
     assert.deepEqual(pauseTabMedia(here()), { acted: false, how: 'none', idle: true });
   });
 

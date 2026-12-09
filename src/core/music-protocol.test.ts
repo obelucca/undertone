@@ -176,6 +176,16 @@ describe('música: o controle do player (M3)', () => {
     for (const bad of [null, undefined, 3, {}, ['a'], { toString: () => 'x' }]) assert.equal(cleanNowText(bad), '');
   });
 
+  test('cleanNowText: hífen suave (U+00AD) e marca árabe (U+061C) saem; o corte não parte um emoji ao meio', () => {
+    const c = (n: number) => String.fromCharCode(n);
+    assert.equal(cleanNowText(`Lo${c(0xad)}fi${c(0x61c)}Girl`), 'Lo fi Girl');
+    const note = String.fromCodePoint(0x1f3b5); // dois code units
+    const out = cleanNowText('a' + note.repeat(MAX_NOW_TEXT_CHARS + 5));
+    assert.equal(Array.from(out).length, MAX_NOW_TEXT_CHARS, 'conta por code point');
+    assert.equal(out.at(-1), note.at(-1), 'termina no par inteiro');
+    assert.equal(/[\ud800-\udbff]$/.test(out), false, 'sem metade de par no fim');
+  });
+
   test('parseControlReply: formato conferido; o que toca vem limpo; o estranho vira falha', () => {
     assert.deepEqual(
       parseControlReply({ ok: true, result: 'ok', now: { title: 'Faixa', artist: 'Tom', playing: false, can: { playPause: true, previous: false, next: true } }, x: 1 }),

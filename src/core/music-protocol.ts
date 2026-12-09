@@ -67,12 +67,13 @@ export function siteName(origin: string): string {
  */
 export function cleanNowText(x: unknown): string {
   if (typeof x !== 'string') return '';
-  return x
+  const flat = x
     .slice(0, MAX_NOW_TEXT_CHARS * 10)
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, MAX_NOW_TEXT_CHARS);
+    .trim();
+  // Corte por code point (Array.from): não parte um par substituto (emoji) ao meio.
+  return Array.from(flat).slice(0, MAX_NOW_TEXT_CHARS).join('');
 }
 
 const CONTROL_ACTIONS: readonly MusicControlAction[] = ['play', 'pause', 'previous', 'next'];
