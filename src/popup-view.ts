@@ -1,6 +1,7 @@
 // Vista do popup: funções puras sobre o DOM de static/popup.html, testáveis no linkedom. Texto entra
 // só por textContent/createTextNode (o título da aba vem do site); nada de innerHTML aqui.
 import { NO_ARTICLE } from './core/library.ts';
+import { isHttpsUrl } from './core/links.ts';
 import { MUSIC_NO_READER } from './core/music-protocol.ts';
 
 export type PopupState = { kind: 'idle' } | { kind: 'busy' } | { kind: 'error'; message: string };
@@ -178,6 +179,23 @@ export function applyMusic(doc: Document, view: MusicView): void {
     else hint.removeAttribute('data-tone');
     setHidden(hint, text === '');
   }
+}
+
+// ---------------------------------------------------------------- rodapé: apoio
+
+export const SUPPORT_LABEL = 'Apoie o Undertone';
+
+/**
+ * O link "Apoie o Undertone" do rodapé: aparece com o endereço quando ele é https; com qualquer outra coisa,
+ * fica escondido e sem destino. Devolve se ficou à mostra.
+ */
+export function setSupportLink(doc: Document, url: string): boolean {
+  const link = byId(doc, 'support');
+  if (!link) return false;
+  const ok = isHttpsUrl(url);
+  link.setAttribute('href', ok ? url : '#');
+  setHidden(link, !ok);
+  return ok;
 }
 
 function byId(doc: Document, id: string): Element | null {

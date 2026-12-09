@@ -6,12 +6,21 @@
     "build": "node build.mjs",
     "dev": "node build.mjs --watch",
     "models": "node build.mjs --models",
+    "package": "node build.mjs --package",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.ts\""
   },
   "keywords": [],
-  "author": "",
-  "license": "UNLICENSED",
+  "author": "Cleber Lucas",
+  "license": "GPL-3.0-or-later",
+  "homepage": "https://github.com/obelucca/undertone#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/obelucca/undertone.git"
+  },
+  "bugs": {
+    "url": "https://github.com/obelucca/undertone/issues"
+  },
   "type": "module",
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
