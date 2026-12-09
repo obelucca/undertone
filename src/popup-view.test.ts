@@ -3,12 +3,14 @@ import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import { parseHTML } from 'linkedom';
 import { INJECTION_ERROR, NO_ARTICLE } from './core/library.ts';
+import { SUPPORT_URL } from './core/links.ts';
 import {
   BUSY_HINT,
   BUSY_LABEL,
   NO_ARTICLE_HINT,
   OPEN_LABEL,
   RETRY_LABEL,
+  SUPPORT_LABEL,
   MUSIC_BUSY_LABEL,
   MUSIC_NO_READER_HINT,
   MUSIC_USE_LABEL,
@@ -17,6 +19,7 @@ import {
   hintFor,
   type MusicView,
   setShortcut,
+  setSupportLink,
   setTabTitle,
   shortcutKeys,
 } from './popup-view.ts';
@@ -354,5 +357,44 @@ describe('popup: seção "Música"', () => {
     applyMusic(doc, view({ here: 'a.com', connected: { site: 'a.com', title: '<img src=x>', isHere: true } }));
     assert.equal(q(doc, '#music-now-title').children.length, 0);
     assert.equal(q(doc, '#music-hint').hasAttribute('data-tone'), false);
+  });
+});
+
+// ------------------------------------------------------------ rodapé: apoio
+
+describe('popup: link de apoio no rodapé', () => {
+  test('é um <a> no fim do cartão, para aba nova sem opener nem referrer, com o ☕ fora do nome acessível', () => {
+    const doc = popup();
+    const link = q(doc, 'a#support');
+    assert.equal(doc.querySelector('main')?.lastElementChild, link, 'depois da seção Música');
+    assert.equal(link.getAttribute('target'), '_blank');
+    assert.deepEqual((link.getAttribute('rel') ?? '').split(/\s+/).sort(), ['noopener', 'noreferrer']);
+    assert.equal(q(doc, '#support > span').getAttribute('aria-hidden'), 'true');
+    assert.equal(q(doc, '#support > span').textContent, '☕');
+    assert.equal(text(doc, '#support').replace('☕', '').trim(), SUPPORT_LABEL);
+    assert.ok(hidden(doc, '#support'), 'começa escondido, até o popup.ts pôr o endereço');
+  });
+
+  test('com o endereço https aparece e aponta para ele', () => {
+    const doc = popup();
+    assert.equal(setSupportLink(doc, SUPPORT_URL), true);
+    assert.equal(hidden(doc, '#support'), false);
+    assert.equal(q(doc, '#support').getAttribute('href'), SUPPORT_URL);
+  });
+
+  test('endereço que não é https: fica escondido e sem destino', () => {
+    for (const bad of ['javascript:alert(1)', 'http://www.buymeacoffee.com/x', '']) {
+      const doc = popup();
+      assert.equal(setSupportLink(doc, bad), false, bad);
+      assert.ok(hidden(doc, '#support'), bad);
+      assert.equal(q(doc, '#support').getAttribute('href'), '#', bad);
+    }
+  });
+
+  test('discreto: 12 px, centralizado, na cor secundária (#A0A0A8 sobre #0A0A0C, já no teste de contraste)', () => {
+    const rule = /#support\s*\{([^}]*)\}/.exec(CSS)?.[1] ?? '';
+    assert.match(rule, /font-size\s*:\s*12px/);
+    assert.match(rule, /align-self\s*:\s*center/);
+    assert.match(rule, /color\s*:\s*#A0A0A8/i);
   });
 });

@@ -1,0 +1,3 @@
+# Botão "Sponsor" do repositório no GitHub. Troque o marcador pelo usuário do Buy Me a Coffee,
+# junto com o SUPPORT_URL de src/core/links.ts.
+buy_me_a_coffee: UNDERTONE_BMC_USER

@@ -41,6 +41,9 @@ kbd{font:11px ui-monospace,Consolas,monospace;background:#1E1F24;border-radius:6
 #music-site{text-align:center;font-size:11px;line-height:1.4;color:#A0A0A8;overflow-wrap:anywhere}
 #music-hint{text-align:center;font-size:11px;line-height:1.5;color:#A0A0A8}
 #music-hint[data-tone=error]{color:#F4C7C3}
+/* Rodapé: o link de apoio, discreto, na cor secundária. */
+#support{align-self:center;font-size:12px;line-height:1.4;color:#A0A0A8;text-decoration:none;border-radius:6px;padding:2px 6px}
+#support:hover{color:#E4E4E7;text-decoration:underline}
 </style>
 </head>
 <body>
@@ -74,6 +77,7 @@ kbd{font:11px ui-monospace,Consolas,monospace;background:#1E1F24;border-radius:6
     <p id="music-site" hidden></p>
     <p id="music-hint" aria-live="polite" hidden></p>
   </section>
+  <a id="support" href="#" target="_blank" rel="noopener noreferrer" hidden><span aria-hidden="true">☕</span> Apoie o Undertone</a>
 </main>
 <script src="popup.js"></script>
 </body>

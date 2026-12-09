@@ -38,6 +38,7 @@ carregada, ignore-a neste repositório e siga estas.
 npm run models      # baixa os modelos da voz neural para vendor/models (uma vez; ~120 MB)
 npm run build       # dist/ pronto para "Carregar sem compactação" em chrome://extensions
 npm run dev         # build em modo watch
+npm run package     # build + release/undertone-<versão>.zip para a Chrome Web Store (ver store/checklist.md)
 npm run typecheck   # tsc --noEmit
 npm test            # node --test "src/**/*.test.ts"
 ```
@@ -53,4 +54,12 @@ npm test            # node --test "src/**/*.test.ts"
 - `npm run build` **não baixa nada**: confere os modelos e, se faltar algum, falha com "rode npm run models".
   Não há build sem voz: o pacote sempre leva os modelos (`dist` com ~135 MB).
 - Num worktree, `UNDERTONE_MODELS_DIR=<repo>/vendor/models npm run build` usa os modelos já baixados.
-- Licenças e o aviso da GPL do espeak-ng: [THIRD_PARTY.md](THIRD_PARTY.md), copiado para o `dist/`.
+- Licenças e o aviso da GPL do espeak-ng: [THIRD_PARTY.md](THIRD_PARTY.md), copiado para o `dist/` junto com o
+  `LICENSE` (GPL-3.0-or-later), `licenses/Apache-2.0.txt` e a OFL de cada fonte em `fonts/`.
+
+### Publicação
+
+- Código aberto em `https://github.com/obelucca/undertone`, GPL-3.0-or-later. Política: [PRIVACY.md](PRIVACY.md);
+  material da ficha e passo a passo em `store/`.
+- `npm run package` falha se a versão do `manifest.json` não for a do `package.json`, ou se o `SUPPORT_URL` de
+  `src/core/links.ts` ainda tiver o marcador do Buy Me a Coffee. O build normal não confere nenhum dos dois.

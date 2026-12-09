@@ -6,9 +6,13 @@
 // o som dela para o leitor aberto. O clique no ícone é o gesto que o Chrome exige para capturar a aba
 // (activeTab), e o clique no botão é o gesto que libera o pedido da permissão daquele site, usada só para
 // pausar e retomar a mídia junto com a leitura.
+//
+// No rodapé, "Apoie o Undertone" abre a página do Buy Me a Coffee numa aba nova e fecha o popup. É só um link:
+// a extensão não manda nada para lá.
+import { SUPPORT_URL } from './core/links.ts';
 import { MUSIC_FAILED, MUSIC_NO_READER, originOf, originPattern, parseMusicStatus, siteName } from './core/music-protocol.ts';
 import type { Message, MessageResult, MusicPopupMessage, MusicSource } from './core/types.ts';
-import { applyMusic, applyState, setShortcut, setTabTitle, type MusicView } from './popup-view.ts';
+import { applyMusic, applyState, setShortcut, setSupportLink, setTabTitle, type MusicView } from './popup-view.ts';
 
 const NO_TAB = 'Não encontrei a aba atual.';
 const FAILED = 'Não consegui falar com o Undertone. Tente de novo.';
@@ -22,6 +26,20 @@ void loadTabTitle();
 void loadShortcut();
 // O mesmo clique serve para o "Abrir no Undertone" e para o "Tentar de novo".
 openBtn?.addEventListener('click', () => void open());
+
+// ---------------------------------------------------------------- apoio
+
+if (setSupportLink(document, SUPPORT_URL)) {
+  document.getElementById('support')?.addEventListener('click', (ev) => {
+    // chrome.tabs.create (não pede permissão) abre a aba ao lado e o popup fecha; se falhar, o próprio
+    // <a target="_blank"> segue o caminho normal.
+    ev.preventDefault();
+    chrome.tabs.create({ url: SUPPORT_URL }).then(
+      () => window.close(),
+      () => window.open(SUPPORT_URL, '_blank', 'noopener,noreferrer'),
+    );
+  });
+}
 
 // ---------------------------------------------------------------- música
 
