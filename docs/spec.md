@@ -8,8 +8,10 @@ Design aprovado: canvas https://claude.ai/artifact/D7xnRS22pq9M97fa8usL3q — **
 ("Foco total") com a gaveta da opção A ("Coluna e gaveta")**. Desde a F5, o controlador é a **opção C
 ("Ilha partida")** do canvas "Undertone — ilha do controlador", e a gaveta segue a prancha "Gaveta
 centralizada" do mesmo canvas. Desde a F7, o painel de ajustes seguia a prancha P2 e o popup a prancha
-Popup de abertura; o modo sobre a página foi removido. Desde a M2, os ajustes voltaram a ser uma **gaveta na
-lateral direita**, na prancha **"Coluna e gaveta"** do canvas "Undertone — tela de leitura e controlador".
+Popup de abertura; o modo sobre a página foi removido. Na M2, os ajustes viraram uma gaveta na lateral
+direita (prancha "Coluna e gaveta" do canvas "Undertone — tela de leitura e controlador"). Desde 09/12/2026,
+por escolha do Cleber, são um **cartão preto flutuando à direita**, na prancha **"P1 · Cartão flutuante à
+direita"** do canvas "Undertone — ilha do controlador".
 
 ## Decisões tomadas
 
@@ -349,16 +351,27 @@ novo o mesmo artigo, começa parado na palavra salva.
 
 ## A tela (`core/app.ts`, `core/styles.ts`, `core/themes.ts`, `core/icons.ts`, `core/dom.ts`)
 
-Referência visual: artboard B (texto) do canvas; controlador na prancha "C · Ilha partida" (F5); gaveta de
-ajustes na prancha **"Coluna e gaveta"** (M2; até ela, o painel seguia a "P2 · Painel que sobe das ilhas", da
-F7). Fonte da interface: `Inter,
+Referência visual: artboard B (texto) do canvas; controlador na prancha "C · Ilha partida" (F5); ajustes na
+prancha **"P1 · Cartão flutuante à direita"** (escolhida pelo Cleber em 09/12/2026; antes, a gaveta "Coluna e
+gaveta" da M2 e, da F7 até ela, o "P2 · Painel que sobe das ilhas"). Fonte da interface: `Inter,
 system-ui, 'Segoe UI', sans-serif` (sem baixar Inter). Ícones: SVG de traço, iguais aos do canvas.
 
-**Cabeçalho (56 px):** só a marca (logo em barras + "Undertone") e o título do artigo em cinza, cortado
-com reticências. Sem botões e sem borda embaixo: os ajustes abrem pelo "Aa" e pelo som da ilha da direita.
-A prancha "Coluna e gaveta" põe os botões "Aparência" e "Som" no cabeçalho; aqui eles ficam **dentro da
-gaveta**, como as abas dela (mesmo desenho), para não haver dois pares de botões que fazem a mesma coisa
-(os da ilha seguem, e são os que se alcançam com a gaveta fechada e no modo compacto).
+**Cabeçalho (56 px):** a marca (logo em barras + "Undertone") e o título do artigo em cinza, cortado com
+reticências. Sem borda embaixo (a prancha P1 tem um fio de 1 px; aqui fica sem, como no resto da leitura). Os
+ajustes abrem pelo "Aa" e pelo som da ilha da direita. **Com o cartão de ajustes aberto** (só então), à
+direita do título, como na prancha P1: as pílulas **"Aparência"** e **"Som"** (34 px, raio 17, padding 0 14,
+13 px, pretas #0A0A0C com anel 1 px #2A2B30; a da aba aberta com o anel #8FA8E0, classe `ut-tab-open`) e o
+**×** redondo de 34 px (`button.ut-drawer-close`, `aria-label="Fechar ajustes"`, `aria-controls="ut-drawer"`).
+Pretos em qualquer tema, como o cartão. Clicar numa pílula troca a aba (a da aba aberta não fecha; quem fecha
+é o ×) e leva o foco ao cartão.
+- **Acessibilidade das pílulas**: elas repetem, para o mouse, as abas do cartão logo abaixo, e o "Aa" da ilha
+  já se chama "Aparência". Por isso ficam **fora do Tab (`tabindex="-1"`) e da árvore de acessibilidade
+  (`aria-hidden="true"` no grupo)**: o leitor de tela não ouve dois botões "Aparência" nem um terceiro par de
+  controles que fazem a mesma coisa. Teclado e leitor de tela usam as abas do cartão (`role=tab`) e os botões
+  da ilha. Como o clique numa pílula leva o foco ao cartão, ele nunca fica num elemento escondido. O **×** é
+  único: botão de verdade, no Tab (com o cartão aberto, um Shift+Tab a partir das abas chega nele).
+- Abaixo de **640 px** de janela as pílulas saem (o × fica): com elas, ~197 px com o ×, o título ficaria com
+  menos de ~260 px. O título encolhe com reticências; as pílulas e o × não encolhem.
 
 **Texto (opção B):**
 - Coluna central com largura máxima `--width`, fonte `--font`, tamanho `--size`, entrelinha `--lh`.
@@ -379,17 +392,19 @@ gaveta**, como as abas dela (mesmo desenho), para não haver dois pares de botõ
 **Controlador: três ilhas (opção C, "ilha partida"):**
 - Três ilhas flutuando no centro de baixo, 24 px acima da borda (16 px abaixo de 700 px), 10 px entre
   elas, sem faixa de fundo atrás. Grade `1fr auto 1fr`: a ilha do meio fica no centro da área do texto
-  (com a gaveta aberta ao lado, no centro da coluna que sobra, não no da janela).
+  (com o cartão de ajustes aberto ao lado, no centro do espaço que sobra à esquerda dele, não no da janela).
   Abaixo de 600 px o conjunto todo centraliza e os textos das ilhas laterais somem (ficam o anel e o
   ícone, com `aria-label`); abaixo de 460 px os botões encolhem, e abaixo de 420 px o botão do som sai da
-  ilha (o "Aa" fica no lugar; o som está na aba Som da gaveta), para caber em 360 px. (Os cortes eram 540
+  ilha (o "Aa" fica no lugar; o som está na aba Som do cartão), para caber em 360 px. (Os cortes eram 540
   e 420 até a F6; o "Aa" alargou a ilha da direita e as contas estão em `styles.ts`.) O texto ganha folga
   embaixo (`scroll-padding-bottom` e respiro ≥ 120 px), e a rolagem automática desconta a altura das
   ilhas no limite de baixo da faixa visível.
 - **Sempre pretas, em qualquer tema**, com tokens próprios (`ISLAND_VARS` em `styles.ts`, variáveis
   `--isl-*` na `.ut-dock`): fundo #0A0A0C, texto #E4E4E7, secundário #A0A0A8, linha #2A2B30, botão de
-  dentro #1E1F24, acento #8FA8E0 com texto #14181F sobre ele (o #2E3B5E/#FFFFFF do escolhido saiu com o
-  painel P2: a gaveta usa as cores do tema); sombra `0 10px 30px rgba(0,0,0,.55)` + anel 1 px #2A2B30. Todos os pares de texto ≥ 4,5:1 (testado).
+  dentro #1E1F24, acento #8FA8E0 com texto #14181F sobre ele, e o escolhido do cartão de ajustes #2E3B5E com
+  texto #FFFFFF (`--isl-on`, `--isl-on-text`; saíram na M2 e voltaram com a P1); sombra `0 10px 30px
+  rgba(0,0,0,.55)` + anel 1 px #2A2B30. Os tokens moram na `.ut-root` (são constantes): valem nas ilhas, no
+  cartão de ajustes e nos controles dele no cabeçalho. Todos os pares de texto ≥ 4,5:1 (testado).
 - **Esquerda** (56 px, raio 28): anel de progresso (SVG 36 px, traço 3) + "¶ X de N" (12 px, 600) e
   "Y min" (11 px, secundário); no título, "Título"; no fim, "Fim". É um **botão** ("Progresso: …") que
   abre, para cima, o painel com o status completo ("Parágrafo X de N · Y min restantes") e a **barra de
@@ -439,80 +454,87 @@ gaveta**, como as abas dela (mesmo desenho), para não haver dois pares de botõ
 - O aviso (L10) fica logo acima das ilhas, centrado na coluna do texto, também com a gaveta aberta (ao
   lado, a dock encolhe com a coluna; por cima, a dock passa por cima dela).
 
-**Gaveta de ajustes (prancha "Coluna e gaveta", M2):** um `aside#ut-drawer` (`aria-label="Ajustes"`,
-`tabindex="-1"`) **à direita do texto**, irmão da área de rolagem dentro da `.ut-body` (um flex em linha
-abaixo do cabeçalho). 340 px de largura (a prancha pede de 320 a 360), altura toda, **rolagem própria**
-(`overflow: auto`, `overscroll-behavior: contain`), padding 20/24/24, `border-left: 1px solid var(--line)`
-e fundo **`--surface`** do tema. **Usa as cores do tema**, não as das ilhas: nenhuma regra da gaveta lê
-`--isl-*` (testado).
-- **Janela larga** (largura útil da tela do leitor ≥ **880 px**, `DRAWER_WIDE_MIN_PX`; classe `ut-wide` na
-  raiz): a gaveta aberta fica **ao lado** do texto sempre que sobram ~480 px para ele (340 da gaveta + 480
-  + as margens de 32 da área do texto ≈ 884). A coluna do artigo se recentraliza no espaço que sobra e, se a
-  largura escolhida não couber, **fica mais estreita** enquanto a gaveta está aberta, sem mudar a preferência
-  guardada; as ilhas acompanham o centro dela (`right: 340px` na `.ut-dock`). Entre 880 e 1083 px, com ela
-  aberta, a coluna das ilhas tem menos de 744 px e o rótulo do botão do som some (a mesma conta das ilhas);
-  entre 880 e 955 px, as três ilhas centralizam juntas e as linhas do progresso somem (a conta do corte de
-  599 px, com a gaveta ao lado).
-- **Janela estreita** (< 880 px, ou sem medida; classe `ut-narrow`): a gaveta abre **por cima** do texto,
-  ancorada à direita (`position: absolute; top: 0; right: 0`), no máximo a tela menos 16 px, com sombra, e
-  **acaba 100 px acima da borda de baixo**: as ilhas (24 de margem + 64 + 12 de respiro) ficam sempre à
-  vista, nunca embaixo dela. A `.ut-dock` fica acima da gaveta (`z-index` 3 contra 2), com o aviso e os
-  painéis das ilhas. O texto não reflui, e **a gaveta cobre o texto**: numa janela assim estreita não há
-  como evitar, e a rolagem automática não tenta (a palavra lida pode ficar embaixo dela). Aceito.
+**Cartão de ajustes (prancha "P1 · Cartão flutuante à direita", 09/12/2026):** um `aside#ut-drawer`
+(`aria-label="Ajustes"`, `tabindex="-1"`; no código segue o nome "gaveta", da M2), irmão da área de rolagem
+dentro da `.ut-body`, **flutuando à direita**: `position: absolute`, 16 px da direita e 16 px abaixo do
+cabeçalho (72 px do topo da tela), **360 px** de largura (no máximo a tela menos 32 px), raio 28, fundo
+**#0A0A0C**, sombra `0 14px 40px rgba(0,0,0,.55)` + anel 1 px #2A2B30, padding 16/20/20, **tudo centralizado**.
+É o vocabulário das ilhas, **preto em todos os temas**: nenhuma regra do cartão nem dos controles dele no
+cabeçalho lê variável do tema (testado). Superfícies de dentro #1E1F24, texto #E4E4E7, secundário #A0A0A8,
+destaque #8FA8E0, escolhido #2E3B5E com anel 1 px #8FA8E0 por dentro e texto branco.
+- **Altura e rolagem**: o cartão acaba no máximo **100 px acima da borda de baixo** (24 de margem + 64 da
+  ilha do meio + 12 de respiro; `max-height: calc(100% − 116px)` da `.ut-body`). Passou disso, os painéis
+  rolam por dentro (`.ut-drawer-scroll`, `overflow: auto`, `overscroll-behavior: contain`, barra fina), com as
+  abas fixas no topo e o raio intacto (o cartão é `overflow: hidden`; a barra não chega aos cantos). A área
+  que rola sobra 6 px em cima e embaixo e 12 dos lados, para o anel do escolhido e o contorno do foco não
+  serem cortados.
+- **Janela larga** (largura útil da tela do leitor ≥ **936 px**, `DRAWER_WIDE_MIN_PX`; classe `ut-wide` na
+  raiz): o cartão aberto fica **ao lado** do texto. A área do texto (`margin-right`) e as ilhas (`right` da
+  `.ut-dock`) perdem **392 px** (`DRAWER_RESERVED_PX` = 16 + 360 + 16) e se centralizam no que sobra, **sem
+  nada embaixo do cartão**. O corte é 392 + 480 px de texto + as margens de 32 da área do texto = 936 (era 880
+  com a gaveta de 340 da M2). Se a largura escolhida não couber, a coluna **fica mais estreita** enquanto o
+  cartão está aberto, sem mudar a preferência guardada. Entre 936 e 1135 px, com ele aberto, a coluna das ilhas
+  tem menos de 744 px e o rótulo do botão do som some (744 + 392 = 1136); entre 936 e 1007 px, as três ilhas
+  centralizam juntas e as linhas do progresso somem (a conta do corte de 599 px: (1008 − 392 − 32 − 240 − 20)
+  / 2 = 162).
+- **Janela estreita** (< 936 px, ou sem medida; classe `ut-narrow`): o cartão, com a mesma forma, flutua **por
+  cima** do texto. A `.ut-dock` fica acima dele (`z-index` 3 contra 2), com o aviso e os painéis das ilhas, e
+  ele acaba acima das ilhas. O texto não reflui, e **o cartão cobre o texto**: numa janela assim estreita não há
+  como evitar, e a rolagem automática não tenta (a palavra lida pode ficar embaixo dele). Aceito.
 - A classe se mede na montagem e a cada `resize` da janela.
-- **Topo**: as duas **abas** (`div[role=tablist]` sem `aria-label`, com dois `button[role=tab]`) no
-  desenho dos botões "Aparência" e "Som" da prancha: 36 px de altura, padding 0 12, raio 8, borda 1 px
-  `--line`, ícone de 16 px em `--muted` (linhas `M4 7h16M4 12h10M4 17h7` na Aparência, fone na Som) e o
-  nome; a aberta com fundo `--sentence` (o fundo da frase em leitura), **borda `--accent`** (a `--sentence`
-  sozinha fica a 1,2:1 da `--surface`; o `--accent` passa de 3:1 sobre a `--line` das outras, testado), peso
-  600 e ícone em `--text`;
-  hover `--chip`. `aria-selected`, `aria-controls`, tabindex itinerante (só a selecionada no Tab); `←`/`→`
-  trocam de aba (circulando), `Home`/`End` vão às pontas, e o foco acompanha. À direita, o **×**
-  (`button.ut-drawer-close`, 36×36, raio 8, ícone de 18 px em `--muted`, `aria-label="Fechar ajustes"`).
-  Sem `h2`: a aba aberta já diz onde se está.
-- Cada aba controla um `section[role=tabpanel]`, **uma coluna** de seções com 24 px entre elas.
-  Rótulos de seção (TEMA, FONTE, SOM DE FUNDO, VOZ): 12 px, peso 600, `letter-spacing .06em`, caixa alta
-  por CSS, `--muted`, 10 px embaixo. **Cartão**: borda 1 px `--line`, raio 10, padding 12.
-- **Aparência**, de cima para baixo: TEMA em 4 colunas (gap 8); FONTE em 3 botões flex de 40 px (Literata,
-  Atkinson, Georgia; raio 8, borda `--line`); e um cartão com os ranges Tamanho do texto (16–34 px),
-  Entrelinha (1,4–2,1) e Largura da coluna (520–960 px) e, separado por um fio `--line`, a linha **Modo
-  foco** (o `role="switch"` é a linha inteira; interruptor de 40×24, desligado em `--muted`, ligado em
-  `--accent`, bolinha `--surface`). A descrição "Apaga os parágrafos fora da leitura" não aparece: fica só
-  para leitor de tela, no `aria-describedby`.
-- **Escolhido** (fonte, som que toca): fundo `--sentence`, texto `--text` e contorno `--accent` (1 px por
-  dentro e a borda); hover `--chip`. O tema tem desenho próprio (abaixo).
-- **Ranges** (F9; todos os da gaveta: Tamanho do texto, Entrelinha, Largura da coluna, Volume da voz, Som
-  ambiente), desenhados por nós, sem o `accent-color` do navegador: `appearance: none`, caixa de 24 px de
-  altura (área de toque); trilho de 6 px, raio 3, `--line`, preenchido até o valor em `--accent` por um
-  `linear-gradient` que lê a variável `--fill` (0–1), posta pelo app a cada mudança e acabando no centro da
-  bolinha (`9px + (100% − 18px) × fill`); bolinha de 18 px `--accent` com um anel de 2 px `--surface` e,
-  no `:focus-visible`, um anel `--text` por fora. Regras para `::-webkit-slider-thumb` e
-  `::-webkit-slider-runnable-track` (só Chrome). `--accent` ≥ 3:1 contra `--surface`, `--line` e
-  `--sentence` nos 4 temas (testado). Cabeçalho numa linha, 12 px: ícone de 14 px `--muted` (só nos
-  volumes: microfone na voz, alto-falante no som ambiente) e o rótulo à esquerda, o valor à direita em
-  `--muted` ("22 px", "1,7", "80%"; a entrelinha sempre com pelo menos uma casa: "2,0", "1,75"). O valor é
-  `aria-hidden` e vai no `aria-valuetext`; o nome do range vem do `<label>` que o envolve.
-- **Tema como amostra** (F9): o próprio botão é a amostra. Fundo na cor de fundo do tema e texto na cor de
-  texto dele (inline, dos valores de `THEMES`), "Aa" em Literata 16 px e o nome (11 px) embaixo; 60 px de
-  altura (56 abaixo de 420 px), raio 10. Contorno fino 1 px `--line`, para a amostra do tema aberto não
-  sumir no fundo da gaveta (testado nos 4 temas); escolhido com **anel de 2 px `--accent` por fora**
-  (`box-shadow`, sem trocar as cores da amostra), nome em peso 600 e `aria-pressed`; hover, anel de 2 px
-  `--muted`. O **foco** do tile é outro: contorno `--text` afastado 4 px (`outline-offset`), para não se
-  fundir com o anel do escolhido. "Aa" e nome sobre o fundo do tema ≥ 4,5:1 nos 4 temas (testado). O nome
+- **Topo**: as duas **abas** (`div[role=tablist]` sem `aria-label`, com dois `button[role=tab]`, só o nome)
+  num **segmentado em pílula**: grade de 2 colunas, gap 4, padding 4, raio 20, fundo #1E1F24; cada aba com 32 px
+  de altura, raio 16, 13 px, texto #E4E4E7; a **selecionada clara** (fundo #E4E4E7, texto #0A0A0C, peso 600).
+  `aria-selected`, `aria-controls`, tabindex itinerante (só a selecionada no Tab); `←`/`→` trocam de aba
+  (circulando), `Home`/`End` vão às pontas, e o foco acompanha. O × saiu daqui e foi para o cabeçalho (ver o
+  cabeçalho). Sem `h2`: a aba aberta já diz onde se está.
+- Cada aba controla um `section[role=tabpanel]`, **uma coluna** de seções com 18 px entre elas. Rótulos de
+  seção (TEMA, FONTE, SOM DE FUNDO, VOZ, MÚSICA): 11 px, `letter-spacing .08em`, caixa alta por CSS, #A0A0A8,
+  centralizados. **Cartão de dentro** (`.ut-card`): #1E1F24, raio 20, padding 12/16.
+- **Aparência**, de cima para baixo: TEMA em grade de 4 (gap 6); FONTE em 3 pílulas de 40 px (raio 20,
+  #1E1F24, 14 px na própria família: Literata, Atkinson, Georgia); os ranges Tamanho do texto (16–34 px),
+  Entrelinha (1,4–2,1) e Largura da coluna (520–960 px), 12 px entre eles; e o cartão **Modo foco** (#1E1F24,
+  raio 20, padding 10/12/10/16; o `role="switch"` é o cartão inteiro): à esquerda o título (13/600) e a dica
+  "Apaga os parágrafos fora da leitura" (11 px, #A0A0A8, que é também o `aria-describedby`), à direita o
+  interruptor de 44×26 (desligado #A0A0A8, ligado #8FA8E0, bolinha de 20 px #0A0A0C).
+- **Escolhido** (fonte, som que toca): fundo #2E3B5E, texto #FFFFFF e anel 1 px #8FA8E0 por dentro; hover
+  #2A2B30. O tema tem desenho próprio (abaixo).
+- **Ranges** (F9, os que o Cleber aprovou, agora no vocabulário escuro; todos os do cartão: Tamanho do texto,
+  Entrelinha, Largura da coluna, Volume da voz, Som ambiente, Volume da música), desenhados por nós, sem o
+  `accent-color` do navegador: `appearance: none`, caixa de 24 px de altura (área de toque); trilho de 6 px,
+  raio 3, #2A2B30, preenchido até o valor em #8FA8E0 por um `linear-gradient` que lê a variável `--fill` (0–1),
+  posta pelo app a cada mudança e acabando no centro da bolinha (`9px + (100% − 18px) × fill`); bolinha de
+  18 px #8FA8E0 com um anel de 2 px da cor de baixo (`--ut-under`: #0A0A0C no cartão, #1E1F24 nos cartões de
+  dentro) e, no `:focus-visible`, um anel #E4E4E7 por fora. Regras para `::-webkit-slider-thumb` e
+  `::-webkit-slider-runnable-track` (só Chrome). O acento ≥ 3:1 contra #0A0A0C, #1E1F24 e o trilho
+  (testado). **Rótulo centralizado em cima** (P1), 12 px: ícone de 14 px #A0A0A8 (só nos volumes: microfone
+  na voz, alto-falante no som ambiente, nota na música), o rótulo e o valor em #A0A0A8 depois de um "·" do
+  CSS ("Tamanho do texto · 22 px", "1,7", "80%"; a entrelinha sempre com pelo menos uma casa: "2,0", "1,75").
+  O valor é `aria-hidden` e vai no `aria-valuetext`; o nome do range vem do `<label>` que o envolve.
+- **Tema como amostra** (F9): o próprio botão é a amostra, **quadrado e sem círculo dentro**. **Desvio da
+  prancha P1**, que desenha uma amostra redonda dentro de um botão #1E1F24 (escolhido em #2E3B5E): o Cleber
+  pediu o quadrado sem círculo (já tinha pedido na F9), e o #2E3B5E apagaria a amostra. Fundo na cor de fundo
+  do tema e texto na cor de texto dele (inline, dos valores de `THEMES`), "Aa" em Literata 16 px e o nome
+  (11 px) embaixo; **64 px** de altura (56 abaixo de 420 px), **raio 16** (as medidas da prancha). Contorno fino
+  1 px #2A2B30, para a amostra Noite não sumir no preto do cartão (testado); escolhido com **anel de 2 px
+  #8FA8E0 por fora** (`box-shadow`, sem trocar as cores da amostra), nome em peso 600 e `aria-pressed`; hover,
+  anel de 2 px #A0A0A8. O **foco** do tile é outro: contorno #E4E4E7 afastado 4 px (`outline-offset`), para não
+  se fundir com o anel do escolhido. "Aa" e nome sobre o fundo do tema ≥ 4,5:1 nos 4 temas (testado). O nome
   acessível segue "Tema Sépia"; o "Aa" é `aria-hidden`.
-- **Som**, uma coluna de seções (`.ut-group`), nesta ordem: SOM DE FUNDO em grade 3×2 (64 px, raio 10,
-  borda `--line`, ícone de traço `--muted` em cima do nome; o que toca com o ícone em `--accent`); VOZ
-  (select de 40 px, raio 8, borda `--line`, fundo `--surface`) com a dica embaixo; e um cartão com
-  **"Volume da voz"** (0–100, padrão 100%), **"Som ambiente"** (0–100, padrão 57%) e a nota; por último,
-  MÚSICA (M1), mais um `.ut-group` filho do painel:
+- **Som**, uma coluna de seções (`.ut-group`), nesta ordem: SOM DE FUNDO em grade 3×2 (botões de 64 px,
+  raio 16, #1E1F24, ícone de traço #A0A0A8 em cima do nome; o que toca no escolhido, com o ícone em #8FA8E0);
+  VOZ (select em pílula #1E1F24 de 40 px, raio 20, texto centralizado) com a dica embaixo; e um cartão #1E1F24
+  com **"Volume da voz"** (0–100, padrão 100%), **"Som ambiente"** (0–100, padrão 57%) e a nota; por último,
+  MÚSICA (M1), mais um `.ut-group` filho do painel, **sempre num cartão #1E1F24**:
   - **sem música** (`idle`): só o texto "Toque música numa aba do Chrome (Spotify, YouTube Music…), clique no
-    ícone do Undertone nela e escolha Usar esta aba como música." (`.ut-note`), sem controle de volume;
-  - **conectando/conectada**: um cartão (`.ut-card`: borda `--line`, raio 10, padding 12). Primeira linha:
-    o site (origem sem protocolo nem `www.`, peso 600) e o título da aba em `--muted`, cortados com
-    reticências; à direita o estado em 12 px `--muted` ("conectando…", "tocando" ou "pausada com a
-    leitura"). Depois **"Volume da música"** (0–100, padrão 57%), o mesmo range dos outros volumes, que chama
-    `music.setVolume(v)` e grava `musicVolume`; e o botão "Desconectar" (o desenho do "Tentar de novo"; nome
-    acessível "Desconectar a música"). O `title` com site e título completos fica na linha da fonte;
+    ícone do Undertone nela e escolha Usar esta aba como música." (`.ut-note` num fundo #1E1F24, raio 20),
+    sem controle de volume;
+  - **conectando/conectada**: um cartão (`.ut-card`). Primeira linha, centralizada: o site (origem sem
+    protocolo nem `www.`, peso 600) e o título da aba em #A0A0A8, cortados com reticências; embaixo o estado em
+    12 px #A0A0A8 ("conectando…", "tocando" ou "pausada com a leitura"). Depois **"Volume da música"** (0–100,
+    padrão 57%), o mesmo range dos outros volumes, que chama `music.setVolume(v)` e grava `musicVolume`; e o
+    botão **"Desconectar"**, uma pílula de 32 px (raio 16, #0A0A0C com anel #2A2B30; nome acessível
+    "Desconectar a música"). O `title` com site e título completos fica na linha da fonte;
   - **fechada** (`disconnected`): "A aba da música foi fechada ou mudou de site.", uma vez pelo aviso
     (`role=status`, para quem está com a gaveta fechada) e no lugar do cartão. O texto volta ao de sem música
     6 s (`MUSIC_GONE_MS`) depois de ficar à vista na aba Som: se a aba Som estava fechada, os 6 s contam da
@@ -529,9 +551,9 @@ e fundo **`--surface`** do tema. **Usa as cores do tema**, não as das ilhas: ne
   vozes…") e a "Voz padrão do navegador" gravam só `voice: 'browser'` (o `browserVoiceURI` lembrado fica);
   Bella ou Kristin gravam `voice` e **mantêm o `browserVoiceURI`**, que é a reserva. A do navegador escolhida que sumiu (ou sem preferência) aparece como
   a primeira do idioma, sem gravar.
-- **Dica embaixo do select** (`.ut-voice-hint`, 12 px, `--muted`): carregando, "Carregando a voz…"; pronta, nada; na reserva
+- **Dica embaixo do select** (`.ut-voice-hint`, 12 px, #A0A0A8, centralizada): carregando, "Carregando a voz…"; pronta, nada; na reserva
   por falha (`load-error`, `synth-error`, `slow`), o motivo (`fallbackNotice`: "A voz Bella não carregou.
-  Seguimos com a voz do navegador.") e um botão **"Tentar de novo"** (28 px, raio 8, borda `--line`;
+  Seguimos com a voz do navegador.") e um botão **"Tentar de novo"** (pílula de 28 px, raio 14, #1E1F24 com anel #2A2B30;
   `retry()` da fachada, da mesma palavra e no mesmo estado; `aria-describedby` no texto da dica, para quem
   chega pelo Tab ouvir o motivo; se o foco estava nele quando some, vai para o select); sem isolamento,
   Worker ou WASM (`unsupported`), "A voz neural não roda neste navegador; usando a do navegador.", discreto,
@@ -551,21 +573,22 @@ e fundo **`--surface`** do tema. **Usa as cores do tema**, não as das ilhas: ne
   Desligar o som (tocar de novo no escolhido) também não cria o `AudioContext`.
 - O aviso (L10) "Não consegui carregar o som …" é só do som escolhido; o que falhou depois de a pessoa
   trocar fica só com o "indisponível" no bloco.
-- Som que não carregou: "indisponível" (11 px, `--muted`) embaixo do nome, só no bloco da gaveta; com o som
-  escolhido (fundo `--sentence`) ele vai na cor do texto. O bloco mantém o `aria-pressed` (é a intenção da
+- Som que não carregou: "indisponível" (11 px, #A0A0A8) embaixo do nome, só no bloco do cartão; com o som
+  escolhido (fundo #2E3B5E, onde o secundário ficaria abaixo de 4,5:1) ele vai na cor do texto. O bloco mantém o `aria-pressed` (é a intenção da
   pessoa) e escolher de novo (ou trocar e voltar) tenta carregar outra vez. O aviso (L10) "Não consegui
   carregar o som Riacho." aparece acima das ilhas.
 - Som carregando (a primeira vez leva 0,2–0,7 s): `aria-busy="true"` no bloco e um ponto pequeno que
   pulsa; com `prefers-reduced-motion`, o ponto fica parado.
-- **Abre e fecha**: o "Aa" abre na Aparência e o botão do som na Som; tocar no botão da aba que está aberta
-  fecha a gaveta, e no da outra troca de aba (ver as ilhas). Fecham também o **`Esc`** (depois do painel de
-  ilha, se houver um aberto) e o **×**. **Não fecha com clique fora nem quando o foco sai**: a pessoa mexe
+- **Abre e fecha** (o comportamento da M2 fica, com "gaveta" querendo dizer o cartão): o "Aa" abre na
+  Aparência e o botão do som na Som; tocar no botão da aba que está aberta fecha a gaveta, e no da outra troca
+  de aba (ver as ilhas). As pílulas do cabeçalho trocam a aba. Fecham também o **`Esc`** (depois do painel de
+  ilha, se houver um aberto) e o **×** do cabeçalho. **Não fecha com clique fora nem quando o foco sai**: a pessoa mexe
   e olha o texto. Abrir a gaveta (ou trocar a aba pelos botões) fecha o painel de ilha aberto; abrir um
   painel de ilha não fecha a gaveta.
 - **Foco**: aberta (ou trocada de aba) por um botão **pelo teclado**, o foco vai para a **aba aberta**;
   **pelo mouse**, para a **própria gaveta** (`tabindex="-1"`), e o Espaço e as setas seguem comandando a
   leitura (o mesmo dos painéis das ilhas). Clicar numa aba, ou as setas nela, leva o foco à aba. Ao fechar
-  com o foco dentro da gaveta (nela, num controle, numa aba, no ×), ele volta ao botão que a abriu ("Aa" ou
+  com o foco dentro da gaveta (nela, num controle, numa aba, ou no × do cabeçalho), ele volta ao botão que a abriu ("Aa" ou
   som; se o do som estiver escondido, abaixo de 420 px, ao "Aa"; aberta pela restauração, ao botão da aba);
   **com as ilhas compactas, vai à raiz** (`preventScroll`): o botão está lá, mas invisível, e o Espaço nele
   reabriria a gaveta em vez de pausar. Fechada com o foco fora dela (no texto, numa ilha), o foco fica onde
@@ -582,7 +605,7 @@ e fundo **`--surface`** do tema. **Usa as cores do tema**, não as das ilhas: ne
   na tela do leitor) e sem gravar; em janela estreita começa fechada, e a preferência guardada fica como
   estava.
 - **Deslize**: ao abrir e ao fechar, 180 ms (`DRAWER_SLIDE_MS`; a prancha pede ≤ 200), 24 px na horizontal
-  com opacidade, pela Web Animations API. Ao fechar, a gaveta só some (e o texto reflui, na janela larga)
+  com opacidade, pela Web Animations API. As pílulas e o × do cabeçalho aparecem e somem na hora, sem deslize. Ao fechar, a gaveta só some (e o texto reflui, na janela larga)
   no fim do deslize, que segura o último quadro (`fill: forwards`) até o `hidden` e só então é cancelado:
   sem isso, ela voltaria inteira por um quadro; reaberta no meio, ele é cancelado. As ilhas acompanham a coluna com uma transição de
   180 ms no `right`. Com `prefers-reduced-motion`, nada anima.
@@ -592,6 +615,9 @@ e fundo **`--surface`** do tema. **Usa as cores do tema**, não as das ilhas: ne
   senão, a palavra); com ela suspensa pela rolagem da pessoa, a palavra só volta se saiu da faixa visível.
   Na janela estreita (por cima) não há reflow e nada rola. Trocar de aba não mexe na largura e não rola.
 - Abaixo de 420 px: padding 16 e temas de 56 px.
+- **Outros desvios da prancha P1**: o cabeçalho sem o fio de 1 px embaixo (acima); o select da VOZ e os
+  volumes não estão num cartão só (o select é uma pílula #1E1F24 e os volumes, com a nota, um cartão), para
+  o rótulo VOZ continuar sendo o `<label>` do select; o segmentado e as pílulas sem ícone.
 
 **Teclado** (ignora quando o foco está em input/select/textarea; setas não são capturadas num range):
 `Espaço` play/pausa · `←`/`→` palavra · `Shift+←`/`Shift+→` frase · `Esc` fecha o painel da ilha, depois a
@@ -621,6 +647,9 @@ abaixa de novo (mexer no volume da voz tocando reaplica). Pausar a voz **não** 
 
 ### Temas (variáveis CSS na raiz `.ut-root`)
 
+O cartão de ajustes e as ilhas não usam estas variáveis: são pretos em qualquer tema (`ISLAND_VARS`). A
+`--surface`, fundo da gaveta da M2, saiu com ela (P1).
+
 | var | papel | sepia | cinza | noite |
 |---|---|---|---|---|
 | --bg | #FAF8F3 | #F4ECD8 | #E8E8E6 | #16171A |
@@ -628,7 +657,6 @@ abaixa de novo (mexer no volume da voz tocando reaplica). Pausar a voz **não** 
 | --muted | #66625B | #6A5C48 | #56564F | #A0A0A8 |
 | --upcoming | #8A857C | #8F7E64 | #737370 | #7D7D86 |
 | --line | #E6E1D6 | #E2D5B8 | #D2D2CE | #34353B |
-| --surface | #FFFFFF | #FBF6EA | #F4F4F2 | #26262A |
 | --chip | #F1EEE6 | #EFE5CD | #E0E0DD | #2A2B30 |
 | --sentence | #F5ECCF | #EADBB3 | #D6DEE8 | #2C3242 |
 | --word | #F2C14E | #E3AE45 | #9EC1E8 | #2E3B5E |
@@ -708,7 +736,7 @@ Respostas às lacunas que o plano do arquiteto levantou. Valem como parte da spe
 | L17 | `table` como code | linhas separadas por `\n`, células por ` · `; não falado |
 | L18 | nomes dos temas | Papel, Sépia, Cinza, Noite |
 | L19 | quota do `storage.local` | no erro de quota, despejar o mais antigo e tentar de novo; sem permissão nova |
-| L20 | contraste de `--upcoming` (~3,4:1) | **exceção registrada**: só aparece no bloco atual do modo foco, a ×1,18 do tamanho (26 px no padrão), que é texto grande (3:1). Não entra no teste de 4,5:1; `--muted` entra, contra `--bg` e contra `--surface` (até a F6 entrava `--on-accent`, que saiu do tema com a gaveta antiga; a `--surface` saiu junto e voltou na M2, com a gaveta lateral) |
+| L20 | contraste de `--upcoming` (~3,4:1) | **exceção registrada**: só aparece no bloco atual do modo foco, a ×1,18 do tamanho (26 px no padrão), que é texto grande (3:1). Não entra no teste de 4,5:1; `--muted` entra, contra `--bg` (até a F6 entrava `--on-accent`, que saiu do tema com a gaveta antiga; a `--surface` saiu junto, voltou na M2 com a gaveta lateral e saiu de novo com o cartão P1, que usa os tokens das ilhas, testados à parte em `themes.test.ts`) |
 | L21 | chave de "voz confiável" com voz nula | `'default:' + lang` |
 | — | gravar a posição antes de "Abrir no Undertone" | **removida na F7**, com o modo sobre a página (era: o app chamava o flush da posição antes de `onOpenExternal`) |
 
@@ -727,4 +755,5 @@ necessidade vai no relatório. Assinaturas exportadas: as dos stubs do P0 (finai
 | F7 painel e casca | remoção do overlay (`content.ts`, `core/scroll-lock.ts`, `listen-here`, `open-article`, `web_accessible_resources`), `Message` em `types.ts`, `core/library.ts`, `background.ts`, `build.mjs`, `static/manifest.json` (+ `manifest.test.ts`); painel de ajustes P2 em `core/app.ts`, `core/styles.ts`, `core/icons.ts` (+ testes). O popup (`popup.ts`, `popup-view.ts`, `static/popup.html`) é pacote à parte |
 | F9 som e volumes | tema como amostra (`core/app.ts`, `core/styles.ts`); um som por vez com crossfade e controle único (`core/ambience.ts`, `core/sounds.ts`: curva do volume); volume da voz (`core/narrator.ts`, `setVolume` no `NarratorCore`, que todo motor implementa); `Settings` com `voiceVolume`, `sound` e `soundVolume` no lugar de `layers`/`ambientVolume`, e `AmbienceApi` com `setSound`/`setVolume` no lugar de `setLayer`/`setMaster` (`core/types.ts`, aprovado pelo coordenador), migração em `core/settings.ts`; ranges no estilo da ilha e ícones de voz e alto-falante (`core/icons.ts`) (+ testes) |
 | M2 gaveta | gaveta lateral "Coluna e gaveta" em `core/app.ts`, `core/styles.ts`, `core/icons.ts` (ícones "linhas" e "fechar"), `--surface` de volta em `core/themes.ts`; `Settings.drawer` e o tipo `DrawerTab` em `core/types.ts` (pedido pelo coordenador), mesclagem em `core/settings.ts` (+ testes) |
+| P1 cartão | cartão de ajustes flutuante (prancha "P1 · Cartão flutuante à direita") em `core/app.ts` e `core/styles.ts` (`--isl-on` e `--isl-on-text` de volta, tokens das ilhas na `.ut-root`), pílulas e × no cabeçalho, corte larga/estreita em 936 px; `--surface` fora de `core/themes.ts`; ícone "linhas" fora de `core/icons.ts` (+ testes, contraste do cartão em `themes.test.ts`) |
 | F6 sons reais | `core/sounds.ts` (lista nova e carregador), `core/ambience.ts` (carga, níveis, limitador e teto), `SoundId` em `types.ts`, `build.mjs` (copia `assets/sounds/*.opus` e `SOUNDS.md` para `dist/sounds/`), `static/manifest.json` (`sounds/*` acessível e `connect-src 'self'`), ícones de riacho e floresta, nota e estado "indisponível" na tela, migração das preferências (+ testes) |

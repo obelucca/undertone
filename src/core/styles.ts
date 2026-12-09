@@ -6,8 +6,9 @@
 import { UI_FONT } from './themes.ts';
 
 /**
- * Tokens das ilhas do controlador (opção C). Pretas como a ilha do iPhone em QUALQUER tema: não vêm do
- * tema. Exportados para o teste de contraste.
+ * Tokens das ilhas do controlador (opção C), também os do cartão de ajustes (prancha P1) e dos controles dele
+ * no cabeçalho. Pretos como a ilha do iPhone em QUALQUER tema: não vêm do tema. Moram na .ut-root (são
+ * constantes; o tema mexe em outras variáveis). Exportados para o teste de contraste.
  */
 export const ISLAND_VARS = {
   '--isl-bg': '#0A0A0C',
@@ -18,6 +19,9 @@ export const ISLAND_VARS = {
   '--isl-raised': '#1E1F24',
   '--isl-accent': '#8FA8E0',
   '--isl-on-accent': '#14181F',
+  /** Escolhido no cartão de ajustes (fonte, som que toca): fundo e texto, com o anel 1 px --isl-accent. */
+  '--isl-on': '#2E3B5E',
+  '--isl-on-text': '#FFFFFF',
   '--isl-shadow': '0 10px 30px rgba(0,0,0,.55),0 0 0 1px #2A2B30',
 } as const;
 
@@ -31,6 +35,7 @@ const ISLAND_CSS_VARS = Object.entries(ISLAND_VARS).map(([k, v]) => `${k}:${v};`
 
 export const READER_CSS = `
 .ut-root{
+  ${ISLAND_CSS_VARS}
   --font:'Undertone Literata',Georgia,serif;--size:22px;--lh:1.7;--width:720px;
   position:relative;display:flex;flex-direction:column;width:100%;height:100%;overflow:hidden;
   box-sizing:border-box;margin:0;padding:0;background:var(--bg);color:var(--text);
@@ -50,14 +55,25 @@ export const READER_CSS = `
 .ut-ico svg{width:100%;height:100%;display:block}
 .ut-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 
-/* ---------------------------------------------------------------- cabeçalho: só marca e título */
+/* ---------------------------------------------------------------- cabeçalho: marca, título e, com o cartão aberto, as pílulas e o × */
 .ut-header{height:56px;flex:none;display:flex;align-items:center;gap:16px;padding:0 20px}
 .ut-brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px;flex:none}
 .ut-brand .ut-ico{width:22px;height:22px;color:var(--accent)}
 .ut-doc-title{flex:1;min-width:0;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Prancha P1: pílulas "Aparência" e "Som" (34 px, raio 17, padding 0 14, 13 px, pretas com o anel 1 px
+   --isl-line; a da aba aberta com o anel --isl-accent) e o × redondo de 34 px. Pretas em qualquer tema, como
+   o cartão. O foco fica no --accent do tema (o cabeçalho tem o fundo do tema). */
+.ut-head-ctl{flex:none;display:flex;align-items:center;gap:8px}
+.ut-head-pills{display:flex;gap:8px}
+.ut-head-pill{height:34px;padding:0 14px;border-radius:17px;background:var(--isl-bg);color:var(--isl-text);font-size:13px;white-space:nowrap;box-shadow:0 0 0 1px var(--isl-line)}
+.ut-head-pill:hover{background:var(--isl-raised)}
+.ut-head-pill.ut-tab-open{box-shadow:0 0 0 1px var(--isl-accent)}
+.ut-drawer-close{flex:none;width:34px;height:34px;border-radius:17px;display:grid;place-items:center;background:var(--isl-bg);color:var(--isl-text);box-shadow:0 0 0 1px var(--isl-line)}
+.ut-drawer-close .ut-ico{width:16px;height:16px}
+.ut-drawer-close:hover{background:var(--isl-raised)}
 
-/* ---------------------------------------------------------------- corpo: texto e gaveta */
-/* Um flex em linha: a área do texto (que rola sozinha) e, à direita, a gaveta de ajustes. */
+/* ---------------------------------------------------------------- corpo: texto e cartão de ajustes */
+/* A área do texto (que rola sozinha) e, flutuando à direita, o cartão de ajustes (position absolute). */
 .ut-body{flex:1;min-height:0;display:flex;position:relative}
 .ut-scroll{flex:1;min-width:0;height:100%;overflow:auto;padding:0 32px;overscroll-behavior:contain;scroll-padding-bottom:${ISLAND_CLEARANCE_PX}px}
 .ut-text{max-width:var(--width);margin:0 auto;padding:28vh 0 max(50vh,120px);font-family:var(--font);font-size:var(--size);line-height:var(--lh);color:var(--text)}
@@ -90,7 +106,6 @@ export const READER_CSS = `
 /* ---------------------------------------------------------------- ilhas (opção C) */
 /* Sempre pretas, em qualquer tema: tokens próprios, não os do tema. */
 .ut-dock{
-  ${ISLAND_CSS_VARS}
   position:absolute;left:0;right:0;bottom:24px;z-index:3;padding:0 16px;transition:right .18s ease;
   display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:10px;
   pointer-events:none;color:var(--isl-text);color-scheme:dark;
@@ -138,10 +153,10 @@ export const READER_CSS = `
 .ut-soundbtn{height:40px;max-width:220px;min-width:0;padding:0 14px;border-radius:20px;background:var(--isl-raised);font-size:12px;display:flex;align-items:center;gap:6px}
 .ut-soundbtn .ut-ico{width:14px;height:14px;color:var(--isl-muted)}
 .ut-soundbtn.on .ut-ico{color:var(--isl-accent)}
-/* Aceso com a aba Som aberta (ut-tab-open). aria-expanded é "gaveta aberta", nos dois botões. */
+/* Aceso com a aba Som aberta (ut-tab-open). aria-expanded é "cartão de ajustes aberto", nos dois botões. */
 .ut-soundbtn.ut-tab-open{box-shadow:inset 0 0 0 1px var(--isl-accent)}
 .ut-soundbtn-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-/* "Aa": abre a gaveta de ajustes na aba Aparência; aceso enquanto ela está aberta (ut-tab-open). */
+/* "Aa": abre o cartão de ajustes na aba Aparência; aceso enquanto ela está aberta (ut-tab-open). */
 .ut-lookbtn{width:40px;height:40px;border-radius:20px;flex:none;display:grid;place-items:center;text-align:center;font-family:'Undertone Literata',Georgia,serif;font-size:14px;font-weight:600;line-height:1}
 .ut-lookbtn:hover{background:var(--isl-raised)}
 .ut-lookbtn.ut-tab-open,.ut-lookbtn.ut-tab-open:hover{background:var(--isl-text);color:var(--isl-bg)}
@@ -160,105 +175,114 @@ export const READER_CSS = `
 .ut-rate:hover{background:var(--isl-raised)}
 .ut-rate[aria-pressed="true"]{background:var(--isl-accent);color:var(--isl-on-accent)}
 
-/* ---------------------------------------------------------------- gaveta de ajustes ("Coluna e gaveta") */
-/* Um aside irmão da área do texto, nas cores do tema: fundo --surface, borda --line, aba aberta e escolhidos
-   em --sentence (o fundo da frase em leitura). 340 px, rola por dentro.
-   - Larga (.ut-wide, a partir de 880 px, quando sobram ~480 px de texto): fica AO LADO do texto. A coluna
-     se recentraliza no que sobra, e fica mais estreita que a largura escolhida se não couber (a preferência
-     não muda); as ilhas acompanham o centro dela (right:340px na .ut-dock).
-   - Estreita (.ut-narrow): abre POR CIMA do texto, ancorada à direita, com sombra, e acaba 100 px acima da
-     borda de baixo: as ilhas (24 + 64 + 12 de respiro) ficam sempre à vista, e a .ut-dock (z 3) passa por
-     cima dela com o aviso e os painéis das ilhas. Cobre o texto: abaixo de 880 px não há como evitar. */
-.ut-drawer{flex:none;width:340px;height:100%;overflow:auto;overscroll-behavior:contain;padding:20px 24px 24px;display:flex;flex-direction:column;gap:20px;border-left:1px solid var(--line);background:var(--surface);color:var(--text);text-align:left}
+/* ---------------------------------------------------------------- cartão de ajustes (prancha P1) */
+/* "P1 · Cartão flutuante à direita": um cartão preto (o vocabulário das ilhas, em qualquer tema) solto das
+   bordas, 16 px abaixo do cabeçalho e 16 px da direita, 360 px, raio 28, padding 16/20/20, tudo centralizado.
+   Termina no máximo 100 px acima da borda de baixo (24 + 64 da ilha do meio + 12 de respiro): passou disso,
+   os painéis rolam por dentro (.ut-drawer-scroll), com as abas fixas no topo e o raio intacto.
+   - Larga (.ut-wide, a partir de 936 px): o cartão fica AO LADO do texto. A área do texto e as ilhas perdem
+     os 392 px dele (16 + 360 + 16) e se centralizam no que sobra; a coluna fica mais estreita que a largura
+     escolhida se não couber (a preferência não muda).
+   - Estreita (.ut-narrow): flutua POR CIMA do texto, no máximo a tela menos 32 px. A .ut-dock (z 3) passa por
+     cima dele com o aviso e os painéis das ilhas. Cobre o texto: abaixo de 936 px não há como evitar.
+   --ut-under é a cor de baixo de um controle (o anel da bolinha do range): o preto do cartão, ou o #1E1F24
+   dos cartões de dentro. */
+.ut-drawer{position:absolute;top:16px;right:16px;z-index:2;width:360px;max-width:calc(100% - 32px);max-height:calc(100% - 116px);display:flex;flex-direction:column;gap:24px;padding:16px 20px 20px;border-radius:28px;overflow:hidden;background:var(--isl-bg);color:var(--isl-text);box-shadow:0 14px 40px rgba(0,0,0,.55),0 0 0 1px var(--isl-line);text-align:center;color-scheme:dark;--ut-under:var(--isl-bg)}
 .ut-drawer:focus{outline:none}
-.ut-root.ut-narrow .ut-drawer{position:absolute;top:0;right:0;bottom:100px;z-index:2;width:min(340px,calc(100% - 16px));height:auto;border-bottom:1px solid var(--line);border-bottom-left-radius:12px;box-shadow:-12px 8px 32px rgba(0,0,0,.18)}
-.ut-root.ut-wide.ut-drawer-open .ut-dock{right:340px}
-/* Topo: as duas abas no desenho dos botões "Aparência" e "Som" da prancha (36 px, raio 8, borda --line,
-   ícone e nome; a aberta em --sentence) e o × que fecha. */
-.ut-drawer-head{flex:none;display:flex;align-items:center;gap:8px}
-.ut-drawer .ut-tabs{flex:1;min-width:0;display:flex;gap:8px}
-.ut-drawer .ut-tab{height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--line);display:inline-flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap;color:var(--text)}
-.ut-drawer .ut-tab .ut-ico{width:16px;height:16px;color:var(--muted)}
-.ut-drawer .ut-tab:hover{background:var(--chip)}
-/* Borda --accent: a --sentence sozinha fica a 1.2:1 da --surface, pouco para dizer qual aba está aberta. */
-.ut-drawer .ut-tab[aria-selected="true"]{background:var(--sentence);border-color:var(--accent);font-weight:600}
-.ut-drawer .ut-tab[aria-selected="true"] .ut-ico{color:var(--text)}
-.ut-drawer-close{flex:none;width:36px;height:36px;border-radius:8px;display:grid;place-items:center;color:var(--muted)}
-.ut-drawer-close .ut-ico{width:18px;height:18px}
-.ut-drawer-close:hover{background:var(--chip);color:var(--text)}
-/* Uma coluna de seções. Rótulo de seção: 12 px, 600, .06em, caixa alta, --muted, 10 px embaixo. */
-.ut-drawer .ut-panel{display:flex;flex-direction:column;gap:24px}
-.ut-drawer .ut-group{display:flex;flex-direction:column;min-width:0}
-.ut-drawer .ut-sec{display:block;margin:0 0 10px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
-.ut-drawer .ut-card{border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:12px}
-.ut-drawer .ut-themes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-/* Tema (F9): o tile é a amostra. Fundo e texto do tema vêm inline (style.setProperty, do THEMES); aqui só
-   a forma, o contorno fino --line (a amostra do tema aberto quase some no fundo da gaveta) e o anel de escolhido. */
-.ut-drawer .ut-theme{height:60px;border-radius:10px;border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;line-height:1.2;text-align:center}
+.ut-drawer :focus-visible{outline-color:var(--isl-accent)}
+.ut-root.ut-wide.ut-drawer-open .ut-scroll{margin-right:392px}
+.ut-root.ut-wide.ut-drawer-open .ut-dock{right:392px}
+/* A rolagem de dentro sobra 6 px em cima e embaixo e 12 dos lados, para o anel do escolhido e o contorno do
+   foco não serem cortados; o gap de 24 do cartão menos esses 6 dá os 18 da prancha. */
+.ut-drawer-head{flex:none}
+.ut-drawer-scroll{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;margin:-6px -12px;padding:6px 12px;scrollbar-width:thin;scrollbar-color:var(--isl-line) transparent}
+/* Abas: segmentado em pílula (grade de 2, gap 4, padding 4, raio 20, #1E1F24); cada aba 32 px, raio 16, 13 px;
+   a selecionada clara (#E4E4E7, texto #0A0A0C, 600). */
+.ut-drawer .ut-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;border-radius:20px;background:var(--isl-raised)}
+.ut-drawer .ut-tab{height:32px;border-radius:16px;font-size:13px;color:var(--isl-text);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 8px}
+.ut-drawer .ut-tab:hover{background:var(--isl-line)}
+.ut-drawer .ut-tab[aria-selected="true"],.ut-drawer .ut-tab[aria-selected="true"]:hover{background:var(--isl-text);color:var(--isl-bg);font-weight:600}
+/* Uma coluna de seções, gap 18. Rótulo de seção: 11 px, .08em, caixa alta, --isl-muted, centralizado. */
+.ut-drawer .ut-panel{display:flex;flex-direction:column;gap:18px}
+.ut-drawer .ut-group{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ut-drawer .ut-sec{display:block;margin:0;font-size:11px;font-weight:400;letter-spacing:.08em;text-transform:uppercase;color:var(--isl-muted);text-align:center}
+/* Cartão de dentro: #1E1F24, raio 20. */
+.ut-drawer .ut-card{--ut-under:var(--isl-raised);background:var(--isl-raised);border-radius:20px;padding:12px 16px;display:flex;flex-direction:column;gap:12px}
+.ut-drawer .ut-themes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+/* Tema (F9): o tile é a amostra, quadrado e sem círculo dentro (a prancha P1 tem uma amostra redonda num botão
+   #1E1F24; o Cleber pediu o quadrado). Fundo e texto do tema vêm inline (style.setProperty, do THEMES); aqui só
+   a forma (64 px, raio 16), o contorno fino --isl-line (o tile Noite quase some no preto) e o anel do escolhido,
+   de 2 px --isl-accent por fora (o #2E3B5E da prancha apagaria a amostra). */
+.ut-drawer .ut-theme{height:64px;border-radius:16px;border:1px solid var(--isl-line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;line-height:1.2;text-align:center}
 .ut-drawer .ut-theme-aa{display:block;font-family:'Undertone Literata',Georgia,serif;font-size:16px;font-weight:400;line-height:1.1}
 .ut-drawer .ut-theme-name{display:block;text-align:center}
-.ut-drawer .ut-theme:hover{box-shadow:0 0 0 2px var(--muted)}
-.ut-drawer .ut-theme[aria-pressed="true"],.ut-drawer .ut-theme[aria-pressed="true"]:hover{box-shadow:0 0 0 2px var(--accent)}
+.ut-drawer .ut-theme:hover{box-shadow:0 0 0 2px var(--isl-muted)}
+.ut-drawer .ut-theme[aria-pressed="true"],.ut-drawer .ut-theme[aria-pressed="true"]:hover{box-shadow:0 0 0 2px var(--isl-accent)}
 .ut-drawer .ut-theme[aria-pressed="true"] .ut-theme-name{font-weight:600}
-/* Foco distinto do escolhido: contorno na cor do texto e mais afastado (o escolhido é o anel --accent colado). */
-.ut-drawer .ut-theme:focus-visible{outline-color:var(--text);outline-offset:4px}
-.ut-drawer .ut-fonts{display:flex;gap:8px}
-.ut-drawer .ut-font{flex:1;min-width:0;height:40px;border-radius:8px;border:1px solid var(--line);font-size:14px;text-align:center;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ut-drawer .ut-ranges{display:flex;flex-direction:column;gap:10px}
-.ut-drawer .ut-range{display:flex;flex-direction:column;gap:2px;font-size:12px;text-align:left}
-/* Cabeçalho numa linha: ícone e rótulo à esquerda, valor à direita. */
-.ut-drawer .ut-range-head{display:flex;align-items:center;gap:6px;width:100%;min-width:0}
-.ut-drawer .ut-range-head .ut-ico{width:14px;height:14px;color:var(--muted)}
-.ut-drawer .ut-range-label{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ut-drawer .ut-range-value{flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
-/* Range (F9, nas cores do tema): trilho de 6 px (raio 3) em --line, preenchido até o valor em --accent pela
-   variável --fill (0–1, posta pelo app a cada mudança), bolinha de 18 px --accent com um anel da cor da
-   gaveta. O preenchimento acaba no centro da bolinha: 9 px + (largura − 18 px) × fill. A caixa tem 24 px de
-   altura (área de toque). */
+/* Foco distinto do escolhido: contorno na cor do texto e mais afastado (o escolhido é o anel --isl-accent colado). */
+.ut-drawer .ut-theme:focus-visible{outline-color:var(--isl-text);outline-offset:4px}
+/* Fonte: 3 pílulas de 40 px, raio 20, 14 px na própria família. */
+.ut-drawer .ut-fonts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.ut-drawer .ut-font{height:40px;border-radius:20px;background:var(--isl-raised);color:var(--isl-text);font-size:14px;text-align:center;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Ranges: o rótulo centralizado em cima ("Tamanho do texto · 22 px", 12 px; o "·" é daqui), 12 px entre eles. */
+.ut-drawer .ut-ranges{display:flex;flex-direction:column;gap:12px}
+.ut-drawer .ut-range{display:flex;flex-direction:column;gap:4px;font-size:12px;text-align:center}
+.ut-drawer .ut-range-head{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;min-width:0}
+.ut-drawer .ut-range-head .ut-ico{width:14px;height:14px;color:var(--isl-muted)}
+.ut-drawer .ut-range-label{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ut-drawer .ut-range-value{flex:none;color:var(--isl-muted);font-variant-numeric:tabular-nums}
+.ut-drawer .ut-range-value::before{content:'·';margin-right:6px}
+/* Range (F9, no vocabulário das ilhas): trilho de 6 px (raio 3) em --isl-line, preenchido até o valor em
+   --isl-accent pela variável --fill (0–1, posta pelo app a cada mudança), bolinha de 18 px --isl-accent com um
+   anel da cor de baixo (--ut-under). O preenchimento acaba no centro da bolinha: 9 px + (largura − 18 px) ×
+   fill. A caixa tem 24 px de altura (área de toque). */
 .ut-drawer input[type=range]{--fill:0;-webkit-appearance:none;appearance:none;display:block;width:100%;height:24px;margin:0;padding:0;background:transparent;cursor:pointer}
-.ut-drawer input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(to right,var(--accent) 0 calc(9px + (100% - 18px) * var(--fill)),var(--line) 0)}
-.ut-drawer input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:18px;height:18px;margin-top:-6px;border:0;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--surface),0 1px 3px 2px rgba(0,0,0,.25)}
+.ut-drawer input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(to right,var(--isl-accent) 0 calc(9px + (100% - 18px) * var(--fill)),var(--isl-line) 0)}
+.ut-drawer input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:18px;height:18px;margin-top:-6px;border:0;border-radius:50%;background:var(--isl-accent);box-shadow:0 0 0 2px var(--ut-under),0 1px 3px 2px rgba(0,0,0,.25)}
 .ut-drawer input[type=range]:focus-visible{outline:none}
-.ut-drawer input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--text)}
-/* Modo foco: uma linha do cartão, separada dos ranges por um fio; o interruptor desligado em --muted. */
-.ut-drawer .ut-switch{width:100%;display:flex;align-items:center;gap:10px;padding:12px 0 0;border-top:1px solid var(--line);text-align:left}
-.ut-drawer .ut-switch-text{flex:1;min-width:0}
+.ut-drawer input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px var(--ut-under),0 0 0 4px var(--isl-text)}
+/* Modo foco: cartão #1E1F24, raio 20, padding 10/12/10/16; título (13/600) e dica (11, --isl-muted) à
+   esquerda, interruptor de 44×26 à direita (desligado em --isl-muted, ligado em --isl-accent). */
+.ut-drawer .ut-switch{width:100%;display:flex;align-items:center;gap:12px;padding:10px 12px 10px 16px;border-radius:20px;background:var(--isl-raised);color:var(--isl-text);text-align:left}
+.ut-drawer .ut-switch-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .ut-drawer .ut-switch-title{display:block;font-size:13px;font-weight:600}
-.ut-drawer .ut-track{width:40px;height:24px;border-radius:12px;background:var(--muted);position:relative;flex:none}
-.ut-drawer .ut-knob{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:9px;background:var(--surface)}
-.ut-drawer .ut-switch[aria-checked="true"] .ut-track{background:var(--accent)}
-.ut-drawer .ut-switch[aria-checked="true"] .ut-knob{left:19px}
-.ut-drawer .ut-select{width:100%;height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:13px}
-.ut-drawer .ut-select optgroup{color:var(--muted);font-style:normal}
-.ut-drawer .ut-select option{color:var(--text)}
-.ut-drawer .ut-voice-hint{font-size:12px;line-height:1.45;color:var(--muted);margin:8px 0 0;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.ut-drawer .ut-switch-hint{display:block;font-size:11px;line-height:1.3;color:var(--isl-muted)}
+.ut-drawer .ut-track{width:44px;height:26px;border-radius:13px;background:var(--isl-muted);position:relative;flex:none}
+.ut-drawer .ut-knob{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:10px;background:var(--isl-bg)}
+.ut-drawer .ut-switch[aria-checked="true"] .ut-track{background:var(--isl-accent)}
+.ut-drawer .ut-switch[aria-checked="true"] .ut-knob{left:21px}
+/* VOZ: o select é uma pílula #1E1F24 de 40 px, o texto centralizado. */
+.ut-drawer .ut-select{width:100%;height:40px;padding:0 14px;border-radius:20px;border:0;background:var(--isl-raised);color:var(--isl-text);font-size:13px;text-align:center;text-align-last:center}
+.ut-drawer .ut-select optgroup{color:var(--isl-muted);font-style:normal}
+.ut-drawer .ut-select option{color:var(--isl-text)}
+.ut-drawer .ut-voice-hint{font-size:12px;line-height:1.45;color:var(--isl-muted);margin:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 10px}
 .ut-drawer .ut-voice-hint-text:empty{display:none}
-/* "Tentar de novo": botão pequeno, 28 px (o toque ainda passa de 24 px). */
-.ut-drawer .ut-voice-retry{height:28px;padding:0 12px;border-radius:8px;border:1px solid var(--line);color:var(--text);font-size:12px;font-weight:600;white-space:nowrap}
-.ut-drawer .ut-voice-retry:hover{border-color:var(--accent)}
-.ut-drawer .ut-sounds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.ut-drawer .ut-sound-toggle{height:64px;border-radius:10px;border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:0 4px;font-size:12px;text-align:center}
-.ut-drawer .ut-sound-toggle .ut-ico{width:18px;height:18px;color:var(--muted)}
-.ut-drawer .ut-sound-toggle[aria-pressed="true"] .ut-ico{color:var(--accent)}
-.ut-drawer .ut-sound-state{font-size:11px;line-height:1;color:var(--muted);font-weight:400}
+/* "Tentar de novo" e "Desconectar": pílulas pequenas (28 e 32 px; o toque passa de 24 px), anel --isl-line. */
+.ut-drawer .ut-voice-retry{height:28px;padding:0 12px;border-radius:14px;background:var(--isl-raised);color:var(--isl-text);font-size:12px;font-weight:600;white-space:nowrap;box-shadow:inset 0 0 0 1px var(--isl-line)}
+.ut-drawer .ut-sounds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.ut-drawer .ut-sound-toggle{height:64px;border-radius:16px;background:var(--isl-raised);color:var(--isl-text);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:0 4px;font-size:12px;text-align:center}
+.ut-drawer .ut-sound-toggle .ut-ico{width:18px;height:18px;color:var(--isl-muted)}
+.ut-drawer .ut-sound-toggle[aria-pressed="true"] .ut-ico{color:var(--isl-accent)}
+.ut-drawer .ut-sound-state{font-size:11px;line-height:1;color:var(--isl-muted);font-weight:400}
 .ut-drawer .ut-sound-state:empty{display:none}
-/* Ligado, o fundo é --sentence: o "indisponível" vai na cor do texto, como o nome. */
+/* Ligado, o fundo é --isl-on: o secundário cairia para ~4,4:1. O "indisponível" vai na cor do texto, como o nome. */
 .ut-drawer .ut-sound-toggle[aria-pressed="true"] .ut-sound-state{color:currentColor}
-.ut-drawer .ut-note{margin:0;font-size:12px;color:var(--muted);line-height:1.45}
-/* Música (M1): a primeira linha do cartão é a fonte (site em 600 e título, cortados com reticências) e, à
-   direita, o estado em 12 px --muted; depois o volume e o "Desconectar", no desenho do "Tentar de novo". */
-.ut-drawer .ut-music-head{display:flex;align-items:baseline;gap:10px;min-width:0}
-.ut-drawer .ut-music-src{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.ut-drawer .ut-note{margin:0;font-size:12px;color:var(--isl-muted);line-height:1.45;text-align:center}
+/* Música (M1), sempre num cartão #1E1F24: sem música, o texto de como conectar; conectada, a fonte (site em 600
+   e título, cortados com reticências) e o estado embaixo, o volume e o "Desconectar". */
+.ut-drawer .ut-music-text{background:var(--isl-raised);border-radius:20px;padding:12px 16px}
+.ut-drawer .ut-music-head{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0}
+.ut-drawer .ut-music-src{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
 .ut-drawer .ut-music-site{font-weight:600}
-.ut-drawer .ut-music-title{color:var(--muted);margin-left:6px}
-.ut-drawer .ut-music-state{flex:none;font-size:12px;color:var(--muted)}
-.ut-drawer .ut-music-actions{display:flex;justify-content:flex-end}
-.ut-drawer .ut-music-off{height:28px;padding:0 12px;border-radius:8px;border:1px solid var(--line);color:var(--text);font-size:12px;font-weight:600;white-space:nowrap}
-.ut-drawer .ut-music-off:hover{border-color:var(--accent);background:var(--chip)}
-/* Hover antes do escolhido: o escolhido vale por cima. Escolhido (fonte, som que toca): fundo --sentence e
-   contorno --accent. O tema tem regra própria. */
-.ut-drawer .ut-font:hover,.ut-drawer .ut-sound-toggle:hover,.ut-drawer .ut-voice-retry:hover{background:var(--chip)}
-.ut-drawer .ut-font[aria-pressed="true"],.ut-drawer .ut-sound-toggle[aria-pressed="true"]{background:var(--sentence);color:var(--text);border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.ut-drawer .ut-music-title{color:var(--isl-muted);margin-left:6px}
+.ut-drawer .ut-music-state{font-size:12px;color:var(--isl-muted)}
+.ut-drawer .ut-music-actions{display:flex;justify-content:center}
+.ut-drawer .ut-music-off{height:32px;padding:0 16px;border-radius:16px;background:var(--isl-bg);color:var(--isl-text);font-size:12px;font-weight:600;white-space:nowrap;box-shadow:inset 0 0 0 1px var(--isl-line)}
+/* Hover antes do escolhido: o escolhido vale por cima. Escolhido (fonte, som que toca): fundo #2E3B5E (--isl-on),
+   texto branco e anel 1 px --isl-accent por dentro. O tema tem regra própria. */
+.ut-drawer .ut-font:hover,.ut-drawer .ut-sound-toggle:hover,.ut-drawer .ut-switch:hover{background:var(--isl-line)}
+.ut-drawer .ut-voice-retry:hover,.ut-drawer .ut-music-off:hover{box-shadow:inset 0 0 0 1px var(--isl-accent)}
+.ut-drawer .ut-font[aria-pressed="true"],.ut-drawer .ut-sound-toggle[aria-pressed="true"]{background:var(--isl-on);color:var(--isl-on-text);box-shadow:inset 0 0 0 1px var(--isl-accent)}
 .ut-drawer .ut-sound-toggle[aria-busy="true"]::after{content:'';display:inline-block;width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.7;animation:ut-busy 1s ease-in-out infinite alternate}
 @keyframes ut-busy{from{opacity:.25}to{opacity:.9}}
 
@@ -269,8 +293,8 @@ export const READER_CSS = `
 .ut-root.ut-compact .ut-tbtn{width:0;opacity:0;pointer-events:none}
 .ut-root.ut-compact .ut-ring-big{opacity:1}
 
-/* Aviso (L10): logo acima das ilhas, centrado na coluna do texto (a gaveta não cobre esse lugar: ao lado, a
-   dock encolhe com a coluna; por cima, a dock fica acima dela). */
+/* Aviso (L10): logo acima das ilhas, centrado na coluna do texto (o cartão não cobre esse lugar: ao lado, a
+   dock encolhe com a coluna; por cima, a dock fica acima dele). */
 .ut-notice{position:absolute;left:50%;bottom:calc(100% + 14px);transform:translateX(-50%);max-width:calc(100% - 48px);padding:6px 14px;border-radius:999px;background:var(--chip);color:var(--text);font-size:13px;text-align:center;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.18)}
 .ut-notice:empty{display:none}
 
@@ -286,19 +310,24 @@ export const READER_CSS = `
 @media (max-width:743px){
   .ut-soundbtn-text{display:none}
 }
-/* A mesma conta com a gaveta ao lado: a coluna das ilhas é a janela menos 340 px, e só a partir de 880 px
-   (abaixo disso a gaveta vai por cima). 744 + 340 = 1084. */
-@media (max-width:1083px){
+/* A mesma conta com o cartão ao lado: a coluna das ilhas é a janela menos 392 px (16 + 360 + 16), e só a
+   partir de 936 px (abaixo disso o cartão vai por cima). 744 + 392 = 1136. */
+@media (max-width:1135px){
   .ut-root.ut-wide.ut-drawer-open .ut-soundbtn-text{display:none}
 }
-/* E a conta do max-width:599px, com a gaveta ao lado: a coluna 1fr ao lado do transporte (240) é
-   (largura − 340 − 32 − 240 − 20) / 2, e a ilha da direita (já sem o texto do som) pede 162 px: só a partir
-   de 956 px. Entre 880 e 955 o conjunto todo centraliza, sem as linhas de progresso: 56 + 240 + 162 + 20 =
-   478 ≤ 508 (880 − 340 − 32). */
-@media (max-width:955px){
+/* E a conta do max-width:599px, com o cartão ao lado: a coluna 1fr ao lado do transporte (240) é
+   (largura − 392 − 32 − 240 − 20) / 2, e a ilha da direita (já sem o texto do som) pede 162 px: só a partir
+   de 1008 px. Entre 936 e 1007 o conjunto todo centraliza, sem as linhas de progresso: 56 + 240 + 162 + 20 =
+   478 ≤ 512 (936 − 392 − 32). */
+@media (max-width:1007px){
   .ut-root.ut-wide.ut-drawer-open .ut-dock{grid-template-columns:auto auto auto;justify-content:center}
   .ut-root.ut-wide.ut-drawer-open .ut-isl-lines{display:none}
   .ut-root.ut-wide.ut-drawer-open .ut-jump{left:0;right:auto}
+}
+/* Pílulas do cabeçalho: com elas (≈ 197 px com o ×), o título do artigo ficaria com menos de ~260 px abaixo
+   de 640 px. Saem antes dele; o × fica (e as abas seguem no cartão). */
+@media (max-width:639px){
+  .ut-head-pills{display:none}
 }
 @media (max-width:699px){
   .ut-header{gap:10px;padding:0 12px}
@@ -338,8 +367,8 @@ export const READER_CSS = `
      direita   = padding 6 + 6 + velocidade (8 + ~26 do "1,2×" + 8 = 42)
                  + gap 4 + "Aa" 40                                         =  98
      total     = 52 + 180 + 98 + 12                                       = 342 ≤ 344
-     O botão do som sai: o "Aa" fica no lugar e o som está na aba Som da gaveta. A velocidade fica: ela
-     não está na gaveta nem tem atalho. */
+     O botão do som sai: o "Aa" fica no lugar e o som está na aba Som do cartão. A velocidade fica: ela
+     não está no cartão nem tem atalho. */
   .ut-soundbtn{display:none}
   .ut-drawer{padding:16px}
   .ut-drawer .ut-theme{height:56px}
