@@ -10,8 +10,9 @@ Design aprovado: canvas https://claude.ai/artifact/D7xnRS22pq9M97fa8usL3q — **
 centralizada" do mesmo canvas. Desde a F7, o painel de ajustes seguia a prancha P2 e o popup a prancha
 Popup de abertura; o modo sobre a página foi removido. Na M2, os ajustes viraram uma gaveta na lateral
 direita (prancha "Coluna e gaveta" do canvas "Undertone — tela de leitura e controlador"). Desde 09/12/2026,
-por escolha do Cleber, são um **cartão preto flutuando à direita**, na prancha **"P1 · Cartão flutuante à
-direita"** do canvas "Undertone — ilha do controlador".
+por escolha do Cleber, são um **cartão preto flutuando à direita, sempre por cima da página**, na prancha
+**"P1 · Cartão flutuante à direita"** do canvas "Undertone — ilha do controlador" (sem as pílulas do
+cabeçalho e com o × dentro do cartão, também pedidos dele).
 
 ## Decisões tomadas
 
@@ -356,24 +357,11 @@ prancha **"P1 · Cartão flutuante à direita"** (escolhida pelo Cleber em 09/12
 gaveta" da M2 e, da F7 até ela, o "P2 · Painel que sobe das ilhas"). Fonte da interface: `Inter,
 system-ui, 'Segoe UI', sans-serif` (sem baixar Inter). Ícones: SVG de traço, iguais aos do canvas.
 
-**Cabeçalho (56 px):** a marca (logo em barras + "Undertone") e o título do artigo em cinza, cortado com
-reticências. Sem borda embaixo (a prancha P1 tem um fio de 1 px; aqui fica sem, como no resto da leitura). Os
-ajustes abrem pelo "Aa" e pelo som da ilha da direita. **Com o cartão de ajustes aberto** (só então), à
-direita do título, como na prancha P1: as pílulas **"Aparência"** e **"Som"** (34 px, raio 17, padding 0 14,
-13 px, pretas #0A0A0C com anel 1 px #2A2B30; a da aba aberta com o anel #8FA8E0, classe `ut-tab-open`) e o
-**×** redondo de 34 px (`button.ut-drawer-close`, `aria-label="Fechar ajustes"`, `aria-controls="ut-drawer"`).
-Pretos em qualquer tema, como o cartão. Clicar numa pílula troca a aba (a da aba aberta não fecha; quem fecha
-é o ×) e leva o foco ao cartão.
-- **Acessibilidade das pílulas**: elas repetem, para o mouse, as abas do cartão logo abaixo, e o "Aa" da ilha
-  já se chama "Aparência". Por isso ficam **fora do Tab (`tabindex="-1"`) e da árvore de acessibilidade
-  (`aria-hidden="true"` no grupo)**: o leitor de tela não ouve dois botões "Aparência" nem um terceiro par de
-  controles que fazem a mesma coisa. Teclado e leitor de tela usam as abas do cartão (`role=tab`) e os botões
-  da ilha. O `mousedown` nelas é cancelado (`preventDefault`) e o clique leva o foco ao cartão: ele nunca
-  passa por um elemento escondido. O **×** é único: botão de verdade, no Tab. Ele mora no cabeçalho, então
-  **vem antes da área do texto na ordem de Tab** (e, portanto, antes das abas do cartão); o **`Esc` fecha de
-  qualquer lugar**.
-- Abaixo de **640 px** de janela as pílulas saem (o × fica): com elas, ~197 px com o ×, o título ficaria com
-  menos de ~260 px. O título encolhe com reticências; as pílulas e o × não encolhem.
+**Cabeçalho (56 px):** só a marca (logo em barras + "Undertone") e o título do artigo em cinza, cortado com
+reticências. Sem botões e sem borda embaixo (a prancha P1 tem um fio de 1 px; aqui fica sem, como no resto da
+leitura). Os ajustes abrem pelo "Aa" e pelo som da ilha da direita. A prancha P1 põe no cabeçalho as pílulas
+"Aparência" e "Som" e o ×; elas saíram a pedido do Cleber (o segmentado dentro do cartão já troca a aba), e o
+× foi para dentro do cartão.
 
 **Texto (opção B):**
 - Coluna central com largura máxima `--width`, fonte `--font`, tamanho `--size`, entrelinha `--lh`.
@@ -394,7 +382,7 @@ Pretos em qualquer tema, como o cartão. Clicar numa pílula troca a aba (a da a
 **Controlador: três ilhas (opção C, "ilha partida"):**
 - Três ilhas flutuando no centro de baixo, 24 px acima da borda (16 px abaixo de 700 px), 10 px entre
   elas, sem faixa de fundo atrás. Grade `1fr auto 1fr`: a ilha do meio fica no centro da área do texto
-  (com o cartão de ajustes aberto ao lado, no centro do espaço que sobra à esquerda dele, não no da janela).
+  (no centro da janela, com o cartão de ajustes aberto ou fechado: ele fica por cima e não reserva lugar).
   Abaixo de 600 px o conjunto todo centraliza e os textos das ilhas laterais somem (ficam o anel e o
   ícone, com `aria-label`); abaixo de 460 px os botões encolhem, e abaixo de 420 px o botão do som sai da
   ilha (o "Aa" fica no lugar; o som está na aba Som do cartão), para caber em 360 px. (Os cortes eram 540
@@ -406,7 +394,7 @@ Pretos em qualquer tema, como o cartão. Clicar numa pílula troca a aba (a da a
   dentro #1E1F24, acento #8FA8E0 com texto #14181F sobre ele, e o escolhido do cartão de ajustes #2E3B5E com
   texto #FFFFFF (`--isl-on`, `--isl-on-text`; saíram na M2 e voltaram com a P1); sombra `0 10px 30px
   rgba(0,0,0,.55)` + anel 1 px #2A2B30. Os tokens moram na `.ut-root` (são constantes): valem nas ilhas, no
-  cartão de ajustes e nos controles dele no cabeçalho. Todos os pares de texto ≥ 4,5:1 (testado).
+  cartão de ajustes. Todos os pares de texto ≥ 4,5:1 (testado).
 - **Esquerda** (56 px, raio 28): anel de progresso (SVG 36 px, traço 3) + "¶ X de N" (12 px, 600) e
   "Y min" (11 px, secundário); no título, "Título"; no fim, "Fim". É um **botão** ("Progresso: …") que
   abre, para cima, o painel com o status completo ("Parágrafo X de N · Y min restantes") e a **barra de
@@ -459,38 +447,32 @@ Pretos em qualquer tema, como o cartão. Clicar numa pílula troca a aba (a da a
 **Cartão de ajustes (prancha "P1 · Cartão flutuante à direita", 09/12/2026):** um `aside#ut-drawer`
 (`aria-label="Ajustes"`, `tabindex="-1"`; no código segue o nome "gaveta", da M2), irmão da área de rolagem
 dentro da `.ut-body`, **flutuando à direita**: `position: absolute`, 16 px da direita e 16 px abaixo do
-cabeçalho (72 px do topo da tela), **360 px** de largura (no máximo a tela menos 32 px), raio 28, fundo
+cabeçalho (72 px do topo da tela), **360 px** de largura (no máximo `calc(100vw − 32px)`), raio 28, fundo
 **#0A0A0C**, sombra `0 14px 40px rgba(0,0,0,.55)` + anel 1 px #2A2B30, padding 16/20/20, **tudo centralizado**.
-É o vocabulário das ilhas, **preto em todos os temas**: nenhuma regra do cartão nem dos controles dele no
-cabeçalho lê variável do tema (testado). Superfícies de dentro #1E1F24, texto #E4E4E7, secundário #A0A0A8,
+É o vocabulário das ilhas, **preto em todos os temas**: nenhuma regra do cartão lê variável do tema (testado). Superfícies de dentro #1E1F24, texto #E4E4E7, secundário #A0A0A8,
 destaque #8FA8E0, escolhido #2E3B5E com anel 1 px #8FA8E0 por dentro e texto branco.
 - **Altura e rolagem**: o cartão acaba no máximo **100 px acima da borda de baixo** (24 de margem + 64 da
   ilha do meio + 12 de respiro; `max-height: calc(100% − 116px)` da `.ut-body`). Passou disso, os painéis
   rolam por dentro (`.ut-drawer-scroll`, `overflow: auto`, `overscroll-behavior: contain`, barra fina), com as
-  abas fixas no topo e o raio intacto (o cartão é `overflow: hidden`; a barra não chega aos cantos). A área
+  abas e o × fixos no topo e o raio intacto (o cartão é `overflow: hidden`; a barra não chega aos cantos). A área
   que rola sobra 6 px em cima e embaixo e 12 dos lados, para o anel do escolhido e o contorno do foco não
   serem cortados, e reserva o lugar da barra dos dois lados (`scrollbar-gutter: stable both-edges`): o
   conteúdo não pula nem sai do centro quando a barra aparece.
-- **Janela larga** (largura útil da tela do leitor ≥ **936 px**, `DRAWER_WIDE_MIN_PX`; classe `ut-wide` na
-  raiz): o cartão aberto fica **ao lado** do texto. A área do texto (`margin-right`) e as ilhas (`right` da
-  `.ut-dock`) perdem **392 px** (`DRAWER_RESERVED_PX` = 16 + 360 + 16) e se centralizam no que sobra, **sem
-  nada embaixo do cartão**. O corte é 392 + 480 px de texto + as margens de 32 da área do texto = 936 (era 880
-  com a gaveta de 340 da M2). Se a largura escolhida não couber, a coluna **fica mais estreita** enquanto o
-  cartão está aberto, sem mudar a preferência guardada. Entre 936 e 1135 px, com ele aberto, a coluna das ilhas
-  tem menos de 744 px e o rótulo do botão do som some (744 + 392 = 1136); entre 936 e 1007 px, as três ilhas
-  centralizam juntas e as linhas do progresso somem (a conta do corte de 599 px: (1008 − 392 − 32 − 240 − 20)
-  / 2 = 162).
-- **Janela estreita** (< 936 px, ou sem medida; classe `ut-narrow`): o cartão, com a mesma forma, flutua **por
-  cima** do texto. A `.ut-dock` fica acima dele (`z-index` 3 contra 2), com o aviso e os painéis das ilhas, e
-  ele acaba acima das ilhas. O texto não reflui, e **o cartão cobre o texto**: numa janela assim estreita não há
-  como evitar, e a rolagem automática não tenta (a palavra lida pode ficar embaixo dele). Aceito.
-- A classe se mede na montagem e a cada `resize` da janela.
+- **Sempre por cima da página, em qualquer largura** (pedido do Cleber, 09/12/2026; da P1 até ele, em janela
+  de 936 px ou mais o cartão ficava ao lado do texto e empurrava a coluna e as ilhas). Abrir e fechar **não
+  mexem** na coluna do texto nem nas ilhas: nada de `margin-right`, de reflow ou de recentralizar; o texto e as
+  ilhas ficam centralizados na janela inteira, como com ele fechado. Não há corte larga/estreita nem classe de
+  layout, e o `resize` não é nosso. O cartão cobre o que estiver à direita do texto, e a rolagem automática não
+  tenta desviar dele (a palavra lida pode ficar embaixo). A `.ut-dock` fica acima dele (`z-index` 3 contra 2),
+  com o aviso e os painéis das ilhas, e ele acaba acima das ilhas, nunca por cima delas.
 - **Topo**: as duas **abas** (`div[role=tablist]` sem `aria-label`, com dois `button[role=tab]`, só o nome)
   num **segmentado em pílula**: grade de 2 colunas, gap 4, padding 4, raio 20, fundo #1E1F24; cada aba com 32 px
   de altura, raio 16, 13 px, texto #E4E4E7; a **selecionada clara** (fundo #E4E4E7, texto #0A0A0C, peso 600).
   `aria-selected`, `aria-controls`, tabindex itinerante (só a selecionada no Tab); `←`/`→` trocam de aba
-  (circulando), `Home`/`End` vão às pontas, e o foco acompanha. O × saiu daqui e foi para o cabeçalho (ver o
-  cabeçalho). Sem `h2`: a aba aberta já diz onde se está.
+  (circulando), `Home`/`End` vão às pontas, e o foco acompanha. Na mesma linha, à direita do segmentado (que
+  ocupa o resto dela), o **×**: `button.ut-drawer-close`, redondo de 32 px, #1E1F24 com anel 1 px #2A2B30 por
+  dentro e ícone #E4E4E7 de 16 px, `aria-label="Fechar ajustes"`. Fora da lista de abas: na ordem de Tab vem
+  logo depois da aba selecionada. Sem `h2`: a aba aberta já diz onde se está.
 - Cada aba controla um `section[role=tabpanel]`, **uma coluna** de seções com 18 px entre elas. Rótulos de
   seção (TEMA, FONTE, SOM DE FUNDO, VOZ, MÚSICA): 11 px, `letter-spacing .08em`, caixa alta por CSS, #A0A0A8,
   centralizados. **Cartão de dentro** (`.ut-card`): #1E1F24, raio 20, padding 12/16.
@@ -586,15 +568,15 @@ destaque #8FA8E0, escolhido #2E3B5E com anel 1 px #8FA8E0 por dentro e texto bra
   pulsa; com `prefers-reduced-motion`, o ponto fica parado.
 - **Abre e fecha** (o comportamento da M2 fica, com "gaveta" querendo dizer o cartão): o "Aa" abre na
   Aparência e o botão do som na Som; tocar no botão da aba que está aberta fecha a gaveta, e no da outra troca
-  de aba (ver as ilhas). As pílulas do cabeçalho trocam a aba. Fecham também o **`Esc`** (depois do painel de
-  ilha, se houver um aberto) e o **×** do cabeçalho. **Não fecha com clique fora nem quando o foco sai**: a pessoa mexe
+  de aba (ver as ilhas); o segmentado troca a aba. Fecham também o **`Esc`** (depois do painel de
+  ilha, se houver um aberto) e o **×** do cartão. **Não fecha com clique fora nem quando o foco sai**: a pessoa mexe
   e olha o texto. Abrir a gaveta (ou trocar a aba pelos botões) fecha o painel de ilha aberto; abrir um
   painel de ilha não fecha a gaveta.
 - **Foco**: aberta (ou trocada de aba) por um botão **pelo teclado**, o foco vai para a **aba aberta**;
   **pelo mouse**, para a **própria gaveta** (`tabindex="-1"`, com `preventScroll`: no primeiro quadro do
   deslize ela está 24 px à direita, e o foco não pode rolar a raiz), e o Espaço e as setas seguem comandando a
   leitura (o mesmo dos painéis das ilhas). Clicar numa aba, ou as setas nela, leva o foco à aba. Ao fechar
-  com o foco dentro da gaveta (nela, num controle, numa aba, ou no × do cabeçalho), ele volta ao botão que a abriu ("Aa" ou
+  com o foco dentro da gaveta (nela, num controle, numa aba, ou no ×), ele volta ao botão que a abriu ("Aa" ou
   som; se o do som estiver escondido, abaixo de 420 px, ao "Aa"; aberta pela restauração, ao botão da aba);
   **com as ilhas compactas, vai à raiz** (`preventScroll`): o botão está lá, mas invisível, e o Espaço nele
   reabriria a gaveta em vez de pausar. Fechada com o foco fora dela (no texto, numa ilha), o foco fica onde
@@ -607,23 +589,19 @@ destaque #8FA8E0, escolhido #2E3B5E com anel 1 px #8FA8E0 por dentro e texto bra
   **só esse campo** (`saveDrawer`: lê o que está salvo, troca o `drawer` e grava o resto como estava), para
   não desfazer o tema ou o volume que outra aba do leitor acabou de mudar; com preferências desta aba ainda
   no debounce, vai junto com elas. Ao
-  reabrir o leitor, ela volta como estava **só em janela larga**, sem deslizar, sem puxar o foco (que fica
-  na tela do leitor) e sem gravar; em janela estreita começa fechada, e a preferência guardada fica como
-  estava.
+  reabrir o leitor, ela volta como estava, **em qualquer largura** (fica por cima), sem deslizar, sem puxar o
+  foco (que fica na tela do leitor) e sem gravar.
 - **Deslize**: ao abrir e ao fechar, 180 ms (`DRAWER_SLIDE_MS`; a prancha pede ≤ 200), 24 px na horizontal
-  com opacidade, pela Web Animations API. As pílulas e o × do cabeçalho aparecem e somem na hora, sem deslize. Ao fechar, a gaveta só some (e o texto reflui, na janela larga)
+  com opacidade, pela Web Animations API. Ao fechar, a gaveta só some
   no fim do deslize, que segura o último quadro (`fill: forwards`) até o `hidden` e só então é cancelado:
-  sem isso, ela voltaria inteira por um quadro; reaberta no meio, ele é cancelado. As ilhas acompanham a coluna com uma transição de
-  180 ms no `right`. Com `prefers-reduced-motion`, nada anima.
-- **Karaokê e reflow**: na janela larga, abrir e fechar a gaveta mudam a largura da coluna e o texto
-  reflui; trocar entre larga e estreita com ela aberta também. Depois do reflow, com a rolagem automática
-  valendo, a leitura **recentraliza** como numa troca de fonte (o bloco atual, se couber em 60% da altura;
-  senão, a palavra); com ela suspensa pela rolagem da pessoa, a palavra só volta se saiu da faixa visível.
-  Na janela estreita (por cima) não há reflow e nada rola. Trocar de aba não mexe na largura e não rola.
+  sem isso, ela voltaria inteira por um quadro; reaberta no meio, ele é cancelado. As ilhas não se mexem. Com
+  `prefers-reduced-motion`, nada anima.
+- **Sem reflow**: abrir, fechar e trocar de aba não mudam a largura da coluna e não rolam o texto.
 - Abaixo de 420 px: padding 16 e temas de 56 px.
-- **Outros desvios da prancha P1**: o cabeçalho sem o fio de 1 px embaixo (acima); o select da VOZ e os
-  volumes não estão num cartão só (o select é uma pílula #1E1F24 e os volumes, com a nota, um cartão), para
-  o rótulo VOZ continuar sendo o `<label>` do select; o segmentado e as pílulas sem ícone.
+- **Outros desvios da prancha P1**: o cabeçalho sem o fio de 1 px embaixo e sem as pílulas (acima); o × dentro
+  do cartão, na linha do segmentado; o cartão sempre por cima; o select da VOZ e os volumes não estão num
+  cartão só (o select é uma pílula #1E1F24 e os volumes, com a nota, um cartão), para o rótulo VOZ continuar
+  sendo o `<label>` do select; o segmentado sem ícone.
 
 **Teclado** (ignora quando o foco está em input/select/textarea; setas não são capturadas num range):
 `Espaço` play/pausa · `←`/`→` palavra · `Shift+←`/`Shift+→` frase · `Esc` fecha o painel da ilha, depois a
@@ -761,5 +739,5 @@ necessidade vai no relatório. Assinaturas exportadas: as dos stubs do P0 (finai
 | F7 painel e casca | remoção do overlay (`content.ts`, `core/scroll-lock.ts`, `listen-here`, `open-article`, `web_accessible_resources`), `Message` em `types.ts`, `core/library.ts`, `background.ts`, `build.mjs`, `static/manifest.json` (+ `manifest.test.ts`); painel de ajustes P2 em `core/app.ts`, `core/styles.ts`, `core/icons.ts` (+ testes). O popup (`popup.ts`, `popup-view.ts`, `static/popup.html`) é pacote à parte |
 | F9 som e volumes | tema como amostra (`core/app.ts`, `core/styles.ts`); um som por vez com crossfade e controle único (`core/ambience.ts`, `core/sounds.ts`: curva do volume); volume da voz (`core/narrator.ts`, `setVolume` no `NarratorCore`, que todo motor implementa); `Settings` com `voiceVolume`, `sound` e `soundVolume` no lugar de `layers`/`ambientVolume`, e `AmbienceApi` com `setSound`/`setVolume` no lugar de `setLayer`/`setMaster` (`core/types.ts`, aprovado pelo coordenador), migração em `core/settings.ts`; ranges no estilo da ilha e ícones de voz e alto-falante (`core/icons.ts`) (+ testes) |
 | M2 gaveta | gaveta lateral "Coluna e gaveta" em `core/app.ts`, `core/styles.ts`, `core/icons.ts` (ícones "linhas" e "fechar"), `--surface` de volta em `core/themes.ts`; `Settings.drawer` e o tipo `DrawerTab` em `core/types.ts` (pedido pelo coordenador), mesclagem em `core/settings.ts` (+ testes) |
-| P1 cartão | cartão de ajustes flutuante (prancha "P1 · Cartão flutuante à direita") em `core/app.ts` e `core/styles.ts` (`--isl-on` e `--isl-on-text` de volta, tokens das ilhas na `.ut-root`), pílulas e × no cabeçalho, corte larga/estreita em 936 px; `--surface` fora de `core/themes.ts`; ícone "linhas" fora de `core/icons.ts` (+ testes, contraste do cartão em `themes.test.ts`) |
+| P1 cartão | cartão de ajustes flutuante (prancha "P1 · Cartão flutuante à direita") em `core/app.ts` e `core/styles.ts` (`--isl-on` e `--isl-on-text` de volta, tokens das ilhas na `.ut-root`), corte larga/estreita em 936 px e pílulas e × no cabeçalho (os dois saíram depois: o cartão ficou sempre por cima e o × foi para dentro dele); `--surface` fora de `core/themes.ts`; ícone "linhas" fora de `core/icons.ts` (+ testes, contraste do cartão em `themes.test.ts`) |
 | F6 sons reais | `core/sounds.ts` (lista nova e carregador), `core/ambience.ts` (carga, níveis, limitador e teto), `SoundId` em `types.ts`, `build.mjs` (copia `assets/sounds/*.opus` e `SOUNDS.md` para `dist/sounds/`), `static/manifest.json` (`sounds/*` acessível e `connect-src 'self'`), ícones de riacho e floresta, nota e estado "indisponível" na tela, migração das preferências (+ testes) |

@@ -78,20 +78,13 @@ export const COMPACT_DELAY_MS = 2500;
 export const POINTER_NEAR_PX = 160;
 /** Quanto tempo a ilha da esquerda mostra "Voltou para …" depois do duplo clique. */
 export const JUMP_MESSAGE_MS = 2000;
-/** Largura do cartão de ajustes (px; prancha P1 · Cartão flutuante à direita), a mesma do CSS. */
-export const DRAWER_WIDTH_PX = 360;
-/** Folga (px) do cartão até a borda direita da janela, e dele até a área do texto ao lado. */
-export const DRAWER_GAP_PX = 16;
-/** O que o cartão aberto ao lado tira da área do texto e das ilhas: 16 + 360 + 16 = 392 px. */
-export const DRAWER_RESERVED_PX = DRAWER_WIDTH_PX + 2 * DRAWER_GAP_PX;
-/** Texto que precisa sobrar (px) ao lado do cartão aberto para ele ficar ao lado; com menos, ele flutua por cima. */
-export const DRAWER_MIN_TEXT_PX = 480;
 /**
- * Largura útil (px) a partir da qual o cartão aberto fica ao lado do texto: 392 reservados + 480 de texto + as
- * margens da área do texto (32 + 32) = 936. Abaixo, ele flutua por cima do texto. (Era 880 com a gaveta de
- * 340 px da M2.)
+ * Largura do cartão de ajustes (px; prancha P1 · Cartão flutuante à direita), a mesma do CSS. Ele fica sempre
+ * por cima da página (pedido do Cleber, 09/12/2026): abrir e fechar não mexem na coluna do texto nem nas ilhas.
  */
-export const DRAWER_WIDE_MIN_PX = 936;
+export const DRAWER_WIDTH_PX = 360;
+/** Folga (px) do cartão até a borda direita da janela e até o cabeçalho. */
+export const DRAWER_GAP_PX = 16;
 /** Duração do deslize da gaveta ao abrir e ao fechar (nenhum com prefers-reduced-motion). */
 export const DRAWER_SLIDE_MS = 180;
 
@@ -226,7 +219,7 @@ export interface CompactInput {
   pointerNear: boolean;
   /** Foco de teclado em algum elemento das ilhas. */
   focusInside: boolean;
-  /** Algum painel de ilha aberto (a gaveta de ajustes não conta: ela fica ao lado e pode ficar aberta). */
+  /** Algum painel de ilha aberto (a gaveta de ajustes não conta: ela fica por cima, à direita, e pode ficar aberta). */
   panelOpen: boolean;
   /** A ilha da esquerda está mostrando a confirmação do duplo clique. */
   message: boolean;
@@ -246,17 +239,6 @@ export function wordInView(top: number, bottom: number, height: number, coveredB
   if (height <= 0) return false;
   const limit = Math.min(0.85 * height, height - Math.max(0, coveredBottom));
   return top >= 0.15 * height && bottom <= limit;
-}
-
-export type DrawerLayout = 'wide' | 'narrow';
-
-/**
- * Onde a gaveta aberta fica, pela largura útil da tela do leitor: larga (≥ DRAWER_WIDE_MIN_PX), ao lado do
- * texto, que se recentraliza no que sobra (e, se preciso, fica mais estreita que a largura escolhida, sem mexer
- * na preferência); estreita, por cima dele. Largura desconhecida conta como estreita.
- */
-export function drawerLayout(width: number): DrawerLayout {
-  return Number.isFinite(width) && width >= DRAWER_WIDE_MIN_PX ? 'wide' : 'narrow';
 }
 
 /** Nome acessível do botão de progresso: começa pelo texto visível (Label in Name) e segue com o status completo. */
@@ -507,9 +489,8 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   let drawerTab: DrawerTab | null = null;
   /** Botão que abriu a gaveta de ajustes ("Aa" ou o do som): o foco volta a ele ao fechar. */
   let drawerOpener: HTMLElement | null = null;
-  /** O deslize de fechar em curso: a gaveta só some (e o texto reflui) quando ele acaba. */
+  /** O deslize de fechar em curso: a gaveta só some quando ele acaba. */
   let drawerAnim: Animation | null = null;
-  let layout: DrawerLayout = 'narrow';
   let audioStarted = false;
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   let openPop: PopId | null = null;
@@ -548,24 +529,9 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
 
   const root = el(doc, 'div', { class: 'ut-root', lang: 'pt-BR', tabindex: '-1' });
 
-  // Com o cartão aberto, o cabeçalho ganha à direita as pílulas "Aparência" e "Som" e o × (prancha P1).
-  // As pílulas repetem, para o mouse, as abas do cartão logo abaixo: ficam fora do Tab e da árvore de
-  // acessibilidade (aria-hidden), para o leitor de tela não ouvir um segundo "Aparência" (o "Aa" já se chama
-  // assim) nem um terceiro par de controles que fazem a mesma coisa. Quem usa teclado tem as abas e os botões
-  // das ilhas. O ×, que só existe aqui, é um botão de verdade.
-  const headPills: Record<DrawerTab, HTMLButtonElement> = {
-    look: el(doc, 'button', { type: 'button', class: 'ut-head-pill', tabindex: '-1', 'data-tab': 'look' }, 'Aparência'),
-    sound: el(doc, 'button', { type: 'button', class: 'ut-head-pill', tabindex: '-1', 'data-tab': 'sound' }, 'Som'),
-  };
-  const closeBtn = el(doc, 'button',
-    { type: 'button', class: 'ut-drawer-close', 'aria-label': 'Fechar ajustes', 'aria-controls': 'ut-drawer', title: 'Fechar ajustes (Esc)' },
-    icon(doc, 'fechar'));
-  const headCtl = el(doc, 'div', { class: 'ut-head-ctl', hidden: true },
-    el(doc, 'div', { class: 'ut-head-pills', 'aria-hidden': 'true' }, headPills.look, headPills.sound), closeBtn);
   const header = el(doc, 'header', { class: 'ut-header' },
     el(doc, 'div', { class: 'ut-brand' }, icon(doc, 'logo'), 'Undertone'),
-    el(doc, 'div', { class: 'ut-doc-title', title: article.title }, article.title),
-    headCtl);
+    el(doc, 'div', { class: 'ut-doc-title', title: article.title }, article.title));
 
   // Texto
   const articleEl = el(doc, 'article', { class: 'ut-text', lang: model.lang });
@@ -826,13 +792,18 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   };
   // Sem aria-label: o nome "Ajustes" já é do aside que contém a lista.
   const tablist = el(doc, 'div', { class: 'ut-tabs', role: 'tablist' }, tabBtns.look, tabBtns.sound);
+  // O × na linha do segmentado, à direita dele: redondo, 32 px, no vocabulário das ilhas.
+  const closeBtn = el(doc, 'button',
+    { type: 'button', class: 'ut-drawer-close', 'aria-label': 'Fechar ajustes', title: 'Fechar ajustes (Esc)' },
+    icon(doc, 'fechar'));
 
-  // O cartão é irmão da área do texto e flutua à direita, preto em qualquer tema (o vocabulário das ilhas).
-  // As abas ficam fixas no topo e os painéis rolam por dentro (.ut-drawer-scroll), sem a barra cortar o raio.
-  // Não é modal: o foco não fica preso nele e a leitura segue com ele aberto. tabindex -1: um clique no fundo
-  // dele o foca, e aí o Espaço e as setas continuam sendo da leitura.
+  // O cartão é irmão da área do texto e flutua à direita, SEMPRE por cima da página e preto em qualquer tema
+  // (o vocabulário das ilhas): abrir e fechar não mexem na coluna nem nas ilhas. As abas e o × ficam fixos no
+  // topo e os painéis rolam por dentro (.ut-drawer-scroll), sem a barra cortar o raio. Não é modal: o foco não
+  // fica preso nele e a leitura segue com ele aberto. tabindex -1: um clique no fundo dele o foca, e aí o
+  // Espaço e as setas continuam sendo da leitura.
   const drawer = el(doc, 'aside', { class: 'ut-drawer', id: 'ut-drawer', 'aria-label': 'Ajustes', tabindex: '-1', hidden: true },
-    el(doc, 'div', { class: 'ut-drawer-head' }, tablist),
+    el(doc, 'div', { class: 'ut-drawer-head' }, tablist, closeBtn),
     el(doc, 'div', { class: 'ut-drawer-scroll' }, lookPanel, soundPanel));
   const body = el(doc, 'div', { class: 'ut-body' }, scroller, drawer);
 
@@ -1467,16 +1438,6 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     center(wr);
   }
 
-  /**
-   * A coluna do texto mudou de largura (a gaveta entrou ou saiu do lado dela, ou a janela trocou de larga
-   * para estreita com ela aberta) e o texto refluiu. Com a rolagem automática valendo, recentraliza como
-   * numa troca de fonte; com ela suspensa pela rolagem da pessoa, só traz a palavra de volta se ela saiu
-   * da faixa visível.
-   */
-  function afterColumnReflow(): void {
-    scheduleScroll(Date.now() >= userScrollUntil, false);
-  }
-
   /** Quanto as ilhas cobrem da área de rolagem, de baixo para cima (medido; sem layout, a folga do CSS). */
   function coveredByIslands(cr: DOMRect): number {
     const dr = typeof dock.getBoundingClientRect === 'function' ? dock.getBoundingClientRect() : null;
@@ -1566,9 +1527,6 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     soundBtn.setAttribute('aria-expanded', String(tab !== null));
     lookBtn.classList.toggle('ut-tab-open', tab === 'look');
     soundBtn.classList.toggle('ut-tab-open', tab === 'sound');
-    // As pílulas e o × do cabeçalho só existem com o cartão aberto; a pílula da aba aberta acende.
-    headCtl.hidden = tab === null;
-    for (const t of DRAWER_TABS) headPills[t].classList.toggle('ut-tab-open', t === tab);
     if (opts.persist !== false && settings.drawer !== tab) {
       settings.drawer = tab;
       saveDrawer(tab); // só o campo da gaveta: o resto do que está salvo pode ser de outra aba do leitor
@@ -1601,9 +1559,9 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     }
   }
 
-  /** O cartão, ou os controles dele no cabeçalho (pílulas e ×). */
+  /** O cartão (com o × dentro). */
   function inDrawer(node: Node): boolean {
-    return drawer.contains(node) || headCtl.contains(node);
+    return drawer.contains(node);
   }
 
   /** Deslize curto (DRAWER_SLIDE_MS) da gaveta; null sem animação (prefers-reduced-motion, ou sem Web Animations). */
@@ -1626,10 +1584,9 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     drawer.hidden = false;
     root.classList.add('ut-drawer-open');
     if (slide) slideDrawer(true);
-    if (layout === 'wide') afterColumnReflow();
   }
 
-  /** Some depois do deslize: na janela larga, o texto só reflui (uma vez) quando a gaveta sai do lado dele. */
+  /** Some depois do deslize (o cartão está por cima: o texto não reflui). */
   function hideDrawer(): void {
     const anim = slideDrawer(false);
     const done = (): void => {
@@ -1637,7 +1594,6 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       drawer.hidden = true;
       anim?.cancel(); // já escondida: solta o último quadro do fill, para a próxima abertura partir do zero
       root.classList.remove('ut-drawer-open');
-      if (layout === 'wide') afterColumnReflow();
     };
     if (!anim) return done();
     drawerAnim = anim;
@@ -1645,21 +1601,6 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       if (drawerAnim === anim && !destroyed) done();
     };
   }
-
-  /** Larga ou estreita, pela largura da tela do leitor (classes ut-wide / ut-narrow na raiz). */
-  function measureLayout(): DrawerLayout {
-    if (destroyed) return layout;
-    const r = typeof root.getBoundingClientRect === 'function' ? root.getBoundingClientRect() : null;
-    const next = drawerLayout(r && r.width > 0 ? r.width : (win.innerWidth || 0));
-    const changed = next !== layout;
-    layout = next;
-    root.classList.toggle('ut-wide', next === 'wide');
-    root.classList.toggle('ut-narrow', next === 'narrow');
-    // Aberta, a gaveta passa de ao lado para por cima (ou o contrário): a coluna muda de largura.
-    if (changed && drawerTab !== null) afterColumnReflow();
-    return next;
-  }
-  const onResize = (): void => void measureLayout();
 
   /** Botão do som: fechada ou na Aparência, abre (ou troca) para a aba Som; já na Som, fecha. */
   const onSoundBtn = (e: Event): void =>
@@ -1751,11 +1692,6 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   soundBtn.addEventListener('click', onSoundBtn);
   for (const t of DRAWER_TABS) {
     tabBtns[t].addEventListener('click', () => setDrawer(t));
-    // Pílula do cabeçalho: troca a aba (a aberta não fecha: quem fecha é o ×). Só o mouse chega nela, e o
-    // foco vai ao cartão, nunca fica na pílula escondida da árvore de acessibilidade.
-    headPills[t].addEventListener('click', (e) => setDrawer(t, { by: openedBy(e) }));
-    // Sem isso o mousedown focaria a pílula (aria-hidden) até o clique levar o foco ao cartão.
-    headPills[t].addEventListener('mousedown', (e) => e.preventDefault());
   }
   tablist.addEventListener('keydown', onTabKey);
   closeBtn.addEventListener('click', () => setDrawer(null));
@@ -1818,7 +1754,6 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   });
 
   win.addEventListener('keydown', onKeyDown, true);
-  win.addEventListener('resize', onResize);
   win.addEventListener('pagehide', onPageHide);
   doc.addEventListener('visibilitychange', onVisibility);
 
@@ -1836,7 +1771,6 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       if (jumpTimer !== null) clearTimeout(jumpTimer);
       jumpTimer = null;
       win.removeEventListener('keydown', onKeyDown, true);
-      win.removeEventListener('resize', onResize);
       win.removeEventListener('pagehide', onPageHide);
       drawerAnim?.cancel();
       drawerAnim = null;
@@ -1891,8 +1825,8 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   onMusicState(musicState, true); // desenha a seção e, se já veio "fechada", arma o tempo dela
   renderSounds();
   host.appendChild(root);
-  // A gaveta volta como estava, só na janela larga (na estreita ela cobriria o texto logo ao abrir).
-  if (measureLayout() === 'wide' && settings.drawer !== null) setDrawer(settings.drawer, { focus: false, persist: false, slide: false });
+  // O cartão volta como estava, em qualquer largura (ele fica por cima da página).
+  if (settings.drawer !== null) setDrawer(settings.drawer, { focus: false, persist: false, slide: false });
   showWord(startAt);
   updateProgress();
   updatePlay(false);

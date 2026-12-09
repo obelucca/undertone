@@ -25,8 +25,9 @@ carregada, ignore-a neste repositório e siga estas.
 - Interface: o texto segue a opção B ("Foco total") do canvas
   (https://claude.ai/artifact/D7xnRS22pq9M97fa8usL3q); o controlador é a **ilha partida (opção C)**; os
   ajustes são o **cartão preto flutuante da prancha "P1 · Cartão flutuante à direita"** (09/12/2026; antes, a
-  gaveta "Coluna e gaveta" da M2 e, da F7 até ela, o painel P2 que subia das ilhas), com os temas em tile
-  quadrado sem círculo; o popup segue as ilhas pretas.
+  gaveta "Coluna e gaveta" da M2 e, da F7 até ela, o painel P2 que subia das ilhas), sempre por cima da
+  página (não empurra o texto nem as ilhas), sem pílulas no cabeçalho, com o × dentro do cartão e os temas em
+  tile quadrado sem círculo; o popup segue as ilhas pretas.
   Medidas, cores e textos da spec.
 - Acessível: `<button>` de verdade, `aria-label` em botão só com ícone, `aria-pressed`/`role="switch"`
   nos alternadores, contraste 4,5:1 no texto pequeno.

@@ -3,9 +3,9 @@ import { after, before, describe, test, type TestContext } from 'node:test';
 import { parseHTML } from 'linkedom';
 import { Ambience } from './ambience.ts';
 import {
-  COMPACT_DELAY_MS, JUMP_MESSAGE_MS, NO_VOICE_NOTICE, VOICE_UNSUPPORTED_HINT, POINTER_NEAR_PX, SOUND_NOTE, DRAWER_GAP_PX, DRAWER_MIN_TEXT_PX, DRAWER_RESERVED_PX, DRAWER_SLIDE_MS, DRAWER_WIDE_MIN_PX, DRAWER_WIDTH_PX, canCompact, createHighlighter, formatRate,
+  COMPACT_DELAY_MS, JUMP_MESSAGE_MS, NO_VOICE_NOTICE, VOICE_UNSUPPORTED_HINT, POINTER_NEAR_PX, SOUND_NOTE, DRAWER_GAP_PX, DRAWER_SLIDE_MS, DRAWER_WIDTH_PX, canCompact, createHighlighter, formatRate,
   fractionToWord, isPointerNear, islandProgress, jumpMessage, keyAction, metaMinutes, minutesLeft, mountReader, nearestRate,
-  paragraphStarts, progressButtonLabel, progressLabel, soundShort, soundSummary, statusText, drawerLayout, wordFraction,
+  paragraphStarts, progressButtonLabel, progressLabel, soundShort, soundSummary, statusText, wordFraction,
   wordInView, wordText, type KeyTarget,
   BROWSER_VOICES_GROUP, LOCAL_VOICES_GROUP, RETRY_LABEL, SOUND_NOTE_NEURAL, VOICE_LOADING_HINT, parseVoiceValue, soundNote,
   voiceHint, voiceValue, WAIT_NOTICE_MS, type ReaderNarrator,
@@ -178,24 +178,9 @@ describe('ilhas: textos e regras puras', () => {
     assert.equal(wordInView(0, 10, 0, 0), false);
   });
 
-  test('cartão ao lado do texto enquanto sobram 480 px de texto: a partir de 936 px (392 reservados); por cima abaixo e sem medida', () => {
-    // P1: 360 de cartão, solto 16 px da borda e 16 px do texto
+  test('cartão de ajustes: 360 px, 16 px da borda; sempre por cima (sem corte larga/estreita); deslize curto', () => {
     assert.equal(DRAWER_WIDTH_PX, 360);
     assert.equal(DRAWER_GAP_PX, 16);
-    assert.equal(DRAWER_RESERVED_PX, 392);
-    // reservado + texto mínimo + as margens da área do texto (32 + 32)
-    assert.equal(DRAWER_WIDE_MIN_PX, DRAWER_RESERVED_PX + DRAWER_MIN_TEXT_PX + 64);
-    assert.equal(DRAWER_WIDE_MIN_PX, 936);
-    assert.equal(drawerLayout(1920), 'wide');
-    assert.equal(drawerLayout(1366), 'wide');
-    assert.equal(drawerLayout(1280), 'wide', 'a janela da prancha');
-    assert.equal(drawerLayout(1000), 'wide', '1000 px: ao lado, com a coluna mais estreita');
-    assert.equal(drawerLayout(936), 'wide');
-    assert.equal(drawerLayout(935), 'narrow');
-    assert.equal(drawerLayout(900), 'narrow', '900 px: era ao lado com a gaveta de 340 (M2); agora por cima');
-    assert.equal(drawerLayout(760), 'narrow');
-    assert.equal(drawerLayout(0), 'narrow', 'sem layout (largura desconhecida)');
-    assert.equal(drawerLayout(Number.NaN), 'narrow');
     assert.ok(DRAWER_SLIDE_MS <= 200, 'deslize curto');
   });
 
@@ -482,8 +467,7 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     assert.equal(root.style.getPropertyValue('--size'), '22px');
 
     // cabeçalho: marca e título; as pílulas e o × só aparecem com o cartão de ajustes aberto
-    assert.equal((root.querySelector('.ut-head-ctl') as HTMLElement).hidden, true, 'cartão fechado: cabeçalho sem botões à vista');
-    assert.equal([...root.querySelectorAll('.ut-header button')].filter((b) => !b.closest('.ut-head-ctl')).length, 0, 'fora deles, nenhum botão');
+    assert.equal(root.querySelectorAll('.ut-header button').length, 0, 'cabeçalho sem botões: nem pílulas nem ×');
     assert.equal(root.querySelector('.ut-doc-title')?.textContent, 'Why your mind wanders');
 
     // texto: título marcado, primeira palavra atual
@@ -1299,13 +1283,19 @@ describe('gaveta de ajustes no linkedom', () => {
     assert.equal(body.lastElementChild, drawer, 'à direita do texto');
     assert.equal(q('.ut-dock .ut-drawer'), null, 'fora das ilhas');
     assert.equal(drawer.querySelectorAll('h2').length, 0, 'sem títulos: as abas dizem onde se está');
-    assert.equal(q('#ut-drawer .ut-drawer-close'), null, 'o × saiu do cartão: mora no cabeçalho');
+    assert.equal(root.querySelectorAll('.ut-header button').length, 0, 'o cabeçalho segue sem botões: sem pílulas');
 
     const head = q('.ut-drawer-head');
-    assert.equal(drawer.firstElementChild, head, 'o segmentado das abas no topo');
+    assert.equal(drawer.firstElementChild, head, 'o segmentado das abas e o × no topo');
     const tablist = q('[role=tablist]');
     assert.equal(head.firstElementChild, tablist);
-    assert.equal(head.children.length, 1);
+    const close = q('.ut-drawer-close');
+    assert.equal(head.lastElementChild, close, 'o × na linha do segmentado, à direita dele');
+    assert.equal(head.children.length, 2);
+    assert.equal(close.tagName, 'BUTTON');
+    assert.equal(close.getAttribute('aria-label'), 'Fechar ajustes');
+    assert.ok(close.querySelector('.ut-ico svg'), 'o × é um ícone');
+    assert.equal(tablist.contains(close), false, 'fora da lista de abas');
     // Os painéis rolam por dentro, abaixo das abas, que ficam fixas.
     const scroll = q('.ut-drawer-scroll');
     assert.equal(scroll.parentElement, drawer);
@@ -1430,81 +1420,7 @@ describe('gaveta de ajustes no linkedom', () => {
     done();
   });
 
-  test('cabeçalho (P1): as pílulas "Aparência" e "Som" e o × só aparecem com o cartão aberto; a da aba aberta acende', async () => {
-    const { root, q, done } = await mountTab();
-    const ctl = q('.ut-head-ctl');
-    const header = q('.ut-header');
-    assert.equal(ctl.parentElement, header, 'no cabeçalho, depois do título');
-    assert.equal(ctl.previousElementSibling, q('.ut-doc-title'));
-    const pills = [...ctl.querySelectorAll('.ut-head-pill')] as HTMLElement[];
-    assert.deepEqual(pills.map((p) => p.textContent), ['Aparência', 'Som']);
-    const close = q('.ut-drawer-close');
-    assert.equal(close.parentElement, ctl, 'o × mora no cabeçalho');
-    assert.equal(close.tagName, 'BUTTON');
-    assert.equal(close.getAttribute('aria-label'), 'Fechar ajustes');
-    assert.equal(close.getAttribute('aria-controls'), 'ut-drawer');
-    assert.ok(close.querySelector('.ut-ico svg'), 'o × é um ícone');
-    // As pílulas repetem as abas do cartão para o mouse: fora do Tab e escondidas do leitor de tela (o "Aa" já
-    // se chama "Aparência"); o × não, é o único.
-    const pillBox = q('.ut-head-pills');
-    assert.equal(pillBox.getAttribute('aria-hidden'), 'true');
-    for (const p of pills) {
-      assert.equal(p.tagName, 'BUTTON');
-      assert.equal(p.getAttribute('tabindex'), '-1');
-      assert.equal(p.hasAttribute('role'), false, 'não é uma segunda lista de abas');
-    }
-    assert.equal(close.closest('[aria-hidden]'), null);
-    assert.equal(close.hasAttribute('tabindex'), false, 'o × está no Tab');
-
-    const lit = () => pills.map((p) => p.classList.contains('ut-tab-open'));
-    assert.equal(ctl.hidden, true, 'fechado: nada no cabeçalho');
-    click(q('.ut-lookbtn'));
-    assert.equal(ctl.hidden, false);
-    assert.deepEqual(lit(), [true, false]);
-    click(q('.ut-soundbtn'));
-    assert.equal(ctl.hidden, false);
-    assert.deepEqual(lit(), [false, true]);
-    keydown('Escape');
-    assert.equal(ctl.hidden, true, 'fechado pelo Esc: some');
-    assert.deepEqual(lit(), [false, false]);
-    assert.equal(root.querySelectorAll('.ut-header [role=tab]').length, 0);
-    done();
-  });
-
-  test('pílula do cabeçalho troca a aba (a aberta não fecha) e leva o foco ao cartão, nunca à pílula escondida', async () => {
-    const f = trackFocus();
-    try {
-      const { q, done } = await mountTab();
-      const drawer = q('#ut-drawer');
-      const [lookPill, soundPill] = [...q('.ut-head-ctl').querySelectorAll('.ut-head-pill')] as HTMLElement[];
-      const lookBtn = q('.ut-lookbtn');
-      mouseClick(lookBtn);
-      mouseClick(soundPill);
-      assert.equal(selectedTab(q), 'ut-sound-title');
-      assert.equal(q('#ut-panel-sound').hidden, false);
-      assert.equal(q('#ut-panel-look').hidden, true);
-      assert.ok(q('.ut-soundbtn').classList.contains('ut-tab-open'), 'o botão da ilha acompanha');
-      assert.equal(lookBtn.classList.contains('ut-tab-open'), false);
-      assert.equal(f.get(), drawer, 'o foco vai ao cartão (o Espaço segue da leitura)');
-      mouseClick(soundPill);
-      assert.equal(drawer.hidden, false, 'a pílula da aba aberta não fecha: quem fecha é o ×');
-      assert.equal(f.get(), drawer);
-      mouseClick(lookPill);
-      assert.equal(selectedTab(q), 'ut-look-title');
-      await flushPending();
-      assert.equal((saved.get('settings') as { drawer?: unknown }).drawer, 'look', 'a aba trocada pela pílula também se guarda');
-      // Quem abriu segue sendo o "Aa": fechar com o foco dentro devolve a ele.
-      keydown('Escape');
-      assert.equal(f.get(), lookBtn);
-      done();
-      await flushPending();
-      saved.delete('settings');
-    } finally {
-      f.restore();
-    }
-  });
-
-  test('pílula do cabeçalho: o mousedown não a foca (aria-hidden); o foco ao abrir pelo mouse não rola a raiz', async () => {
+  test('foco ao abrir pelo mouse não rola a raiz (o deslize começa 24 px à direita); pelo teclado vai à aba', async () => {
     const calls: unknown[] = [];
     const undo = spyOn(dom.HTMLElement.prototype as unknown as { focus(o?: FocusOptions): void }, 'focus', (_o, self, args) => {
       calls.push([(self as Element).id || (self as Element).className, args[0]]);
@@ -1515,14 +1431,6 @@ describe('gaveta de ajustes no linkedom', () => {
       assert.deepEqual(calls.at(-1), ['ut-drawer', { preventScroll: true }], 'pelo mouse: o cartão, sem rolar');
       keyClick(q('.ut-soundbtn'));
       assert.deepEqual(calls.at(-1), ['ut-sound-title', undefined], 'pelo teclado: a aba, como sempre');
-      for (const pill of q('.ut-head-ctl').querySelectorAll('.ut-head-pill')) {
-        const down = new dom.window.Event('mousedown', { bubbles: true, cancelable: true });
-        pill.dispatchEvent(down);
-        assert.equal(down.defaultPrevented, true, (pill as HTMLElement).dataset.tab);
-      }
-      const down = new dom.window.Event('mousedown', { bubbles: true, cancelable: true });
-      q('.ut-drawer-close').dispatchEvent(down);
-      assert.equal(down.defaultPrevented, false, 'o × foca normalmente: ele está na árvore de acessibilidade');
       done();
       await flushPending();
       saved.delete('settings');
@@ -1531,7 +1439,7 @@ describe('gaveta de ajustes no linkedom', () => {
     }
   });
 
-  test('× do cabeçalho: fecha e devolve o foco a quem abriu, pelo mouse e pelo teclado; Espaço e setas nele não são da leitura', async () => {
+  test('× do cartão: fecha e devolve o foco a quem abriu, pelo mouse e pelo teclado; Espaço e setas nele não são da leitura', async () => {
     const f = trackFocus();
     try {
       const { root, q, done } = await mountTab();
@@ -1539,16 +1447,15 @@ describe('gaveta de ajustes no linkedom', () => {
       const soundBtn = q('.ut-soundbtn');
       keyClick(soundBtn);
       assert.equal(f.get(), q('#ut-sound-title'));
-      // O × está no cabeçalho: na ordem de Tab ele vem antes da área do texto (e das abas do cartão).
+      // O × vem logo depois das abas na ordem de Tab (na linha do segmentado), antes dos painéis.
       const order = [...root.querySelectorAll('button, [tabindex], main')];
-      assert.ok(order.indexOf(close) < order.indexOf(q('.ut-scroll')), 'o × antes da área do texto');
-      assert.ok(order.indexOf(close) < order.indexOf(q('#ut-sound-title')), 'e antes das abas');
-      f.set(close); // o foco chega nele pelo Tab (a partir do cabeçalho)
+      assert.ok(order.indexOf(close) > order.indexOf(q('#ut-sound-title')), 'depois das abas');
+      assert.ok(order.indexOf(close) < order.indexOf(q('.ut-theme')), 'antes dos controles dos painéis');
+      f.set(close); // Tab a partir da aba
       assert.equal(keydown(' ', { target: close }).defaultPrevented, false, 'Espaço no × é do botão');
       assert.equal(keydown('ArrowLeft', { target: close }).defaultPrevented, false, 'a seta no × não volta a palavra');
       keyClick(close);
       assert.equal(q('#ut-drawer').hidden, true);
-      assert.equal(q('.ut-head-ctl').hidden, true);
       assert.equal(f.get(), soundBtn, 'o foco volta ao botão do som');
       assert.equal(soundBtn.getAttribute('aria-expanded'), 'false');
 
@@ -1850,7 +1757,7 @@ describe('gaveta de ajustes no linkedom', () => {
     saved.delete('settings');
   });
 
-  test('reabrir o leitor: em janela larga a gaveta volta como estava, sem puxar o foco nem gravar; na estreita, fechada', async () => {
+  test('reabrir o leitor: a gaveta volta como estava em qualquer largura, sem puxar o foco nem gravar', async () => {
     const f = trackFocus();
     try {
       const wide = await mountTab({ width: 1366, settings: { drawer: 'sound', theme: 'noite' } });
@@ -1866,13 +1773,15 @@ describe('gaveta de ajustes no linkedom', () => {
       assert.equal(f.get(), wide.q('.ut-soundbtn'));
       wide.done();
 
-      const narrow = await mountTab({ width: 760, settings: { drawer: 'look' } });
-      assert.equal(narrow.q('#ut-drawer').hidden, true, 'estreita: começa fechada');
-      assert.equal(narrow.q('.ut-lookbtn').getAttribute('aria-expanded'), 'false');
-      assert.equal(narrow.root.classList.contains('ut-drawer-open'), false);
-      narrow.done();
-      await flushPending();
-      assert.equal((saved.get('settings') as { drawer: unknown }).drawer, 'look', 'começar fechada não apaga a preferência');
+      // O cartão fica por cima da página: volta também em janela estreita e sem medida.
+      for (const width of [760, undefined]) {
+        const other = await mountTab({ width, settings: { drawer: 'look' } });
+        assert.equal(other.q('#ut-drawer').hidden, false, `largura ${width}: volta aberta`);
+        assert.equal(selectedTab(other.q), 'ut-look-title');
+        assert.equal(other.q('.ut-lookbtn').getAttribute('aria-expanded'), 'true');
+        other.done();
+        await flushPending();
+      }
 
       const restored = await mountTab({ width: 1366, settings: { drawer: 'look' } });
       await flushPending();
@@ -1885,93 +1794,30 @@ describe('gaveta de ajustes no linkedom', () => {
     }
   });
 
-  test('classe de layout: ut-wide a partir de 936 px e ut-narrow abaixo, acompanhando o resize da janela', async () => {
-    const { root, done } = await mountTab({ width: 1366 });
-    const classes = () => [root.classList.contains('ut-wide'), root.classList.contains('ut-narrow')];
-    const w = dom.window as unknown as { innerWidth?: number };
-    assert.deepEqual(classes(), [true, false]);
-    w.innerWidth = 1000;
-    dom.window.dispatchEvent(new dom.window.Event('resize'));
-    assert.deepEqual(classes(), [true, false], '1000 px: ainda ao lado');
-    w.innerWidth = DRAWER_WIDE_MIN_PX - 1;
-    dom.window.dispatchEvent(new dom.window.Event('resize'));
-    assert.deepEqual(classes(), [false, true], '935 px: por cima');
-    w.innerWidth = 760;
-    dom.window.dispatchEvent(new dom.window.Event('resize'));
-    assert.deepEqual(classes(), [false, true]);
-    w.innerWidth = DRAWER_WIDE_MIN_PX;
-    dom.window.dispatchEvent(new dom.window.Event('resize'));
-    assert.deepEqual(classes(), [true, false]);
-    done();
-    w.innerWidth = 500;
-    dom.window.dispatchEvent(new dom.window.Event('resize'));
-    assert.deepEqual(classes(), [true, false], 'depois do destroy, o resize não é mais nosso');
-    delete w.innerWidth;
-
-    const unknown = await mountTab();
-    assert.ok(unknown.root.classList.contains('ut-narrow'), 'sem medida: estreita');
-    unknown.done();
-  });
-
-  test('janela larga: abrir e fechar refluem a coluna e a leitura recentraliza; suspensa pela rolagem, só se a palavra saiu', async () => {
-    const { q, done } = await mountTab({ width: 1366 });
-    await frame(); // a rolagem da montagem passa antes dos falsos
-    const scroller = q('.ut-scroll') as HTMLElement & { scrollTo: (o: ScrollToOptions) => void };
-    const calls: ScrollToOptions[] = [];
-    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 744 });
-    Object.defineProperty(scroller, 'scrollTop', { configurable: true, value: 0, writable: true });
-    scroller.getBoundingClientRect = () => rect(56, 744);
-    scroller.scrollTo = (o: ScrollToOptions) => void calls.push(o);
-    q('.ut-dock').getBoundingClientRect = () => rect(712, 64);
-    // O título (bloco atual, 40 px) em 600 da janela; a palavra atual dentro da faixa visível.
-    q('.ut-title-block').getBoundingClientRect = () => rect(600, 40);
-    q('.ut-w.on').getBoundingClientRect = () => rect(300, 30, 100, 60);
-
-    keyClick(q('.ut-lookbtn'));
-    await frame();
-    // centraliza o bloco: (600 − 56) − (744 − 40) / 2 = 192
-    assert.deepEqual(calls, [{ top: 192, behavior: 'auto' }], 'abrir recentraliza');
-    calls.length = 0;
-    keydown('ArrowRight', { target: q('#ut-look-title') });
-    await frame();
-    assert.deepEqual(calls, [], 'trocar de aba não mexe na largura da coluna');
-    keydown('Escape');
-    await frame();
-    assert.equal(calls.length, 1, 'fechar também reflui e recentraliza');
-
-    // A pessoa rolou: a rolagem automática está suspensa. A palavra visível fica onde está.
-    calls.length = 0;
-    scroller.dispatchEvent(new dom.window.Event('wheel'));
-    keyClick(q('.ut-lookbtn'));
-    await frame();
-    assert.deepEqual(calls, [], 'palavra ainda visível: nada rola');
-    // Se o reflow a jogou para fora da faixa, ela volta.
-    q('.ut-w.on').getBoundingClientRect = () => rect(760, 30, 100, 60);
-    keydown('Escape');
-    await frame();
-    assert.equal(calls.length, 1, 'palavra fora da faixa: volta');
-    done();
-    await flushPending();
-    saved.delete('settings');
-  });
-
-  test('janela estreita: a gaveta abre por cima, sem reflow, e nada rola', async () => {
-    const { q, done } = await mountTab({ width: 760 });
-    await frame();
-    const scroller = q('.ut-scroll') as HTMLElement & { scrollTo: (o: ScrollToOptions) => void };
-    const calls: ScrollToOptions[] = [];
-    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 744 });
-    scroller.getBoundingClientRect = () => rect(56, 744);
-    scroller.scrollTo = (o: ScrollToOptions) => void calls.push(o);
-    q('.ut-title-block').getBoundingClientRect = () => rect(600, 40);
-    keyClick(q('.ut-lookbtn'));
-    await frame();
-    keydown('Escape');
-    await frame();
-    assert.deepEqual(calls, []);
-    done();
-    await flushPending();
-    saved.delete('settings');
+  test('sempre por cima: abrir e fechar não refluem a coluna nem rolam, em qualquer largura, e não há classe de layout', async () => {
+    for (const width of [1366, 760]) {
+      const { root, q, done } = await mountTab({ width });
+      await frame(); // a rolagem da montagem passa antes dos falsos
+      const scroller = q('.ut-scroll') as HTMLElement & { scrollTo: (o: ScrollToOptions) => void };
+      const calls: ScrollToOptions[] = [];
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 744 });
+      scroller.getBoundingClientRect = () => rect(56, 744);
+      scroller.scrollTo = (o: ScrollToOptions) => void calls.push(o);
+      q('.ut-title-block').getBoundingClientRect = () => rect(600, 40);
+      keyClick(q('.ut-lookbtn'));
+      await frame();
+      assert.equal(root.classList.contains('ut-wide') || root.classList.contains('ut-narrow'), false, 'sem classe de layout');
+      keydown('Escape');
+      await frame();
+      assert.deepEqual(calls, [], `${width} px: nada rola`);
+      const w = dom.window as unknown as { innerWidth?: number };
+      w.innerWidth = 500;
+      dom.window.dispatchEvent(new dom.window.Event('resize'));
+      assert.equal(root.classList.contains('ut-narrow'), false, 'o resize não mexe em nada do cartão');
+      done();
+      await flushPending();
+      saved.delete('settings');
+    }
   });
 
   test('deslize curto ao abrir e ao fechar; fechada, ela só some no fim dele; reabrir no meio cancela', async () => {
@@ -2069,8 +1915,8 @@ describe('CSS do cartão de ajustes (prancha P1)', () => {
   };
   const THEME_VAR = /var\(--(bg|text|muted|upcoming|line|chip|sentence|word|word-text|word-line|accent|surface)\)/;
 
-  test('preto em qualquer tema: nenhuma regra do cartão nem dos controles dele no cabeçalho lê variável do tema', () => {
-    const own = rules.filter((r) => /\.ut-drawer|\.ut-panel(?![\w-])|\.ut-head-/.test(r.sel) && !r.sel.includes('.ut-dock')
+  test('preto em qualquer tema: nenhuma regra do cartão lê variável do tema', () => {
+    const own = rules.filter((r) => /\.ut-drawer|\.ut-panel(?![\w-])/.test(r.sel) && !r.sel.includes('.ut-dock')
       && !r.sel.includes('.ut-scroll'));
     assert.ok(own.length > 40, `regras encontradas: ${own.length}`);
     for (const r of own) assert.doesNotMatch(r.body, THEME_VAR, r.sel);
@@ -2082,7 +1928,7 @@ describe('CSS do cartão de ajustes (prancha P1)', () => {
     assert.doesNotMatch('color:var(--isl-accent);background:var(--isl-line)', THEME_VAR);
   });
 
-  test('os tokens das ilhas moram na raiz: valem no cartão e no cabeçalho, fora da .ut-dock', () => {
+  test('os tokens das ilhas moram na raiz: valem no cartão, fora da .ut-dock', () => {
     const root = rule('.ut-root');
     for (const [k, val] of Object.entries(ISLAND_VARS)) assert.ok(root.includes(`${k}:${val};`), k);
     assert.equal(ISLAND_VARS['--isl-on'], '#2E3B5E', 'o escolhido da prancha');
@@ -2112,18 +1958,25 @@ describe('CSS do cartão de ajustes (prancha P1)', () => {
     assert.match(rule('.ut-drawer-scroll'), /margin:-6px -12px;padding:6px 12px/);
   });
 
-  test('larga: o texto e as ilhas perdem os 392 px do cartão e se centralizam no que sobra; ele não os cobre', () => {
-    assert.match(rule('.ut-root.ut-wide.ut-drawer-open .ut-scroll'), new RegExp(`margin-right:${DRAWER_RESERVED_PX}px`));
-    assert.match(rule('.ut-root.ut-wide.ut-drawer-open .ut-dock'), new RegExp(`right:${DRAWER_RESERVED_PX}px`));
-    assert.equal(DRAWER_RESERVED_PX, 16 + 360 + 16);
+  test('sempre por cima: nada reserva lugar para o cartão; a coluna e as ilhas ficam centralizadas na janela inteira', () => {
+    assert.doesNotMatch(css, /\.ut-wide|\.ut-narrow/, 'sem modo larga/estreita');
+    assert.doesNotMatch(css, /margin-right:392px|right:392px/);
+    for (const r of rules.filter((x) => x.sel.includes('.ut-drawer-open'))) {
+      assert.doesNotMatch(r.sel, /\.ut-(scroll|dock|text|isl)/, `${r.sel}: abrir o cartão não mexe no texto nem nas ilhas`);
+    }
+    assert.doesNotMatch(rule('.ut-dock'), /transition:right/, 'as ilhas não andam mais');
+    assert.equal(block(1135), '', 'o corte do rótulo do som com o cartão ao lado saiu');
+    assert.equal(block(1007), '', 'o corte das ilhas centralizadas com o cartão ao lado saiu');
   });
 
-  test('estreita: flutua por cima, no máximo a tela menos 32 px; as ilhas passam por cima dele', () => {
-    assert.match(rule('.ut-drawer'), /max-width:calc\(100% - 32px\)/);
+  test('largura no máximo a janela menos 32 px; altura até acima das ilhas, que ficam por cima dele (z)', () => {
+    assert.match(rule('.ut-drawer'), /max-width:calc\(100vw - 32px\)/);
+    // o cartão acaba 100 px acima da borda de baixo; a ilha do meio vai de 24 a 88 (16 a 80 abaixo de 700 px)
+    assert.match(rule('.ut-drawer'), /max-height:calc\(100% - 116px\)/);
+    assert.ok(24 + 64 < 100);
     const z = Number(/z-index:(\d+)/.exec(rule('.ut-drawer'))?.[1]);
     const dockZ = Number(/z-index:(\d+)/.exec(rule('.ut-dock'))?.[1]);
     assert.ok(dockZ > z, 'as ilhas, o aviso e os painéis delas ficam por cima do cartão');
-    assert.equal(rule('.ut-root.ut-narrow .ut-drawer'), '', 'mesma forma nas duas: só muda o que fica ao lado');
   });
 
   test('segmentado: pílula #1E1F24 (grade de 2, gap 4, padding 4, raio 20); aba de 32 px, raio 16; a selecionada clara', () => {
@@ -2136,15 +1989,12 @@ describe('CSS do cartão de ajustes (prancha P1)', () => {
     assert.equal(ISLAND_VARS['--isl-bg'], '#0A0A0C');
   });
 
-  test('cabeçalho: pílulas de 34 px (raio 17, padding 0 14, 13 px, anel --isl-line; a aberta com o anel do acento) e × de 34', () => {
-    has(rule('.ut-head-pill'), ['height:34px', 'border-radius:17px', 'padding:0 14px', 'font-size:13px', 'background:var(--isl-bg)',
-      'box-shadow:0 0 0 1px var(--isl-line)']);
-    assert.match(rule('.ut-head-pill.ut-tab-open'), /box-shadow:0 0 0 1px var\(--isl-accent\)/);
-    has(rule('.ut-drawer-close'), ['width:34px', 'height:34px', 'border-radius:17px', 'background:var(--isl-bg)']);
-    assert.match(rule('.ut-head-ctl'), /flex:none/, 'o título é quem encolhe primeiro (flex 1, reticências)');
-    // Estreito: as pílulas saem antes do título ficar curto demais; o × fica.
-    assert.match(block(639), /\.ut-head-pills\{display:none\}/);
-    assert.doesNotMatch(block(639), /ut-drawer-close/);
+  test('× no cartão: redondo de 32 px na linha do segmentado (à direita dele), no vocabulário das ilhas; cabeçalho sem pílulas', () => {
+    has(rule('.ut-drawer-close'), ['width:32px', 'height:32px', 'border-radius:16px', 'background:var(--isl-raised)',
+      'color:var(--isl-text)', 'box-shadow:inset 0 0 0 1px var(--isl-line)']);
+    has(rule('.ut-drawer-head'), ['display:flex', 'align-items:center', 'flex:none']);
+    assert.match(rule('.ut-drawer-head .ut-tabs'), /flex:1/, 'o segmentado ocupa o resto da linha');
+    assert.doesNotMatch(css, /\.ut-head-/, 'as pílulas do cabeçalho saíram');
     assert.doesNotMatch(rule('.ut-header'), /border-bottom/, 'sem fio embaixo do cabeçalho (desvio da prancha, ver a spec)');
   });
 
@@ -2199,29 +2049,14 @@ describe('CSS do cartão de ajustes (prancha P1)', () => {
     assert.doesNotMatch(READER_CSS, /\.ut-hbtn/);
   });
 
-  test('rótulo do botão do som: some abaixo de 744 px de coluna, também com o cartão ao lado (744 + 392 = 1136)', () => {
+  test('rótulo do botão do som: some abaixo de 744 px de coluna (a janela inteira: o cartão não reserva lugar)', () => {
     assert.match(block(743), /\.ut-soundbtn-text\{display:none\}/);
     // A conta do comentário: ilha da direita com o rótulo de referência (226) na coluna 1fr a partir de 700.
     const right = 8 + 8 + 50 + 4 + (14 + 14 + 6 + 64 + 14) + 4 + 40;
     assert.equal(right, 226);
     assert.equal((744 - 32 - 240 - 20) / 2, right, 'em 744 px a coluna 1fr cabe a ilha com o rótulo');
     assert.ok((743 - 32 - 240 - 20) / 2 < right);
-    assert.equal(744 + DRAWER_RESERVED_PX - 1, 1135);
-    assert.match(block(1135), /\.ut-root\.ut-wide\.ut-drawer-open \.ut-soundbtn-text\{display:none\}/);
-    assert.equal(block(1083), '', 'o corte da gaveta de 340 saiu');
-  });
-
-  test('cartão ao lado em 936 a 1007 px: as ilhas centralizam juntas, sem as linhas do progresso', () => {
-    const w = DRAWER_RESERVED_PX;
-    // A coluna 1fr ao lado do transporte (240) só cabe a ilha da direita sem rótulo (162) a partir de 1008 px.
-    assert.equal((1008 - w - 32 - 240 - 20) / 2, 162);
-    assert.ok((1007 - w - 32 - 240 - 20) / 2 < 162);
-    const b = block(1007);
-    assert.match(b, /\.ut-root\.ut-wide\.ut-drawer-open \.ut-dock\{grid-template-columns:auto auto auto;justify-content:center\}/);
-    assert.match(b, /\.ut-root\.ut-wide\.ut-drawer-open \.ut-isl-lines\{display:none\}/);
-    assert.equal(block(955), '', 'o corte da gaveta de 340 saiu');
-    // E o conjunto cabe na coluna mais estreita em que o cartão fica ao lado.
-    assert.ok(56 + 240 + 162 + 20 <= DRAWER_WIDE_MIN_PX - w - 32);
+    assert.doesNotMatch(css, /\.ut-drawer-open \.ut-soundbtn-text/);
   });
 
   test('sem as regras do cartão que subia das ilhas (P2) nem da gaveta de borda a borda (M2)', () => {
@@ -2240,10 +2075,10 @@ describe('CSS do cartão de ajustes (prancha P1)', () => {
     assert.match(narrow, /\.ut-drawer \.ut-theme\{height:56px\}/);
   });
 
-  test('prefers-reduced-motion: as ilhas não deslizam junto (o deslize do cartão é do app, e ele também não roda)', () => {
+  test('prefers-reduced-motion: as ilhas não têm transição de posição (o deslize do cartão é do app, e ele também não roda)', () => {
     const reduced = /@media \(prefers-reduced-motion:reduce\)\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
-    assert.match(reduced, /,\.ut-dock\{transition:none\}/);
-    assert.match(rule('.ut-dock'), /transition:right \.18s/);
+    assert.match(reduced, /\.ut-isl-wrap,\.ut-tbtn,\.ut-ring-big\{transition:none\}/);
+    assert.doesNotMatch(rule('.ut-dock'), /transition/, 'o cartão não empurra mais as ilhas');
   });
 });
 
