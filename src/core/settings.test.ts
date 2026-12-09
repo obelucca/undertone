@@ -45,7 +45,7 @@ describe('mergeSettings', () => {
     const s = mergeSettings(undefined);
     assert.deepEqual(s, {
       theme: 'sepia', font: 'literata', size: 22, lineHeight: 1.7, width: 720, focus: true, rate: 0.9,
-      voice: 'kitten-bella', browserVoiceURI: null, voiceVolume: 100, sound: null, soundVolume: 57,
+      voice: 'kitten-bella', browserVoiceURI: null, voiceVolume: 100, sound: null, soundVolume: 57, drawer: null,
     });
     assert.deepEqual(mergeSettings(null), s);
     assert.deepEqual(mergeSettings('lixo'), s);
@@ -201,6 +201,16 @@ describe('mergeSettings', () => {
     assert.equal(s.voiceVolume, 100);
     for (const k of ['voiceURI', 'layers', 'ambientVolume']) assert.equal(k in s, false, k);
     assert.deepEqual(mergeSettings(s), s);
+  });
+
+  test('gaveta: a aba salva volta; fechada, ausente ou lixo ficam fechadas', () => {
+    assert.equal(mergeSettings({ drawer: 'look' }).drawer, 'look');
+    assert.equal(mergeSettings({ drawer: 'sound' }).drawer, 'sound');
+    assert.equal(mergeSettings({ drawer: null }).drawer, null);
+    assert.equal(mergeSettings({ theme: 'noite' }).drawer, null, 'preferência de antes da gaveta: fechada');
+    for (const v of ['music', 'Look', '', 1, true, {}, ['look']]) assert.equal(mergeSettings({ drawer: v }).drawer, null, String(v));
+    const s = mergeSettings({ drawer: 'sound', theme: 'cinza' });
+    assert.deepEqual(mergeSettings(s), s, 'mesclar de novo não muda nada');
   });
 
   test('não compartilha objeto com os padrões', () => {

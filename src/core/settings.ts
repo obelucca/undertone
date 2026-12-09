@@ -2,7 +2,7 @@
 // O storage se lê na chamada (nunca no import); os testes trocam por um falso com setStorage().
 import { SOUNDS, soundVolumeForGain } from './sounds.ts';
 import { FONT_IDS, THEME_IDS } from './themes.ts';
-import type { FontId, Settings, SoundId, ThemeId, VoiceChoice } from './types.ts';
+import type { DrawerTab, FontId, Settings, SoundId, ThemeId, VoiceChoice } from './types.ts';
 
 export const RATES: readonly number[] = [0.7, 0.8, 0.9, 1, 1.2];
 
@@ -49,6 +49,7 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   voiceVolume: DEFAULT_VOICE_VOLUME,
   sound: null,
   soundVolume: DEFAULT_SOUND_VOLUME,
+  drawer: null,
 }) as Settings;
 
 /** A velocidade de RATES mais próxima (empate: a menor). Valor não finito → padrão. */
@@ -60,6 +61,7 @@ export function nearestRate(rate: number): number {
 }
 
 export const VOICE_CHOICES: readonly VoiceChoice[] = ['kitten-bella', 'piper-kristin', 'browser'];
+export const DRAWER_TABS: readonly DrawerTab[] = ['look', 'sound'];
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -114,6 +116,8 @@ function mergeSound(s: Record<string, unknown>): { sound: SoundId | null; soundV
  * escolhida até a v0.1) passa para o Kitten, e o `voiceURI` vira `browserVoiceURI`, a reserva lembrada.
  * `browserVoiceURI` salvo tem precedência sobre o `voiceURI` velho. A chave `voiceURI` não sai daqui, então
  * some na próxima gravação.
+ *
+ * Gaveta: `drawer` é 'look', 'sound' ou null (fechada); qualquer outra coisa, ou nada salvo, é fechada.
  */
 export function mergeSettings(saved: unknown): Settings {
   const d = DEFAULT_SETTINGS;
@@ -130,6 +134,7 @@ export function mergeSettings(saved: unknown): Settings {
     browserVoiceURI: uri(s.browserVoiceURI) ?? uri(s.voiceURI) ?? d.browserVoiceURI,
     voiceVolume: Math.round(num(s.voiceVolume, d.voiceVolume, 0, 100)),
     ...mergeSound(s),
+    drawer: DRAWER_TABS.includes(s.drawer as DrawerTab) ? (s.drawer as DrawerTab) : d.drawer,
   };
 }
 

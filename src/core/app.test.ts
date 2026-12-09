@@ -3,9 +3,9 @@ import { after, before, describe, test, type TestContext } from 'node:test';
 import { parseHTML } from 'linkedom';
 import { Ambience } from './ambience.ts';
 import {
-  COMPACT_DELAY_MS, JUMP_MESSAGE_MS, NO_VOICE_NOTICE, VOICE_UNSUPPORTED_HINT, POINTER_NEAR_PX, SOUND_NOTE, areaAbove, canCompact, createHighlighter, formatRate,
+  COMPACT_DELAY_MS, JUMP_MESSAGE_MS, NO_VOICE_NOTICE, VOICE_UNSUPPORTED_HINT, POINTER_NEAR_PX, SOUND_NOTE, DRAWER_SLIDE_MS, DRAWER_WIDE_MIN_PX, canCompact, createHighlighter, formatRate,
   fractionToWord, isPointerNear, islandProgress, jumpMessage, keyAction, metaMinutes, minutesLeft, mountReader, nearestRate,
-  paragraphStarts, progressButtonLabel, progressLabel, soundShort, soundSummary, statusText, coveredBottom, wordFraction,
+  paragraphStarts, progressButtonLabel, progressLabel, soundShort, soundSummary, statusText, drawerLayout, wordFraction,
   wordInView, wordText, type KeyTarget,
   BROWSER_VOICES_GROUP, LOCAL_VOICES_GROUP, RETRY_LABEL, SOUND_NOTE_NEURAL, VOICE_LOADING_HINT, parseVoiceValue, soundNote,
   voiceHint, voiceValue, WAIT_NOTICE_MS, type ReaderNarrator,
@@ -175,20 +175,16 @@ describe('ilhas: textos e regras puras', () => {
     assert.equal(wordInView(0, 10, 0, 0), false);
   });
 
-  test('painel de ajustes aberto: a palavra centraliza na área acima dele', () => {
-    assert.equal(areaAbove(600, null), 600, 'fechado: a altura toda');
-    assert.equal(areaAbove(600, 250), 250, 'aberto: só o que sobra acima do cartão');
-    assert.equal(areaAbove(600, 0), 600, 'cartão que tomaria tudo não conta');
-    assert.equal(areaAbove(600, -20), 600);
-    assert.equal(areaAbove(600, 700), 600, 'abaixo da área: nada coberto');
-    assert.equal(areaAbove(600, Number.NaN), 600);
-  });
-
-  test('painel aberto: a faixa desconta uma linha embaixo, para recentralizar antes de a palavra entrar atrás dele', () => {
-    assert.equal(coveredBottom(100, 744, 744, 51), 100, 'fechado: só as ilhas, sem a linha');
-    assert.equal(coveredBottom(100, 744, 332, 51), 744 - 332 + 51, 'aberto: tudo abaixo da área e mais uma linha');
-    assert.equal(coveredBottom(500, 744, 600, 10), 500, 'as ilhas cobrindo mais valem');
-    assert.equal(coveredBottom(100, 744, 332, -5), 744 - 332, 'linha negativa não conta');
+  test('gaveta larga (ao lado do texto) a partir de 1000 px; estreita (por cima) abaixo e sem medida', () => {
+    assert.equal(DRAWER_WIDE_MIN_PX, 1000);
+    assert.equal(drawerLayout(1920), 'wide');
+    assert.equal(drawerLayout(1366), 'wide');
+    assert.equal(drawerLayout(1000), 'wide');
+    assert.equal(drawerLayout(999), 'narrow');
+    assert.equal(drawerLayout(900), 'narrow');
+    assert.equal(drawerLayout(0), 'narrow', 'sem layout (largura desconhecida)');
+    assert.equal(drawerLayout(Number.NaN), 'narrow');
+    assert.ok(DRAWER_SLIDE_MS <= 200, 'deslize curto');
   });
 
   test('nome do botão do progresso começa pelo texto visível (Label in Name)', () => {
@@ -245,7 +241,7 @@ describe('tecla → ação', () => {
     assert.equal(keyAction(k('ArrowRight'), { tag: 'DIV', role: 'slider' }), 'forwardWord');
   });
 
-  test('aba do painel ([role=tab]): as setas são da lista de abas e a palavra não anda', () => {
+  test('aba da gaveta ([role=tab]): as setas são da lista de abas e a palavra não anda', () => {
     const tab: KeyTarget = { tag: 'BUTTON', role: 'tab' };
     assert.equal(keyAction(k('ArrowLeft'), tab), null);
     assert.equal(keyAction(k('ArrowRight'), tab), null);
@@ -254,13 +250,13 @@ describe('tecla → ação', () => {
     assert.equal(keyAction(k('Escape'), tab), 'escape');
   });
 
-  test('controle dentro do painel de ajustes: as setas não saltam palavra; o próprio painel não conta', () => {
+  test('controle dentro da gaveta de ajustes: as setas não saltam palavra; a própria gaveta não conta', () => {
     for (const t of [{ tag: 'BUTTON', inPanel: true }, { tag: 'BUTTON', role: 'switch', inPanel: true }]) {
       assert.equal(keyAction(k('ArrowRight'), t), null, JSON.stringify(t));
       assert.equal(keyAction(k('ArrowLeft', { shiftKey: true }), t), null, JSON.stringify(t));
       assert.equal(keyAction(k('Escape'), t), 'escape');
     }
-    assert.equal(keyAction(k('ArrowRight'), { tag: 'ASIDE', inPanel: false }), 'forwardWord', 'foco no aside (mouse): salta');
+    assert.equal(keyAction(k('ArrowRight'), { tag: 'ASIDE', inPanel: false }), 'forwardWord', 'foco no aside (clique no fundo): salta');
     assert.equal(keyAction(k(' '), { tag: 'ASIDE', inPanel: false }), 'toggle', 'e o Espaço pausa');
   });
 
@@ -511,7 +507,7 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     assert.deepEqual([...root.querySelectorAll('.ut-isl-right button')].map((b) => b.className), ['ut-ratebtn', 'ut-soundbtn', 'ut-lookbtn'],
       'ilha da direita: velocidade, som e "Aa"');
 
-    // painel de ajustes: "Aa" abre na Aparência, o som troca para a aba Som, Esc fecha
+    // gaveta de ajustes: "Aa" abre na Aparência, o som troca para a aba Som, Esc fecha
     const drawer = root.querySelector('.ut-drawer') as HTMLElement;
     const lookBtn = root.querySelector('.ut-lookbtn') as HTMLElement;
     const soundBtn = root.querySelector('.ut-soundbtn') as HTMLElement;
@@ -521,7 +517,7 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     assert.equal(lookBtn.getAttribute('aria-expanded'), 'true');
     assert.equal((root.querySelector('[aria-labelledby=ut-look-title]') as HTMLElement).hidden, false);
     click(soundBtn);
-    assert.equal(lookBtn.getAttribute('aria-expanded'), 'true', '"Aa" fica aceso em qualquer aba');
+    assert.equal(lookBtn.getAttribute('aria-expanded'), 'false', 'na aba Som, o "Aa" troca de aba em vez de fechar');
     assert.equal(soundBtn.getAttribute('aria-expanded'), 'true');
     assert.equal((root.querySelector('[aria-labelledby=ut-sound-title]') as HTMLElement).hidden, false);
     assert.ok(root.classList.contains('ut-drawer-open'));
@@ -820,20 +816,20 @@ describe('ilhas no linkedom', () => {
     assert.equal(openers.rate.getAttribute('aria-expanded'), 'false');
     assert.equal(keydown('Escape').defaultPrevented, false, 'sem painel aberto, o Esc não é nosso');
 
-    // Um aberto por vez também com o painel de ajustes: abrir um painel de ilha fecha o de ajustes, e o
-    // Esc fecha primeiro o de ilha.
+    // A gaveta de ajustes mora ao lado das ilhas: um painel de ilha abre com ela aberta, sem fechá-la, e o
+    // Esc fecha primeiro o de ilha, depois a gaveta.
     const drawer = q('.ut-drawer');
     click(q('.ut-lookbtn'));
     assert.equal(drawer.hidden, false);
     click(openers.rate);
     assert.deepEqual(open(), ['rate']);
-    assert.equal(drawer.hidden, true, 'abrir a velocidade fecha o painel de ajustes');
-    assert.equal(q('.ut-lookbtn').getAttribute('aria-expanded'), 'false');
+    assert.equal(drawer.hidden, false, 'abrir a velocidade não fecha a gaveta');
+    assert.equal(q('.ut-lookbtn').getAttribute('aria-expanded'), 'true');
     keydown('Escape');
     assert.deepEqual(open(), []);
-    click(q('.ut-lookbtn'));
+    assert.equal(drawer.hidden, false, 'o primeiro Esc é do painel da ilha');
     keydown('Escape');
-    assert.equal(drawer.hidden, true, 'Esc com só o de ajustes aberto fecha ele');
+    assert.equal(drawer.hidden, true, 'o segundo fecha a gaveta');
 
     // Clique fora fecha; clique dentro do painel não.
     click(openers.progress);
@@ -1225,17 +1221,29 @@ describe('ilhas no linkedom', () => {
 
 // ---------------------------------------------------------------- painel de ajustes (prancha P2)
 
-describe('painel de ajustes (P2) no linkedom', () => {
-  async function mountTab() {
+describe('gaveta de ajustes no linkedom', () => {
+  /** Monta com `width` como largura da janela (sem ela, sem medida: estreita) e `settings` já salvas. */
+  async function mountTab(opts: { width?: number; settings?: Record<string, unknown> } = {}) {
     await flushPending();
     saved.delete('positions');
     saved.delete('settings');
+    if (opts.settings) saved.set('settings', opts.settings);
+    const w = dom.window as unknown as { innerWidth?: number };
+    if (opts.width === undefined) delete w.innerWidth;
+    else w.innerWidth = opts.width;
     const host = dom.document.createElement('div');
     dom.document.body.appendChild(host);
     const h = await mountReader(host, article(['One two three four.', 'Five six seven.']));
     const root = host.querySelector('.ut-root') as HTMLElement;
     const q = <T extends Element = HTMLElement>(sel: string) => root.querySelector(sel) as unknown as T;
-    return { host, root, q, done: () => (h.destroy(), host.remove()) };
+    return {
+      host, root, q, h,
+      done: () => {
+        h.destroy();
+        host.remove();
+        delete w.innerWidth;
+      },
+    };
   }
   /** Foco espionado: linkedom não acompanha o foco, então o document devolve o que o espião registrou. */
   function trackFocus() {
@@ -1253,8 +1261,12 @@ describe('painel de ajustes (P2) no linkedom', () => {
       },
     };
   }
+  const frame = () => new Promise((r) => setTimeout(r, 40)); // raf de reserva: setTimeout de 16 ms
+  const rect = (top: number, height: number, left = 0, width = 800) =>
+    ({ top, bottom: top + height, height, left, right: left + width, width, x: left, y: top, toJSON() {} }) as DOMRect;
+  const selectedTab = (q: (sel: string) => HTMLElement) => q('[role=tab][aria-selected="true"]').id;
 
-  test('"Aa" na ilha da direita; o painel mora dentro da .ut-dock, com abas e painéis de aba', async () => {
+  test('"Aa" e o som na ilha da direita; a gaveta é um aside à direita do texto, com abas, × e painéis de aba', async () => {
     const { root, q, done } = await mountTab();
     const lookBtn = q('.ut-lookbtn');
     assert.equal(lookBtn.tagName, 'BUTTON');
@@ -1265,23 +1277,36 @@ describe('painel de ajustes (P2) no linkedom', () => {
     assert.equal(q('.ut-soundbtn').getAttribute('aria-controls'), 'ut-drawer');
 
     const drawer = q('#ut-drawer');
-    const dock = q('.ut-dock');
-    assert.equal(drawer.parentElement, dock, 'dentro da .ut-dock (herda os tokens --isl-*)');
-    assert.equal(dock.lastElementChild, drawer, 'último filho da dock');
-    assert.equal(q('.ut-body .ut-drawer'), null, 'fora do corpo do texto');
+    const body = q('.ut-body');
+    assert.equal(drawer.tagName, 'ASIDE');
+    assert.equal(drawer.parentElement, body, 'irmã da área do texto');
+    assert.equal(body.firstElementChild, q('.ut-scroll'));
+    assert.equal(body.lastElementChild, drawer, 'à direita do texto');
+    assert.equal(q('.ut-dock .ut-drawer'), null, 'fora das ilhas');
     assert.equal(drawer.querySelectorAll('h2').length, 0, 'sem títulos: as abas dizem onde se está');
+    assert.equal(root.querySelectorAll('.ut-header button').length, 0, 'o cabeçalho segue sem botões: as abas moram na gaveta');
 
+    const head = q('.ut-drawer-head');
+    assert.equal(drawer.firstElementChild, head, 'abas e × no topo');
     const tablist = q('[role=tablist]');
-    assert.ok(drawer.contains(tablist));
+    assert.equal(head.firstElementChild, tablist);
+    const close = q('.ut-drawer-close');
+    assert.equal(head.lastElementChild, close);
+    assert.equal(close.tagName, 'BUTTON');
+    assert.equal(close.getAttribute('aria-label'), 'Fechar ajustes');
+    assert.ok(close.querySelector('.ut-ico svg'), 'o × é um ícone');
+
     const tabs = [...tablist.querySelectorAll('[role=tab]')] as HTMLElement[];
-    assert.deepEqual(tabs.map((t) => t.textContent), ['Aparência', 'Som']);
+    assert.deepEqual(tabs.map((t) => t.textContent), ['Aparência', 'Som'], 'o ícone não entra no nome');
     assert.deepEqual(tabs.map((t) => t.id), ['ut-look-title', 'ut-sound-title']);
     for (const t of tabs) {
       assert.equal(t.tagName, 'BUTTON');
+      assert.ok(t.querySelector('.ut-ico svg[aria-hidden="true"]'), 'ícone da prancha, escondido do leitor de tela');
       const panel = q(`#${t.getAttribute('aria-controls')}`);
       assert.equal(panel.getAttribute('role'), 'tabpanel');
       assert.equal(panel.getAttribute('aria-labelledby'), t.id);
       assert.ok(panel.classList.contains('ut-panel'));
+      assert.equal(panel.parentElement, drawer);
     }
 
     click(lookBtn);
@@ -1294,9 +1319,17 @@ describe('painel de ajustes (P2) no linkedom', () => {
     assert.deepEqual(tabs.map((t) => t.getAttribute('tabindex')), ['-1', '0']);
     assert.equal(q('#ut-panel-look').hidden, true);
     assert.equal(q('#ut-panel-sound').hidden, false);
-    assert.equal(lookBtn.getAttribute('aria-expanded'), 'true', 'aceso em qualquer aba');
+    assert.equal(lookBtn.getAttribute('aria-expanded'), 'false', 'na Som, o "Aa" troca de aba');
+    assert.equal(q('.ut-soundbtn').getAttribute('aria-expanded'), 'true');
 
-    // Aparência: limites dos ranges são os do settings.ts; a descrição do foco é só para leitor de tela.
+    // Aparência, uma coluna: tema, fonte e um cartão com os ranges e o Modo foco.
+    const look = [...q('#ut-panel-look').children] as HTMLElement[];
+    assert.deepEqual(look.map((c) => c.className), ['ut-group', 'ut-group', 'ut-card']);
+    assert.ok(look[0].querySelector('.ut-themes'));
+    assert.ok(look[1].querySelector('.ut-fonts'));
+    assert.equal(look[2].querySelectorAll('input[type=range]').length, 3);
+    assert.ok(look[2].querySelector('[role=switch]'));
+    // Limites dos ranges são os do settings.ts; a descrição do foco é só para leitor de tela.
     const inputs = [...root.querySelectorAll('#ut-panel-look input[type=range]')] as HTMLInputElement[];
     assert.deepEqual(inputs.map((i) => [Number(i.getAttribute('min')), Number(i.getAttribute('max')), Number(i.getAttribute('step'))]),
       [SIZE_RANGE, LINE_HEIGHT_RANGE, WIDTH_RANGE].map((r) => [r.min, r.max, r.step]));
@@ -1305,45 +1338,101 @@ describe('painel de ajustes (P2) no linkedom', () => {
     assert.equal(desc.textContent, 'Apaga os parágrafos fora da leitura');
     assert.ok(desc.classList.contains('ut-sr'));
 
-    // Som: grade à esquerda; voz, volumes e a nota à direita.
-    const cols = [...q('#ut-panel-sound').children] as HTMLElement[];
-    assert.equal(cols.length, 2);
-    assert.ok(cols[0].querySelector('.ut-sounds'));
-    assert.ok(cols[1].querySelector('#ut-voice'));
-    assert.ok(cols[1].querySelector('.ut-voice-volume'));
-    assert.ok(cols[1].querySelector('.ut-sound-volume'));
-    assert.equal(cols[1].querySelector('.ut-note')?.textContent, SOUND_NOTE);
+    // Som: seções uma embaixo da outra, todas .ut-group (a próxima entra no fim): som de fundo, voz, volumes e nota.
+    const sections = [...q('#ut-panel-sound').children] as HTMLElement[];
+    assert.equal(sections.length, 3);
+    assert.ok(sections.every((c) => c.classList.contains('ut-group')));
+    assert.ok(sections[0].querySelector('.ut-sounds'));
+    assert.ok(sections[1].querySelector('#ut-voice'));
+    assert.ok(sections[2].querySelector('.ut-voice-volume'));
+    assert.ok(sections[2].querySelector('.ut-sound-volume'));
+    assert.equal(sections[2].querySelector('.ut-note')?.textContent, SOUND_NOTE);
     done();
   });
 
-  test('botão do som: abre na aba Som, troca da Aparência para a Som e fecha no segundo clique; "Aa" fecha de qualquer aba', async () => {
-    const { q, done } = await mountTab();
+  test('botões da ilha: "Aa" abre na Aparência e o som na Som; o da aba aberta fecha, o da outra troca de aba', async () => {
+    const { root, q, done } = await mountTab();
     const drawer = q('#ut-drawer');
     const soundBtn = q('.ut-soundbtn');
     const lookBtn = q('.ut-lookbtn');
-    const selected = () => q('[role=tab][aria-selected="true"]').id;
+    const expanded = () => [lookBtn.getAttribute('aria-expanded'), soundBtn.getAttribute('aria-expanded')];
 
     click(soundBtn);
     assert.equal(drawer.hidden, false);
-    assert.equal(selected(), 'ut-sound-title');
-    assert.equal(soundBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(selectedTab(q), 'ut-sound-title');
+    assert.equal(q('#ut-panel-sound').hidden, false);
+    assert.deepEqual(expanded(), ['false', 'true']);
+    assert.ok(root.classList.contains('ut-drawer-open'));
     click(soundBtn);
     assert.equal(drawer.hidden, true, 'já na Som: fecha');
-    assert.equal(soundBtn.getAttribute('aria-expanded'), 'false');
+    assert.deepEqual(expanded(), ['false', 'false']);
+    assert.equal(root.classList.contains('ut-drawer-open'), false);
 
     click(lookBtn);
-    assert.equal(selected(), 'ut-look-title');
-    assert.equal(soundBtn.getAttribute('aria-expanded'), 'false', 'na Aparência o som não está expandido');
+    assert.equal(drawer.hidden, false);
+    assert.equal(selectedTab(q), 'ut-look-title');
+    assert.equal(q('#ut-panel-look').hidden, false);
+    assert.deepEqual(expanded(), ['true', 'false']);
     click(soundBtn);
-    assert.equal(drawer.hidden, false, 'da Aparência troca para a Som, sem fechar');
-    assert.equal(selected(), 'ut-sound-title');
-    assert.equal(soundBtn.getAttribute('aria-expanded'), 'true');
-
+    assert.equal(drawer.hidden, false, 'da Aparência, o som troca para a Som sem fechar');
+    assert.equal(selectedTab(q), 'ut-sound-title');
     click(lookBtn);
-    assert.equal(drawer.hidden, true, '"Aa" com o painel na Som fecha');
-    assert.equal(lookBtn.getAttribute('aria-expanded'), 'false');
-    assert.equal(soundBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(drawer.hidden, false, 'da Som, o "Aa" troca para a Aparência sem fechar');
+    assert.equal(selectedTab(q), 'ut-look-title');
+    click(lookBtn);
+    assert.equal(drawer.hidden, true, 'já na Aparência: fecha');
+    assert.deepEqual(expanded(), ['false', 'false']);
     done();
+  });
+
+  test('fecha pelo Esc e pelo ×, de qualquer aba', async () => {
+    const { root, q, done } = await mountTab();
+    const drawer = q('#ut-drawer');
+    click(q('.ut-lookbtn'));
+    const esc = keydown('Escape');
+    assert.equal(drawer.hidden, true);
+    assert.equal(esc.defaultPrevented, true);
+    assert.equal(keydown('Escape').defaultPrevented, false, 'Esc sem nada aberto não é nosso');
+
+    click(q('.ut-soundbtn'));
+    click(q('.ut-drawer-close'));
+    assert.equal(drawer.hidden, true, '× na Som');
+    assert.equal(q('.ut-soundbtn').getAttribute('aria-expanded'), 'false');
+    click(q('.ut-lookbtn'));
+    click(q('.ut-drawer-close'));
+    assert.equal(drawer.hidden, true, '× na Aparência');
+    assert.equal(root.classList.contains('ut-drawer-open'), false);
+    done();
+  });
+
+  test('foco: vai para a aba aberta ao abrir (pelo mouse e pelo teclado) e volta ao botão que abriu ao fechar', async () => {
+    const f = trackFocus();
+    try {
+      const { q, done } = await mountTab();
+      const lookBtn = q('.ut-lookbtn');
+      const soundBtn = q('.ut-soundbtn');
+      mouseClick(lookBtn);
+      assert.equal(f.get(), q('#ut-look-title'), 'mouse: a aba Aparência');
+      f.set(q('.ut-drawer-close')); // o clique no × deixa o foco nele
+      click(q('.ut-drawer-close'));
+      assert.equal(f.get(), lookBtn, '× devolve ao "Aa"');
+
+      keyClick(soundBtn);
+      assert.equal(f.get(), q('#ut-sound-title'), 'teclado: a aba Som');
+      f.set(q('.ut-sound-toggle[data-id=vento]'));
+      keydown('Escape');
+      assert.equal(f.get(), soundBtn, 'Esc devolve ao botão do som');
+
+      mouseClick(soundBtn);
+      mouseClick(lookBtn); // troca de aba: quem pediu por último é quem recebe o foco de volta
+      assert.equal(f.get(), q('#ut-look-title'), 'trocar de aba pelo botão também leva o foco à aba');
+      f.set(q('.ut-font'));
+      keydown('Escape');
+      assert.equal(f.get(), lookBtn);
+      done();
+    } finally {
+      f.restore();
+    }
   });
 
   test('←/→ numa aba trocam a aba e não movem a palavra; Home/End vão às pontas', async () => {
@@ -1357,7 +1446,7 @@ describe('painel de ajustes (P2) no linkedom', () => {
       const word = () => q('.ut-w.on').getAttribute('data-w');
       const before = word();
       keyClick(q('.ut-lookbtn'));
-      assert.equal(f.get(), look, 'ao abrir pelo teclado, o foco vai para a aba ativa');
+      assert.equal(f.get(), look, 'ao abrir, o foco vai para a aba ativa');
 
       const right = keydown('ArrowRight', { target: look });
       assert.equal(right.defaultPrevented, true);
@@ -1386,160 +1475,29 @@ describe('painel de ajustes (P2) no linkedom', () => {
     }
   });
 
-  test('foco volta a quem abriu: Esc com o foco dentro devolve ao botão do som ou ao "Aa"', async () => {
+  test('foco volta a quem abriu só se estava dentro: fechar com o foco fora não o puxa', async () => {
     const f = trackFocus();
     try {
       const { q, done } = await mountTab();
-      const soundBtn = q('.ut-soundbtn');
       const lookBtn = q('.ut-lookbtn');
-      keyClick(soundBtn);
-      assert.equal(f.get(), q('#ut-sound-title'));
-      f.set(q('.ut-sound-toggle[data-id=vento]')); // a pessoa andou dentro do painel
-      keydown('Escape');
-      assert.equal(q('#ut-drawer').hidden, true);
-      assert.equal(f.get(), soundBtn, 'quem abriu foi o botão do som');
-
       click(lookBtn);
       keydown('ArrowRight', { target: q('#ut-look-title') }); // troca de aba não muda quem abriu
       keydown('Escape');
       assert.equal(f.get(), lookBtn);
 
-      // Fechado com o foco fora (no próprio "Aa"): o foco fica onde está.
+      // Fechada pelo próprio "Aa": o foco fica nele.
       click(lookBtn);
       f.set(lookBtn);
       click(lookBtn);
       assert.equal(f.get(), lookBtn);
+      // Esc com o foco fora da gaveta (a leitura seguindo com ela aberta): o foco fica onde está.
       const play = q('.ut-play');
       click(lookBtn);
       f.set(play);
       keydown('Escape');
-      assert.equal(f.get(), play, 'foco fora do painel: o Esc não o puxa');
+      assert.equal(f.get(), play, 'foco fora da gaveta: o Esc não o puxa');
       done();
     } finally {
-      f.restore();
-    }
-  });
-
-  test('não fecha com clique no texto nem com o foco saindo; um aberto por vez com os painéis das ilhas', async () => {
-    const { q, done } = await mountTab();
-    const drawer = q('#ut-drawer');
-    click(q('.ut-lookbtn'));
-    q('.ut-w[data-w="1"]').dispatchEvent(new dom.window.Event('pointerdown', { bubbles: true }));
-    assert.equal(drawer.hidden, false, 'clique no texto não fecha');
-    const out = new dom.window.Event('focusout', { bubbles: true });
-    Object.defineProperty(out, 'relatedTarget', { value: q('.ut-play') });
-    q('#ut-look-title').dispatchEvent(out);
-    assert.equal(drawer.hidden, false, 'foco saindo não fecha');
-
-    mouseClick(q('.ut-isl-progress'));
-    assert.equal(drawer.hidden, true, 'abrir o progresso fecha o painel de ajustes');
-    assert.equal(q('#ut-pop-progress').hidden, false);
-    click(q('.ut-soundbtn'));
-    assert.equal(q('#ut-pop-progress').hidden, true, 'abrir o painel de ajustes fecha o da ilha');
-    assert.equal(drawer.hidden, false);
-    done();
-  });
-
-  test('não compacta com o painel de ajustes aberto', async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    const undo = fakePlayPause();
-    try {
-      const { root, q, done } = await mountTab();
-      const compact = () => root.classList.contains('ut-compact');
-      click(q('.ut-play'));
-      click(q('.ut-lookbtn'));
-      t.mock.timers.tick(COMPACT_DELAY_MS * 2);
-      assert.equal(compact(), false, 'aberto: as ilhas ficam inteiras');
-      click(q('.ut-lookbtn'));
-      t.mock.timers.tick(COMPACT_DELAY_MS);
-      assert.equal(compact(), true, 'fechado: compacta de novo');
-      click(q('.ut-play'));
-      done();
-      t.mock.timers.reset();
-      await flushPending();
-      saved.delete('settings');
-    } finally {
-      undo();
-    }
-  });
-});
-
-describe('painel de ajustes (P2): foco, setas, rolagem e destroy', () => {
-  async function mountTab() {
-    await flushPending();
-    saved.delete('positions');
-    saved.delete('settings');
-    const host = dom.document.createElement('div');
-    dom.document.body.appendChild(host);
-    const h = await mountReader(host, article(['One two three four.', 'Five six seven.']));
-    const root = host.querySelector('.ut-root') as HTMLElement;
-    const q = <T extends Element = HTMLElement>(sel: string) => root.querySelector(sel) as unknown as T;
-    return { host, root, q, h, done: () => (h.destroy(), host.remove()) };
-  }
-  function trackFocus() {
-    let focused: Element | null = null;
-    const undo = spyOn(dom.HTMLElement.prototype as unknown as { focus(): void }, 'focus', (_o, self) => {
-      focused = self as Element;
-    });
-    Object.defineProperty(dom.document, 'activeElement', { configurable: true, get: () => focused });
-    return {
-      get: () => focused,
-      set: (el: Element | null) => (focused = el),
-      restore() {
-        undo();
-        delete (dom.document as { activeElement?: unknown }).activeElement;
-      },
-    };
-  }
-  const frame = () => new Promise((r) => setTimeout(r, 40)); // raf de reserva: setTimeout de 16 ms
-  const rect = (top: number, height: number, left = 0, width = 800) =>
-    ({ top, bottom: top + height, height, left, right: left + width, width, x: left, y: top, toJSON() {} }) as DOMRect;
-
-  test('aberto pelo mouse, o foco vai para o painel (tabindex -1); pelo teclado, para a aba ativa', async () => {
-    const f = trackFocus();
-    try {
-      const { q, done } = await mountTab();
-      const drawer = q('#ut-drawer');
-      assert.equal(drawer.getAttribute('tabindex'), '-1', 'recebe foco, mas não entra no Tab');
-      mouseClick(q('.ut-lookbtn'));
-      assert.equal(f.get(), drawer, 'mouse: o próprio painel');
-      mouseClick(q('.ut-soundbtn'));
-      assert.equal(f.get(), drawer, 'mouse no som (troca de aba): o painel');
-      keyClick(q('.ut-lookbtn')); // fecha
-      keyClick(q('.ut-soundbtn'));
-      assert.equal(f.get(), q('#ut-sound-title'), 'teclado: a aba ativa');
-      done();
-    } finally {
-      f.restore();
-    }
-  });
-
-  test('setas: num controle do painel não saltam palavra; no painel focado pelo mouse, saltam; Espaço pausa', async () => {
-    const f = trackFocus();
-    const log: string[] = [];
-    const undos = [
-      ...(['backWord', 'forwardWord', 'backSentence', 'forwardSentence'] as const).map((name) =>
-        spyOn(Narrator.prototype, name, () => void log.push(name))),
-      fakePlayPause(() => void log.push('toggle')),
-    ];
-    try {
-      const { q, done } = await mountTab();
-      mouseClick(q('.ut-lookbtn'));
-      for (const sel of ['.ut-theme', '.ut-font', '[role=switch]']) {
-        const e = keydown('ArrowRight', { target: q(sel) });
-        assert.equal(e.defaultPrevented, false, sel);
-      }
-      keyClick(q('.ut-soundbtn'));
-      keydown('ArrowLeft', { target: q('.ut-sound-toggle'), shiftKey: true });
-      assert.deepEqual(log, [], 'nenhum controle do painel moveu a palavra');
-
-      const drawer = q('#ut-drawer');
-      assert.equal(keydown('ArrowRight', { target: drawer }).defaultPrevented, true);
-      assert.equal(keydown(' ', { target: drawer }).defaultPrevented, true);
-      assert.deepEqual(log, ['forwardWord', 'toggle'], 'no próprio painel, as setas e o Espaço são da leitura');
-      done();
-    } finally {
-      for (const u of undos) u();
       f.restore();
     }
   });
@@ -1559,15 +1517,163 @@ describe('painel de ajustes (P2): foco, setas, rolagem e destroy', () => {
     }
   });
 
-  test('"Ajustes" uma vez só: no aside, não na lista de abas', async () => {
+  test('não é modal: com o foco num controle da gaveta, Espaço e setas são do controle; fora dela, da leitura', async () => {
+    const f = trackFocus();
+    const log: string[] = [];
+    const undos = [
+      ...(['backWord', 'forwardWord', 'backSentence', 'forwardSentence'] as const).map((name) =>
+        spyOn(Narrator.prototype, name, () => void log.push(name))),
+      fakePlayPause(() => void log.push('toggle')),
+    ];
+    try {
+      const { root, q, done } = await mountTab();
+      mouseClick(q('.ut-lookbtn'));
+      for (const sel of ['.ut-theme', '.ut-font', '[role=switch]', '.ut-drawer-close', '#ut-panel-look input[type=range]']) {
+        assert.equal(keydown('ArrowRight', { target: q(sel) }).defaultPrevented, false, `seta em ${sel}`);
+        assert.equal(keydown(' ', { target: q(sel) }).defaultPrevented, false, `Espaço em ${sel}`);
+      }
+      keyClick(q('.ut-soundbtn'));
+      keydown('ArrowLeft', { target: q('.ut-sound-toggle'), shiftKey: true });
+      keydown(' ', { target: q('.ut-sound-toggle') });
+      keydown('ArrowRight', { target: q('#ut-voice') });
+      keydown(' ', { target: q('#ut-voice') });
+      assert.deepEqual(log, [], 'nenhum controle da gaveta moveu a palavra nem tocou');
+
+      // Na própria gaveta (clique no fundo) e no texto, as teclas são da leitura, com ela aberta.
+      const drawer = q('#ut-drawer');
+      assert.equal(keydown('ArrowRight', { target: drawer }).defaultPrevented, true);
+      assert.equal(keydown(' ', { target: drawer }).defaultPrevented, true);
+      assert.equal(keydown('ArrowLeft', { target: root }).defaultPrevented, true);
+      assert.deepEqual(log, ['forwardWord', 'toggle', 'backWord']);
+      assert.equal(drawer.hidden, false, 'e a gaveta continua aberta');
+      done();
+    } finally {
+      for (const u of undos) u();
+      f.restore();
+    }
+  });
+
+  test('não fecha com clique no texto, com o foco saindo nem com um painel de ilha; abrir a gaveta fecha o da ilha', async () => {
     const { q, done } = await mountTab();
-    assert.equal(q('#ut-drawer').getAttribute('aria-label'), 'Ajustes');
-    assert.equal(q('[role=tablist]').hasAttribute('aria-label'), false);
+    const drawer = q('#ut-drawer');
+    click(q('.ut-lookbtn'));
+    q('.ut-w[data-w="1"]').dispatchEvent(new dom.window.Event('pointerdown', { bubbles: true }));
+    assert.equal(drawer.hidden, false, 'clique no texto não fecha');
+    const out = new dom.window.Event('focusout', { bubbles: true });
+    Object.defineProperty(out, 'relatedTarget', { value: q('.ut-play') });
+    q('#ut-look-title').dispatchEvent(out);
+    assert.equal(drawer.hidden, false, 'foco saindo não fecha');
+
+    mouseClick(q('.ut-isl-progress'));
+    assert.equal(q('#ut-pop-progress').hidden, false);
+    assert.equal(drawer.hidden, false, 'o progresso abre com a gaveta aberta ao lado');
+    click(q('.ut-soundbtn'));
+    assert.equal(q('#ut-pop-progress').hidden, true, 'trocar a aba da gaveta (o foco vai para ela) fecha o da ilha');
+    assert.equal(selectedTab(q), 'ut-sound-title');
     done();
   });
 
-  test('abrir o painel e trocar de aba recentralizam a palavra que ficou atrás do cartão; escolher um som não', async () => {
-    const { q, done } = await mountTab();
+  test('a gaveta aberta não segura as ilhas inteiras: tocando e longe, elas compactam', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const undo = fakePlayPause();
+    try {
+      const { root, q, done } = await mountTab();
+      const compact = () => root.classList.contains('ut-compact');
+      click(q('.ut-play'));
+      click(q('.ut-lookbtn'));
+      t.mock.timers.tick(COMPACT_DELAY_MS);
+      assert.equal(compact(), true, 'ela pode ficar aberta a leitura inteira (fica guardada)');
+      assert.equal(q('#ut-drawer').hidden, false);
+      click(q('.ut-play'));
+      assert.equal(compact(), false, 'pausado, inteiras');
+      done();
+      t.mock.timers.reset();
+      await flushPending();
+      saved.delete('settings');
+    } finally {
+      undo();
+    }
+  });
+
+  test('Settings: abrir, trocar de aba e fechar gravam a gaveta', async () => {
+    const { q, done } = await mountTab({ width: 1366 });
+    const drawerSaved = async () => {
+      await flushPending();
+      return (saved.get('settings') as { drawer?: unknown } | undefined)?.drawer;
+    };
+    click(q('.ut-lookbtn'));
+    assert.equal(await drawerSaved(), 'look');
+    keydown('ArrowRight', { target: q('#ut-look-title') });
+    assert.equal(await drawerSaved(), 'sound', 'a aba conta');
+    keydown('Escape');
+    assert.equal(await drawerSaved(), null, 'fechada');
+    click(q('.ut-soundbtn'));
+    click(q('.ut-drawer-close'));
+    assert.equal(await drawerSaved(), null);
+    done();
+    await flushPending();
+    saved.delete('settings');
+  });
+
+  test('reabrir o leitor: em janela larga a gaveta volta como estava, sem puxar o foco nem gravar; na estreita, fechada', async () => {
+    const f = trackFocus();
+    try {
+      const wide = await mountTab({ width: 1366, settings: { drawer: 'sound', theme: 'noite' } });
+      assert.equal(wide.q('#ut-drawer').hidden, false);
+      assert.equal(selectedTab(wide.q), 'ut-sound-title');
+      assert.equal(wide.q('#ut-panel-sound').hidden, false);
+      assert.equal(wide.q('.ut-soundbtn').getAttribute('aria-expanded'), 'true');
+      assert.ok(wide.root.classList.contains('ut-drawer-open'));
+      assert.equal(f.get(), wide.root, 'o foco fica na tela do leitor: o Espaço já toca');
+      // Sem botão que a abriu, fechar com o foco dentro devolve ao botão da aba.
+      f.set(wide.q('.ut-sound-toggle[data-id=chuva]'));
+      keydown('Escape');
+      assert.equal(f.get(), wide.q('.ut-soundbtn'));
+      wide.done();
+
+      const narrow = await mountTab({ width: 900, settings: { drawer: 'look' } });
+      assert.equal(narrow.q('#ut-drawer').hidden, true, 'estreita: começa fechada');
+      assert.equal(narrow.q('.ut-lookbtn').getAttribute('aria-expanded'), 'false');
+      assert.equal(narrow.root.classList.contains('ut-drawer-open'), false);
+      narrow.done();
+      await flushPending();
+      assert.equal((saved.get('settings') as { drawer: unknown }).drawer, 'look', 'começar fechada não apaga a preferência');
+
+      const restored = await mountTab({ width: 1366, settings: { drawer: 'look' } });
+      await flushPending();
+      assert.deepEqual(saved.get('settings'), { drawer: 'look' }, 'restaurar não grava nada');
+      restored.done();
+      await flushPending();
+      saved.delete('settings');
+    } finally {
+      f.restore();
+    }
+  });
+
+  test('classe de layout: ut-wide a partir de 1000 px e ut-narrow abaixo, acompanhando o resize da janela', async () => {
+    const { root, done } = await mountTab({ width: 1366 });
+    const classes = () => [root.classList.contains('ut-wide'), root.classList.contains('ut-narrow')];
+    const w = dom.window as unknown as { innerWidth?: number };
+    assert.deepEqual(classes(), [true, false]);
+    w.innerWidth = 900;
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+    assert.deepEqual(classes(), [false, true]);
+    w.innerWidth = DRAWER_WIDE_MIN_PX;
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+    assert.deepEqual(classes(), [true, false]);
+    done();
+    w.innerWidth = 500;
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+    assert.deepEqual(classes(), [true, false], 'depois do destroy, o resize não é mais nosso');
+    delete w.innerWidth;
+
+    const unknown = await mountTab();
+    assert.ok(unknown.root.classList.contains('ut-narrow'), 'sem medida: estreita');
+    unknown.done();
+  });
+
+  test('janela larga: abrir e fechar refluem a coluna e a leitura recentraliza; suspensa pela rolagem, só se a palavra saiu', async () => {
+    const { q, done } = await mountTab({ width: 1366 });
     await frame(); // a rolagem da montagem passa antes dos falsos
     const scroller = q('.ut-scroll') as HTMLElement & { scrollTo: (o: ScrollToOptions) => void };
     const calls: ScrollToOptions[] = [];
@@ -1576,34 +1682,125 @@ describe('painel de ajustes (P2): foco, setas, rolagem e destroy', () => {
     scroller.getBoundingClientRect = () => rect(56, 744);
     scroller.scrollTo = (o: ScrollToOptions) => void calls.push(o);
     q('.ut-dock').getBoundingClientRect = () => rect(712, 64);
-    q('#ut-drawer').getBoundingClientRect = () => rect(400, 300);
-    // A palavra atual em 600..630 da janela: visível com o painel fechado, atrás dele aberto.
-    q('.ut-w.on').getBoundingClientRect = () => rect(600, 30, 100, 60);
+    // O título (bloco atual, 40 px) em 600 da janela; a palavra atual dentro da faixa visível.
+    q('.ut-title-block').getBoundingClientRect = () => rect(600, 40);
+    q('.ut-w.on').getBoundingClientRect = () => rect(300, 30, 100, 60);
 
     keyClick(q('.ut-lookbtn'));
     await frame();
-    // área acima do cartão = 400 − 56 − 12 = 332; a palavra (544 do topo, 30 de altura) vai ao meio dela
-    assert.deepEqual(calls, [{ top: 544 - (332 - 30) / 2, behavior: 'auto' }]);
-
+    // centraliza o bloco: (600 − 56) − (744 − 40) / 2 = 192
+    assert.deepEqual(calls, [{ top: 192, behavior: 'auto' }], 'abrir recentraliza');
     calls.length = 0;
-    keydown('ArrowRight', { target: q('#ut-look-title') }); // troca para a Som
+    keydown('ArrowRight', { target: q('#ut-look-title') });
     await frame();
-    assert.equal(calls.length, 1, 'trocar de aba recentraliza');
-
-    calls.length = 0;
-    click(q('.ut-sound-toggle[data-id=chuva]'));
-    await frame();
-    assert.deepEqual(calls, [], 'escolher um som não muda a altura do cartão (desde a F9 não há volume por camada)');
-
-    // Fechado, a mesma palavra está dentro da faixa: nada rola.
+    assert.deepEqual(calls, [], 'trocar de aba não mexe na largura da coluna');
     keydown('Escape');
+    await frame();
+    assert.equal(calls.length, 1, 'fechar também reflui e recentraliza');
+
+    // A pessoa rolou: a rolagem automática está suspensa. A palavra visível fica onde está.
     calls.length = 0;
-    click(q('.ut-sound-toggle[data-id=chuva]')); // desliga, com o painel fechado
+    scroller.dispatchEvent(new dom.window.Event('wheel'));
+    keyClick(q('.ut-lookbtn'));
+    await frame();
+    assert.deepEqual(calls, [], 'palavra ainda visível: nada rola');
+    // Se o reflow a jogou para fora da faixa, ela volta.
+    q('.ut-w.on').getBoundingClientRect = () => rect(760, 30, 100, 60);
+    keydown('Escape');
+    await frame();
+    assert.equal(calls.length, 1, 'palavra fora da faixa: volta');
+    done();
+    await flushPending();
+    saved.delete('settings');
+  });
+
+  test('janela estreita: a gaveta abre por cima, sem reflow, e nada rola', async () => {
+    const { q, done } = await mountTab({ width: 900 });
+    await frame();
+    const scroller = q('.ut-scroll') as HTMLElement & { scrollTo: (o: ScrollToOptions) => void };
+    const calls: ScrollToOptions[] = [];
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 744 });
+    scroller.getBoundingClientRect = () => rect(56, 744);
+    scroller.scrollTo = (o: ScrollToOptions) => void calls.push(o);
+    q('.ut-title-block').getBoundingClientRect = () => rect(600, 40);
+    keyClick(q('.ut-lookbtn'));
+    await frame();
+    keydown('Escape');
     await frame();
     assert.deepEqual(calls, []);
     done();
     await flushPending();
     saved.delete('settings');
+  });
+
+  test('deslize curto ao abrir e ao fechar; fechada, ela só some no fim dele; reabrir no meio cancela', async () => {
+    interface FakeAnim { keyframes: Keyframe[]; options: KeyframeAnimationOptions; onfinish: (() => void) | null; cancelled: boolean; cancel(): void }
+    const anims: FakeAnim[] = [];
+    const proto = dom.HTMLElement.prototype as unknown as { animate?: (k: Keyframe[], o: KeyframeAnimationOptions) => FakeAnim };
+    proto.animate = (keyframes, options) => {
+      const a: FakeAnim = { keyframes, options, onfinish: null, cancelled: false, cancel() { a.cancelled = true; } };
+      anims.push(a);
+      return a;
+    };
+    try {
+      const { root, q, done } = await mountTab({ width: 1366 });
+      const drawer = q('#ut-drawer');
+      const lookBtn = q('.ut-lookbtn');
+      click(lookBtn);
+      assert.equal(anims.length, 1);
+      assert.equal(anims[0].options.duration, DRAWER_SLIDE_MS);
+      assert.deepEqual(anims[0].keyframes.map((k) => k.transform), ['translateX(24px)', 'none'], 'entra da direita');
+      click(lookBtn);
+      assert.equal(anims.length, 2);
+      assert.deepEqual(anims[1].keyframes.map((k) => k.transform), ['none', 'translateX(24px)'], 'sai para a direita');
+      assert.equal(drawer.hidden, false, 'ainda deslizando');
+      assert.equal(lookBtn.getAttribute('aria-expanded'), 'false', 'o estado já é de fechada');
+      anims[1].onfinish?.();
+      assert.equal(drawer.hidden, true);
+      assert.equal(root.classList.contains('ut-drawer-open'), false);
+
+      click(lookBtn);
+      click(lookBtn); // começa a fechar
+      click(q('.ut-soundbtn')); // e reabre no meio
+      assert.equal(anims.length, 4, 'reaberta no meio, sem deslize novo: ela nem saiu');
+      assert.equal(anims[3].cancelled, true);
+      anims[3].onfinish?.();
+      assert.equal(drawer.hidden, false, 'o fim do deslize cancelado não a esconde');
+      assert.equal(selectedTab(q), 'ut-sound-title');
+      done();
+      await flushPending();
+      saved.delete('settings');
+    } finally {
+      delete proto.animate;
+    }
+  });
+
+  test('com prefers-reduced-motion, sem deslize', async () => {
+    let animated = 0;
+    const proto = dom.HTMLElement.prototype as unknown as { animate?: () => unknown };
+    proto.animate = () => (animated++, { cancel() {} });
+    const w = dom.window as unknown as { matchMedia?: (q: string) => { matches: boolean } };
+    w.matchMedia = (query) => ({ matches: query.includes('reduce') });
+    try {
+      const { q, done } = await mountTab({ width: 1366 });
+      click(q('.ut-lookbtn'));
+      click(q('.ut-lookbtn'));
+      assert.equal(animated, 0);
+      assert.equal(q('#ut-drawer').hidden, true, 'fecha na hora');
+      done();
+      await flushPending();
+      saved.delete('settings');
+    } finally {
+      delete proto.animate;
+      delete w.matchMedia;
+    }
+  });
+
+  test('"Ajustes" uma vez só: no aside, não na lista de abas', async () => {
+    const { q, done } = await mountTab();
+    assert.equal(q('#ut-drawer').getAttribute('aria-label'), 'Ajustes');
+    assert.equal(q('[role=tablist]').hasAttribute('aria-label'), false);
+    done();
   });
 
   test('destroy tira o CSS do document', async () => {
@@ -1617,71 +1814,117 @@ describe('painel de ajustes (P2): foco, setas, rolagem e destroy', () => {
   });
 });
 
-describe('CSS do painel de ajustes (P2)', () => {
+describe('CSS da gaveta de ajustes ("Coluna e gaveta")', () => {
   // Sem os comentários: o seletor de cada regra fica limpo.
   const css = READER_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
-  const THEME_VAR = /var\(--(bg|surface|text|muted|upcoming|line|chip|sentence|word|word-text|word-line|accent|on-accent)\)/;
+  const rule = (sel: string): string => rules.find((r) => r.sel === sel)?.body ?? '';
+  const block = (max: number) => new RegExp(`@media \\(max-width:${max}px\\)\\{([\\s\\S]*?)\\n\\}`).exec(css)?.[1] ?? '';
+  const ISL_VAR = /var\(--isl-/;
 
-  test('regras do painel (.ut-drawer, .ut-panel) não leem variáveis de tema: só --isl-*', () => {
-    const own = rules.filter((r) => /\.ut-(drawer|panel)(?![\w-])/.test(r.sel));
-    assert.ok(own.length > 10, `regras encontradas: ${own.length}`);
-    for (const r of own) assert.doesNotMatch(r.body, THEME_VAR, r.sel);
+  test('a gaveta usa as cores do tema, nunca os tokens das ilhas', () => {
+    const own = rules.filter((r) => /\.ut-drawer|\.ut-panel(?![\w-])/.test(r.sel) && !r.sel.includes('.ut-dock'));
+    assert.ok(own.length > 30, `regras encontradas: ${own.length}`);
+    for (const r of own) assert.doesNotMatch(r.body, ISL_VAR, r.sel);
   });
 
-  test('a medida morde: uma regra com var(--accent) seria pega', () => {
-    assert.match('accent-color:var(--accent)', THEME_VAR);
-    assert.doesNotMatch('accent-color:var(--isl-accent);color:var(--isl-text)', THEME_VAR);
+  test('a medida morde: uma regra com var(--isl-accent) seria pega', () => {
+    assert.match('color:var(--isl-accent)', ISL_VAR);
+    assert.doesNotMatch('color:var(--accent);background:var(--surface)', ISL_VAR);
   });
 
-  test('cartão: sobe das ilhas, 640 px, raio 32, rola por dentro', () => {
-    const card = rules.find((r) => r.sel === '.ut-drawer')?.body ?? '';
-    for (const part of ['position:absolute', 'left:50%', 'transform:translateX(-50%)', 'bottom:calc(100% + 12px)', 'width:640px',
-      'max-width:calc(100% - 32px)', 'max-height:calc(100vh - 230px)', 'overflow:auto', 'overscroll-behavior:contain', 'border-radius:32px',
-      'background:var(--isl-bg)']) {
-      assert.ok(card.includes(part), part);
+  test('aside de 340 px (entre 320 e 360), rola por dentro, borda --line à esquerda e fundo --surface', () => {
+    const d = rule('.ut-drawer');
+    for (const part of ['flex:none', 'width:340px', 'height:100%', 'overflow:auto', 'overscroll-behavior:contain',
+      'border-left:1px solid var(--line)', 'background:var(--surface)', 'color:var(--text)']) {
+      assert.ok(d.includes(part), part);
+    }
+    const w = Number(/width:(\d+)px/.exec(d)?.[1]);
+    assert.ok(w >= 320 && w <= 360);
+  });
+
+  test('larga: as ilhas acompanham o centro da coluna (a dock encolhe a largura da gaveta)', () => {
+    const w = /width:(\d+)px/.exec(rule('.ut-drawer'))?.[1];
+    assert.match(rule('.ut-root.ut-wide.ut-drawer-open .ut-dock'), new RegExp(`right:${w}px`));
+  });
+
+  test('estreita: por cima do texto, ancorada à direita, com sombra, terminando acima das ilhas', () => {
+    const n = rule('.ut-root.ut-narrow .ut-drawer');
+    for (const part of ['position:absolute', 'top:0', 'right:0', 'bottom:100px', 'box-shadow:']) assert.ok(n.includes(part), part);
+    const z = Number(/z-index:(\d+)/.exec(n)?.[1]);
+    const dockZ = Number(/z-index:(\d+)/.exec(rule('.ut-dock'))?.[1]);
+    assert.ok(dockZ > z, 'as ilhas, o aviso e os painéis delas ficam por cima da gaveta');
+    // Embaixo dela cabem as ilhas: margem de 24 + ilha do meio de 64 + 12 de respiro.
+    assert.ok(24 + 64 + 12 <= 100);
+  });
+
+  test('topo: abas no desenho dos botões da prancha (36 px, padding 0 12, raio 8, borda --line); a aberta em --sentence', () => {
+    const t = rule('.ut-drawer .ut-tab');
+    for (const part of ['height:36px', 'padding:0 12px', 'border-radius:8px', 'border:1px solid var(--line)']) assert.ok(t.includes(part), part);
+    assert.match(rule('.ut-drawer .ut-tab[aria-selected="true"]'), /background:var\(--sentence\)/);
+    assert.match(rule('.ut-drawer-close'), /width:36px;height:36px/);
+  });
+
+  test('rótulos de seção: 12 px, 600, .06em, caixa alta, --muted, 10 px embaixo', () => {
+    const sec = rule('.ut-drawer .ut-sec');
+    for (const part of ['font-size:12px', 'font-weight:600', 'letter-spacing:.06em', 'text-transform:uppercase', 'color:var(--muted)', 'margin:0 0 10px']) {
+      assert.ok(sec.includes(part), part);
     }
   });
 
-  test('"Aa" aceso com o painel aberto; cabeçalho sem borda e sem botões de gaveta', () => {
-    const on = rules.find((r) => r.sel.startsWith('.ut-lookbtn[aria-expanded="true"]'))?.body ?? '';
+  test('temas em 4 colunas (gap 8), fontes em 3 botões flex de 40 px, cartão com borda e raio 10', () => {
+    assert.match(rule('.ut-drawer .ut-themes'), /grid-template-columns:repeat\(4,minmax\(0,1fr\)\);gap:8px/);
+    assert.match(rule('.ut-drawer .ut-fonts'), /display:flex/);
+    const font = rule('.ut-drawer .ut-font');
+    assert.match(font, /flex:1/);
+    assert.match(font, /height:40px/);
+    assert.match(font, /text-align:center/);
+    const card = rule('.ut-drawer .ut-card');
+    assert.match(card, /border:1px solid var\(--line\)/);
+    assert.match(card, /border-radius:10px/);
+    assert.match(card, /padding:12px/);
+    assert.match(rule('.ut-drawer .ut-panel'), /flex-direction:column/, 'uma coluna');
+  });
+
+  test('"Aa" aceso com a Aparência aberta; cabeçalho sem borda e sem botões de gaveta', () => {
+    const on = rule('.ut-lookbtn[aria-expanded="true"],.ut-lookbtn[aria-expanded="true"]:hover');
     assert.match(on, /background:var\(--isl-text\)/);
     assert.match(on, /color:var\(--isl-bg\)/);
-    const header = rules.find((r) => r.sel === '.ut-header')?.body ?? '';
-    assert.doesNotMatch(header, /border-bottom/);
+    assert.doesNotMatch(rule('.ut-header'), /border-bottom/);
     assert.doesNotMatch(READER_CSS, /\.ut-hbtn/);
   });
 
-  test('fim do artigo com o painel aberto: folga de uma tela embaixo do texto', () => {
-    const r = rules.find((x) => x.sel === '.ut-root.ut-drawer-open .ut-text')?.body ?? '';
-    assert.match(r, /padding-bottom:100vh/);
-  });
-
-  test('rótulo do botão do som: some abaixo de 744 px, onde não cabe inteiro', () => {
-    const block = /@media \(max-width:743px\)\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
-    assert.match(block, /\.ut-soundbtn-text\{display:none\}/);
+  test('rótulo do botão do som: some abaixo de 744 px de coluna, também com a gaveta ao lado', () => {
+    assert.match(block(743), /\.ut-soundbtn-text\{display:none\}/);
     // A conta do comentário: ilha da direita com o rótulo de referência (226) na coluna 1fr a partir de 700.
     const right = 8 + 8 + 50 + 4 + (14 + 14 + 6 + 64 + 14) + 4 + 40;
     assert.equal(right, 226);
     assert.equal((744 - 32 - 240 - 20) / 2, right, 'em 744 px a coluna 1fr cabe a ilha com o rótulo');
     assert.ok((743 - 32 - 240 - 20) / 2 < right);
+    // Com a gaveta ao lado, a coluna é a janela menos a gaveta.
+    const w = Number(/width:(\d+)px/.exec(rule('.ut-drawer'))?.[1]);
+    assert.equal(744 + w - 1, 1083);
+    assert.match(block(1083), /\.ut-root\.ut-wide\.ut-drawer-open \.ut-soundbtn-text\{display:none\}/);
   });
 
-  test('aviso (L10) acima do painel quando ele está aberto', () => {
-    const r = rules.find((x) => x.sel === '.ut-root.ut-drawer-open .ut-notice')?.body ?? '';
-    assert.match(r, /position:fixed/);
-    assert.match(r, /top:72px/);
-    assert.match(r, /bottom:auto/);
+  test('sem as regras do cartão que subia das ilhas (P2)', () => {
+    assert.equal(rule('.ut-root.ut-drawer-open .ut-notice'), '', 'o aviso fica acima das ilhas: a gaveta não ocupa esse lugar');
+    assert.equal(rule('.ut-root.ut-drawer-open .ut-text'), '', 'sem a folga de uma tela embaixo do texto');
+    assert.doesNotMatch(css, /100vh - 230px/);
+    assert.doesNotMatch(css, /\.ut-drawer \.ut-col/);
   });
 
-  test('estreito: < 640 px uma coluna; < 420 px o botão do som sai da ilha e o cartão encosta', () => {
-    const block = (max: number) => new RegExp(`@media \\(max-width:${max}px\\)\\{([\\s\\S]*?)\\n\\}`).exec(READER_CSS)?.[1] ?? '';
-    assert.match(block(671), /\.ut-drawer\{width:calc\(100% - 32px\)\}/);
-    assert.match(block(639), /\.ut-drawer \.ut-panel\{grid-template-columns:minmax\(0,1fr\)/);
+  test('< 420 px: o botão do som sai da ilha; a gaveta aperta o padding e os temas', () => {
     const narrow = block(419);
     assert.match(narrow, /\.ut-soundbtn\{display:none\}/);
-    assert.match(narrow, /\.ut-drawer\{width:calc\(100% - 16px\)/);
-    assert.match(narrow, /\.ut-drawer \.ut-tabs\{width:100%\}/);
+    assert.match(narrow, /\.ut-drawer\{padding:16px\}/);
+    assert.match(narrow, /\.ut-drawer \.ut-theme\{height:56px\}/);
+  });
+
+  test('prefers-reduced-motion: as ilhas não deslizam junto (o deslize da gaveta é do app, e ele também não roda)', () => {
+    const reduced = /@media \(prefers-reduced-motion:reduce\)\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+    assert.match(reduced, /,\.ut-dock\{transition:none\}/);
+    assert.match(rule('.ut-dock').replace(/--isl-[^;]+;/g, ''), /transition:right \.18s/);
   });
 });
 
@@ -1747,9 +1990,7 @@ describe('contraste das ilhas (pretas em qualquer tema)', () => {
       ['texto sobre o acento (play, velocidade escolhida)', v['--isl-on-accent'], v['--isl-accent']],
       ['texto/botão da ilha', v['--isl-text'], v['--isl-raised']],
       ['secundário/botão da ilha', v['--isl-muted'], v['--isl-raised']],
-      ['escolhido no painel (fonte, som que toca)', v['--isl-on-text'], v['--isl-on']],
-      ['aba selecionada', v['--isl-bg'], v['--isl-text']],
-      ['"indisponível" num som ligado (currentColor)', v['--isl-on-text'], v['--isl-on']],
+      ['"Aa" aceso', v['--isl-bg'], v['--isl-text']],
     ];
     for (const [name, fg, bg] of pairs) {
       const c = contrast(channels(fg), channels(bg));
@@ -1757,17 +1998,17 @@ describe('contraste das ilhas (pretas em qualquer tema)', () => {
     }
   });
 
-  test('aba selecionada: #0A0A0C sobre #E4E4E7', () => {
-    assert.equal(v['--isl-bg'], '#0A0A0C');
-    assert.equal(v['--isl-text'], '#E4E4E7');
+  test('aba aberta da gaveta: texto do tema sobre --sentence, ≥ 4,5:1 nos 4 temas', () => {
     const rule = /\.ut-tab\[aria-selected="true"\]\{([^}]*)\}/.exec(READER_CSS)?.[1] ?? '';
-    assert.match(rule, /background:var\(--isl-text\)/);
-    assert.match(rule, /color:var\(--isl-bg\)/);
-    assert.ok(contrast(channels(v['--isl-bg']), channels(v['--isl-text'])) >= 4.5);
+    assert.match(rule, /background:var\(--sentence\)/);
+    assert.match(/\.ut-drawer \.ut-tab\{([^}]*)\}/.exec(READER_CSS)?.[1] ?? '', /color:var\(--text\)/);
+    for (const id of THEME_IDS) {
+      const t = THEMES[id].vars;
+      assert.ok(contrast(channels(t['--text']), channels(t['--sentence'])) >= 4.5, id);
+    }
   });
 
-  test('"indisponível" num som ligado: cor do texto (currentColor), não o secundário (~4,4:1 no --isl-on)', () => {
-    assert.ok(contrast(channels(v['--isl-muted']), channels(v['--isl-on'])) < 4.5, 'o secundário não serve sobre --isl-on');
+  test('"indisponível" num som ligado: cor do texto (currentColor) sobre --sentence, não o secundário', () => {
     const on = [...READER_CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
       .filter((m) => m[1].includes('.ut-sound-state') && m[1].includes('[aria-pressed="true"]'));
     assert.ok(on.length > 0, 'há regra para o estado com o som ligado');
@@ -1776,7 +2017,8 @@ describe('contraste das ilhas (pretas em qualquer tema)', () => {
       assert.doesNotMatch(m[2], /--isl-muted/);
     }
     const selected = /\.ut-drawer \.ut-font\[aria-pressed="true"\],[^{]*\{([^}]*)\}/.exec(READER_CSS)?.[1] ?? '';
-    assert.match(selected, /color:var\(--isl-on-text\)/, 'o currentColor do som ligado é o --isl-on-text');
+    assert.match(selected, /background:var\(--sentence\)/);
+    assert.match(selected, /color:var\(--text\)/, 'o currentColor do som ligado é o --text');
   });
 
   test('indicador de carregando: aria-busy com ponto, parado com prefers-reduced-motion', () => {
@@ -1835,20 +2077,21 @@ describe('tema: o tile é a amostra (F9)', () => {
     saved.delete('settings');
   });
 
-  test('CSS: contorno fino --isl-line, anel de 2 px --isl-accent por fora no escolhido, tamanho e grade de antes', () => {
+  test('CSS: contorno fino --line, anel de 2 px --accent por fora no escolhido, tamanho e grade de antes', () => {
     assert.doesNotMatch(css, /\.ut-swatch/);
     const tile = rule('.ut-drawer .ut-theme');
     assert.match(tile, /height:60px/);
-    assert.match(tile, /border:1px solid var\(--isl-line\)/, 'o Noite não some no cartão preto');
+    assert.match(tile, /border:1px solid var\(--line\)/, 'a amostra do próprio tema não some no fundo da gaveta');
     assert.doesNotMatch(tile, /background/, 'o fundo é o do tema, inline');
     const on = rule('.ut-drawer .ut-theme[aria-pressed="true"],.ut-drawer .ut-theme[aria-pressed="true"]:hover');
-    assert.match(on, /box-shadow:0 0 0 2px var\(--isl-accent\)/, 'anel por fora (sem inset)');
+    assert.match(on, /box-shadow:0 0 0 2px var\(--accent\)/, 'anel por fora (sem inset)');
     assert.doesNotMatch(on, /background|color:/, 'escolher não troca as cores da amostra');
     assert.match(rule('.ut-drawer .ut-themes'), /grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
     assert.match(rule('.ut-drawer .ut-theme-aa'), /font-family:'Undertone Literata'/);
     assert.match(READER_CSS, /@media \(max-width:419px\)\{[\s\S]*?\.ut-drawer \.ut-theme\{height:56px\}/);
-    // o --isl-on (escolhido da fonte e do som) não pinta o tema
-    const shared = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[2].includes('var(--isl-on)'));
+    // o --sentence (escolhido da fonte e do som) não pinta o tema
+    const shared = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[2].includes('background:var(--sentence)'));
+    assert.ok(shared.length > 0);
     for (const m of shared) assert.doesNotMatch(m[1], /\.ut-theme/, m[1]);
   });
 
@@ -1860,9 +2103,12 @@ describe('tema: o tile é a amostra (F9)', () => {
     }
   });
 
-  test('contorno: o --isl-line separa o Noite do cartão mais do que o fundo dele sozinho', () => {
-    const card = channels(ISLAND_VARS['--isl-bg']);
-    assert.ok(contrast(channels(ISLAND_VARS['--isl-line']), card) > contrast(channels(THEMES.noite.vars['--bg']), card));
+  test('contorno: a --line separa do fundo da gaveta mais do que o fundo da amostra sozinho, nos 4 temas', () => {
+    for (const id of THEME_IDS) {
+      const v = THEMES[id].vars;
+      const surface = channels(v['--surface']);
+      assert.ok(contrast(channels(v['--line']), surface) > contrast(channels(v['--bg']), surface), id);
+    }
   });
 });
 
@@ -1883,24 +2129,24 @@ describe('ranges no estilo da ilha (F9)', () => {
     assert.doesNotMatch(css, /accent-color/, 'o desenho é nosso, não o do navegador');
   });
 
-  test('trilho de 6 px, raio 3, --isl-line, preenchido até o centro da bolinha pelo --fill em --isl-accent', () => {
+  test('trilho de 6 px, raio 3, --line, preenchido até o centro da bolinha pelo --fill em --accent', () => {
     const track = rule(`${R}::-webkit-slider-runnable-track`);
     assert.match(track, /height:6px/);
     assert.match(track, /border-radius:3px/);
-    assert.match(track, /linear-gradient\(to right,var\(--isl-accent\) 0 calc\(9px \+ \(100% - 18px\) \* var\(--fill\)\),var\(--isl-line\) 0\)/);
+    assert.match(track, /linear-gradient\(to right,var\(--accent\) 0 calc\(9px \+ \(100% - 18px\) \* var\(--fill\)\),var\(--line\) 0\)/);
   });
 
-  test('bolinha de 18 px --isl-text com sombra leve, centrada no trilho; anel --isl-accent no :focus-visible', () => {
+  test('bolinha de 18 px --accent com anel da cor da gaveta, centrada no trilho; anel --text no :focus-visible', () => {
     const thumb = rule(`${R}::-webkit-slider-thumb`);
     assert.match(thumb, /-webkit-appearance:none/);
     assert.match(thumb, /width:18px/);
     assert.match(thumb, /height:18px/);
     assert.match(thumb, /margin-top:-6px/, '(6 − 18) / 2');
     assert.match(thumb, /border-radius:50%/);
-    assert.match(thumb, /background:var\(--isl-text\)/);
-    assert.match(thumb, /box-shadow:0 1px 3px/);
+    assert.match(thumb, /background:var\(--accent\)/);
+    assert.match(thumb, /box-shadow:0 0 0 2px var\(--surface\)/);
     const focus = rule(`${R}:focus-visible::-webkit-slider-thumb`);
-    assert.match(focus, /0 0 0 4px var\(--isl-accent\)/);
+    assert.match(focus, /0 0 0 4px var\(--text\)/);
     assert.match(rule(`${R}:focus-visible`), /outline:none/, 'o anel vai na bolinha, não na caixa');
   });
 
@@ -1910,10 +2156,12 @@ describe('ranges no estilo da ilha (F9)', () => {
     assert.match(rule('.ut-drawer .ut-range-value'), /flex:none/);
   });
 
-  test('a bolinha e o preenchimento ≥ 3:1 contra o cartão e o trilho (componente de interface)', () => {
-    const v = ISLAND_VARS;
-    assert.ok(contrast(channels(v['--isl-text']), channels(v['--isl-bg'])) >= 3);
-    assert.ok(contrast(channels(v['--isl-accent']), channels(v['--isl-line'])) >= 3);
+  test('a bolinha e o preenchimento ≥ 3:1 contra a gaveta e o trilho (componente de interface), nos 4 temas', () => {
+    for (const id of THEME_IDS) {
+      const v = THEMES[id].vars;
+      assert.ok(contrast(channels(v['--accent']), channels(v['--surface'])) >= 3, id);
+      assert.ok(contrast(channels(v['--accent']), channels(v['--line'])) >= 3, id);
+    }
   });
 });
 
@@ -2014,14 +2262,14 @@ describe('correções do F9 (revisão e QA)', () => {
     i.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
   };
 
-  test('tile de tema: foco (anel claro, afastado 4 px) distinto do escolhido (anel accent colado); hover --isl-muted', () => {
+  test('tile de tema: foco (contorno --text, afastado 4 px) distinto do escolhido (anel accent colado); hover --muted', () => {
     const focus = rule('.ut-drawer .ut-theme:focus-visible');
-    assert.match(focus, /outline-color:var\(--isl-text\)/);
+    assert.match(focus, /outline-color:var\(--text\)/);
     assert.match(focus, /outline-offset:4px/);
-    assert.doesNotMatch(focus, /isl-accent/, 'o accent é do escolhido');
-    assert.match(rule('.ut-drawer .ut-theme[aria-pressed="true"],.ut-drawer .ut-theme[aria-pressed="true"]:hover'), /box-shadow:0 0 0 2px var\(--isl-accent\)/);
+    assert.doesNotMatch(focus, /accent/, 'o accent é do escolhido');
+    assert.match(rule('.ut-drawer .ut-theme[aria-pressed="true"],.ut-drawer .ut-theme[aria-pressed="true"]:hover'), /box-shadow:0 0 0 2px var\(--accent\)/);
     assert.match(rule('.ut-drawer .ut-theme[aria-pressed="true"] .ut-theme-name'), /font-weight:600/);
-    assert.match(rule('.ut-drawer .ut-theme:hover'), /box-shadow:0 0 0 2px var\(--isl-muted\)/);
+    assert.match(rule('.ut-drawer .ut-theme:hover'), /box-shadow:0 0 0 2px var\(--muted\)/);
     // o anel de foco (offset 4, 2 px) começa depois do anel do escolhido (0 a 2 px): não viram uma faixa só
     const ring = Number(/0 0 0 (\d+)px/.exec(rule('.ut-drawer .ut-theme[aria-pressed="true"],.ut-drawer .ut-theme[aria-pressed="true"]:hover'))![1]);
     assert.ok(4 > ring);

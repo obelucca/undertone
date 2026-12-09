@@ -213,6 +213,8 @@ export interface AmbienceApi {
 
 export type ThemeId = 'papel' | 'sepia' | 'cinza' | 'noite';
 export type FontId = 'literata' | 'atkinson' | 'georgia';
+/** As abas da gaveta de ajustes. */
+export type DrawerTab = 'look' | 'sound';
 
 export interface Settings {
   theme: ThemeId;
@@ -235,6 +237,11 @@ export interface Settings {
   sound: SoundId | null;
   /** 0–100, volume do som ambiente (posição do controle; a curva de ganho está em sounds.ts). */
   soundVolume: number;
+  /**
+   * A gaveta de ajustes ao fechar o leitor: a aba aberta, ou null se estava fechada. Ao abrir de novo, ela
+   * volta assim só em janela larga; em janela estreita começa fechada.
+   */
+  drawer: DrawerTab | null;
 }
 
 // ---------------------------------------------------------------- mensagens (popup/página → background)
