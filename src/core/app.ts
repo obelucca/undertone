@@ -2,10 +2,11 @@
 // ilhas (opção C, "ilha partida") e o painel de ajustes que sobe delas (prancha P2), e liga texto, voz e som.
 // Nada do artigo entra por innerHTML: o texto vem do render (textContent) e dos rótulos via dom.ts.
 import { Ambience } from './ambience.ts';
+import { AudioOut } from './audio-out.ts';
 import { el, icon, setIcon, svgEl } from './dom.ts';
 import type { IconName } from './icons.ts';
 import { buildModel } from './model.ts';
-import { Narrator, loadVoices, sortVoices } from './narrator.ts';
+import { loadVoices, sortVoices } from './narrator.ts';
 import { renderArticle } from './render.ts';
 import {
   LINE_HEIGHT_RANGE, RATES, SIZE_RANGE, WIDTH_RANGE, flushPending, loadPosition, loadSettings, nearestRate,
@@ -15,11 +16,26 @@ import { SOUNDS } from './sounds.ts';
 import type { SoundStatus } from './sounds.ts';
 import { ISLAND_CLEARANCE_PX, READER_CSS } from './styles.ts';
 import { FONTS, FONT_IDS, THEMES, THEME_IDS, THEME_VARS } from './themes.ts';
-import type { Article, ReadingModel, Settings, SoundId } from './types.ts';
+import type {
+  Article, AudioOutApi, NarratorApi, NarratorEvents, NeuralVoiceId, ReadingModel, Settings, SoundId, VoiceChoice,
+  VoiceSelection, VoiceStatus,
+} from './types.ts';
+import { VOICE_NAMES, VoiceNarrator, fallbackNotice } from './voice-narrator.ts';
 
 export interface ReaderHandle {
   /** Para voz e som, tira listeners, grava a posição e limpa o DOM. */
   destroy(): void;
+}
+
+/** O narrador que a tela usa: a fachada da voz (`VoiceNarrator`), com o que só ela tem (status, retry, preload). */
+export type ReaderNarrator = NarratorApi & Pick<VoiceNarrator, 'status' | 'retry' | 'preload'>;
+
+/** Dependências da tela, trocáveis nos testes. Sem elas, a fachada da voz e um `AudioOut` de verdade. */
+export interface ReaderDeps {
+  /** Cria o narrador (padrão: `new VoiceNarrator(model, events, selection, { out })`). */
+  createNarrator?: (model: ReadingModel, events: NarratorEvents, selection: VoiceSelection, out: AudioOutApi) => ReaderNarrator;
+  /** A saída de áudio do leitor, uma só para a voz neural e o som ambiente (padrão: `new AudioOut()`). */
+  audioOut?: AudioOutApi;
 }
 
 export { nearestRate };
@@ -35,6 +51,20 @@ export const NO_VOICE_NOTICE = 'Não encontrei voz em inglês neste navegador.';
  * abaixo da voz; no máximo, com a voz falando (ducking), ≈ −21 dBFS, perto da voz (−20 a −16 dBFS).
  */
 export const SOUND_NOTE = 'Enquanto a voz fala, o fundo abaixa um pouco. No padrão ele fica bem abaixo da voz; no máximo, chega perto dela.';
+/** A mesma nota com a voz neural, que se normaliza acima do fundo (VOICE_TARGET_RMS, 3 dB acima do fundo no máximo). */
+export const SOUND_NOTE_NEURAL = 'Enquanto a voz fala, o fundo abaixa um pouco; a voz fica sempre por cima dele.';
+export const VOICE_LOADING_HINT = 'Carregando a voz…';
+export const VOICE_UNSUPPORTED_HINT = 'A voz neural não roda neste navegador; usando a do navegador.';
+export const RETRY_LABEL = 'Tentar de novo';
+/** Espera de áudio mais longa que isto (carga fria do modelo) é anunciada uma vez pelo aviso. */
+export const WAIT_NOTICE_MS = 1000;
+/** Rótulos dos grupos do select VOZ. */
+export const LOCAL_VOICES_GROUP = 'Neste computador';
+export const BROWSER_VOICES_GROUP = 'Do navegador';
+/** Prefixo do value das vozes do navegador no select (`browser:<voiceURI>`; vazio = a padrão do idioma). */
+export const BROWSER_VALUE_PREFIX = 'browser:';
+/** As vozes neurais do select, na ordem (a primeira é a padrão). */
+export const NEURAL_VOICES: readonly NeuralVoiceId[] = ['kitten-bella', 'piper-kristin'];
 /** Tocando, sem o ponteiro perto nem foco de teclado nas ilhas por este tempo: ilhas compactas. */
 export const COMPACT_DELAY_MS = 2500;
 /** Ponteiro a menos disto da borda de baixo conta como "perto das ilhas". */
@@ -206,6 +236,44 @@ export function isPointerNear(clientY: number, bottom: number): boolean {
 /** Resumo do som para o nome acessível do botão da ilha: como o rótulo, mas "Sem som de fundo". */
 export function soundSummary(sound: SoundId | null, statuses: SoundStatuses = {}): string {
   return sound ? soundShort(sound, statuses) : 'Sem som de fundo';
+}
+
+/** A voz neural está (ou vai estar) falando: carregando ou pronta. Na reserva e na voz escolhida do navegador, não. */
+export function isNeural(status: VoiceStatus): boolean {
+  return status.state !== 'browser';
+}
+
+/** A nota da aba Som conforme o motor: a neural fica por cima do fundo; a do navegador, depende do volume. */
+export function soundNote(status: VoiceStatus): string {
+  return isNeural(status) ? SOUND_NOTE_NEURAL : SOUND_NOTE;
+}
+
+/** O value do select VOZ para a escolha: a voz neural, ou `browser:<uri>` (uri vazio = a padrão do idioma). */
+export function voiceValue(choice: VoiceChoice, browserVoiceURI: string | null): string {
+  return choice === 'browser' ? `${BROWSER_VALUE_PREFIX}${browserVoiceURI ?? ''}` : choice;
+}
+
+/** O inverso de voiceValue: o que o select escolheu. null = value desconhecido. */
+export function parseVoiceValue(value: string): { choice: VoiceChoice; browserVoiceURI: string | null } | null {
+  if (value.startsWith(BROWSER_VALUE_PREFIX)) {
+    const uri = value.slice(BROWSER_VALUE_PREFIX.length);
+    return { choice: 'browser', browserVoiceURI: uri || null };
+  }
+  return (NEURAL_VOICES as readonly string[]).includes(value) ? { choice: value as NeuralVoiceId, browserVoiceURI: null } : null;
+}
+
+/**
+ * A dica embaixo do select VOZ: "Carregando a voz…", o motivo da reserva (com "Tentar de novo" quando a
+ * falha pode passar), "não roda neste navegador", ou nada. Sem voz do navegador no idioma (L11), a voz do
+ * navegador que fala é a padrão: isso se soma à dica.
+ */
+export function voiceHint(status: VoiceStatus, choice: VoiceChoice, noBrowserVoice = false): { text: string; retry: boolean } {
+  if (status.state === 'loading') return { text: VOICE_LOADING_HINT, retry: false };
+  if (status.state === 'ready') return { text: '', retry: false };
+  const join = (t: string): string => (noBrowserVoice ? (t ? `${t} ${NO_VOICE_NOTICE}` : NO_VOICE_NOTICE) : t);
+  if (status.reason === 'unsupported') return { text: join(VOICE_UNSUPPORTED_HINT), retry: false };
+  if (status.reason === 'chosen' || choice === 'browser') return { text: join(''), retry: false };
+  return { text: join(fallbackNotice(status.reason, choice) ?? ''), retry: true };
 }
 
 /** "0,7×", "1×", "1,2×". */
@@ -386,7 +454,7 @@ function installStyles(doc: Document): () => void {
   return () => style.remove();
 }
 
-export async function mountReader(host: HTMLElement, article: Article): Promise<ReaderHandle> {
+export async function mountReader(host: HTMLElement, article: Article, deps: ReaderDeps = {}): Promise<ReaderHandle> {
   const doc: Document = host.ownerDocument ?? document;
   const win = (doc.defaultView ?? globalThis) as Window & typeof globalThis;
 
@@ -407,6 +475,9 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   let openPop: PopId | null = null;
   let playing = false;
+  /** Tocando, mas sem áudio ainda (carga da voz neural ou trecho atrasado). */
+  let waiting = false;
+  let waitNoticeTimer: ReturnType<typeof setTimeout> | null = null;
   let pointerNear = false;
   let focusInDock = false;
   let compact = false;
@@ -552,21 +623,51 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
       focusSwitch));
 
   // Painel de ajustes: aba Som
+  // VOZ: as neurais do pacote ("Neste computador") e as do navegador ("Do navegador", value browser:<uri>).
+  // As do navegador chegam depois (loadVoices); até lá o grupo diz "Carregando vozes…".
   const voiceByURI = new Map<string, SpeechSynthesisVoice>();
-  const voiceSelect = el(doc, 'select', { class: 'ut-select', id: 'ut-voice', disabled: true },
-    el(doc, 'option', { value: '' }, 'Carregando vozes…'));
+  /** As vozes do navegador no idioma, na ordem do sortVoices (vazia antes de carregar e se não houver). */
+  let browserVoices: SpeechSynthesisVoice[] = [];
+  /** loadVoices terminou sem nenhuma voz no idioma (L11). */
+  let noBrowserVoice = false;
+  const browserGroup = el(doc, 'optgroup', { label: BROWSER_VOICES_GROUP },
+    el(doc, 'option', { value: voiceValue('browser', settings.browserVoiceURI) }, 'Carregando vozes…'));
+  const voiceSelect = el(doc, 'select', { class: 'ut-select', id: 'ut-voice' },
+    el(doc, 'optgroup', { label: LOCAL_VOICES_GROUP },
+      ...NEURAL_VOICES.map((id) => el(doc, 'option', { value: id }, VOICE_NAMES[id]))),
+    browserGroup);
   voiceSelect.addEventListener('change', () => {
-    const v = voiceByURI.get(voiceSelect.value) ?? null;
-    narrator.setVoice(v);
-    update({ browserVoiceURI: v ? v.voiceURI : null });
+    const picked = parseVoiceValue(voiceSelect.value);
+    if (!picked) return;
+    if (picked.choice === 'browser') {
+      const v = picked.browserVoiceURI ? voiceByURI.get(picked.browserVoiceURI) ?? null : null;
+      // O browserVoiceURI só muda com uma voz de verdade da lista. A opção provisória ("Carregando
+      // vozes…", antes do loadVoices) e a "Voz padrão do navegador" não apagam a voz lembrada.
+      if (v) update({ voice: 'browser', browserVoiceURI: v.voiceURI });
+      else update({ voice: 'browser' });
+      narrator.setVoice({ choice: 'browser', browserVoice: v ?? reserveVoice() });
+    } else {
+      // A voz do navegador escolhida antes fica guardada: é a reserva.
+      update({ voice: picked.choice });
+      narrator.setVoice({ choice: picked.choice, browserVoice: reserveVoice() });
+    }
+    renderVoice();
   });
-  const voiceHint = el(doc, 'p', { class: 'ut-voice-hint', hidden: true });
+  // A dica: um texto e, na reserva por falha, o botão "Tentar de novo".
+  const voiceHintText = el(doc, 'span', { class: 'ut-voice-hint-text', id: 'ut-voice-hint-text' });
+  // Pelo Tab, o botão chega sozinho: a descrição é o motivo da reserva.
+  const retryBtn = el(doc, 'button',
+    { type: 'button', class: 'ut-voice-retry', 'aria-describedby': 'ut-voice-hint-text', hidden: true }, RETRY_LABEL);
+  // O botão some com o status novo (renderVoice): se o foco estava nele, vai para o select.
+  retryBtn.addEventListener('click', () => narrator.retry());
+  const voiceHintEl = el(doc, 'p', { class: 'ut-voice-hint', hidden: true }, voiceHintText, retryBtn);
+  const soundNoteEl = el(doc, 'p', { class: 'ut-note' }, SOUND_NOTE_NEURAL);
 
   /** Volume da voz (0–100 no controle; o narrador recebe 0–1). */
   const voiceVolumeRange = rangeInput('Volume da voz', { min: 0, max: 100, step: 1 }, settings.voiceVolume, percent, (v) => {
     narrator.setVolume(v / 100);
     update({ voiceVolume: v });
-    ambience.duck(narrator.playing && v > 0); // voz muda não abaixa o fundo
+    applyDuck(); // voz muda não abaixa o fundo
   }, 'voz');
   voiceVolumeRange.label.classList.add('ut-voice-volume');
 
@@ -616,9 +717,9 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
       el(doc, 'div', { class: 'ut-group' },
         el(doc, 'label', { class: 'ut-sec', for: 'ut-voice' }, 'Voz'),
         voiceSelect,
-        voiceHint),
+        voiceHintEl),
       el(doc, 'div', { class: 'ut-ranges' }, voiceVolumeRange.label, soundVolumeRange.label),
-      el(doc, 'p', { class: 'ut-note' }, SOUND_NOTE)));
+      soundNoteEl));
 
   // Abas pílula: a selecionada é a única no Tab (tabindex itinerante); ←/→, Home e End trocam.
   const DRAWER_TABS: readonly DrawerTab[] = ['look', 'sound'];
@@ -726,7 +827,11 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
   root.append(header, body, dock);
 
   // ---------------------------------------------------------------- voz e som
-  const narrator = new Narrator(model, {
+  // Uma saída de áudio por leitor: a voz neural e o som ambiente no mesmo AudioContext (nasce no gesto).
+  const out: AudioOutApi = deps.audioOut ?? new AudioOut();
+  const createNarrator = deps.createNarrator
+    ?? ((m: ReadingModel, ev: NarratorEvents, sel: VoiceSelection, o: AudioOutApi) => new VoiceNarrator(m, ev, sel, { out: o }));
+  const events: NarratorEvents = {
     onWord(i) {
       if (destroyed) return;
       ended = false;
@@ -738,7 +843,8 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     onPlayState(isPlaying) {
       if (destroyed) return;
       updatePlay(isPlaying);
-      ambience.duck(isPlaying && settings.voiceVolume > 0); // voz em 0% não abaixa o fundo
+      if (!isPlaying) showWaiting(false); // pausado não espera áudio
+      applyDuck();
     },
     onEnd() {
       if (destroyed) return;
@@ -750,21 +856,105 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
     onNotice(message) {
       if (!destroyed) notice(message);
     },
-  });
+    onVoiceStatus(status) {
+      if (destroyed) return;
+      voiceStatus = status;
+      renderVoice();
+    },
+    onWaiting(w) {
+      if (destroyed) return;
+      showWaiting(w);
+    },
+  };
+  // A voz do navegador ainda não carregou: a reserva (ou a escolhida) é a padrão do idioma até o loadVoices.
+  const narrator: ReaderNarrator = createNarrator(model, events, { choice: settings.voice, browserVoice: null }, out);
+  // A montagem não emite nada: o status se lê aqui. A posição salva vai já, no mesmo tick: a carga em
+  // ocioso da voz neural prepara a cabeça a partir dela.
+  let voiceStatus: VoiceStatus = narrator.status;
+  const startAt = savedPos !== null && savedPos < total ? savedPos : 0;
+  if (startAt > 0) narrator.jumpTo(startAt); // parado: o narrador só guarda a palavra
   narrator.setRate(settings.rate);
   narrator.setVolume(settings.voiceVolume / 100);
 
-  const ambience = new Ambience({ onStatus: (id, status) => showSoundStatus(id, status) });
+  const ambience = new Ambience({ onStatus: (id, status) => showSoundStatus(id, status), out });
   ambience.setVolume(settings.soundVolume);
   ambience.setSound(settings.sound);
 
-  /** Chamado SÍNCRONO dentro do gesto (play, duplo clique, toque num som). */
+  /**
+   * Chamado SÍNCRONO dentro do gesto (play, duplo clique, toque num som). A saída de áudio é retomada a
+   * cada gesto (o ensure() cria o contexto na primeira vez); o ambiente sobe uma vez.
+   */
   function ensureAudio(): void {
-    if (audioStarted || destroyed) return;
+    if (destroyed) return;
+    try {
+      out.ensure();
+    } catch {
+      // sem Web Audio (testes no Node): a voz do navegador não precisa dele
+    }
+    if (audioStarted) return;
     audioStarted = true;
     ambience.start().catch(() => {
       audioStarted = false; // o próximo gesto tenta de novo
     });
+  }
+
+  /** A voz do navegador para a reserva: a escolhida (browserVoiceURI) ou, sem ela, a primeira do idioma. */
+  function reserveVoice(): SpeechSynthesisVoice | null {
+    return (settings.browserVoiceURI ? voiceByURI.get(settings.browserVoiceURI) : undefined) ?? browserVoices[0] ?? null;
+  }
+
+  /** Select, dica e nota da aba Som conforme a escolha e o status da voz. */
+  function renderVoice(): void {
+    selectVoiceOption(voiceValue(settings.voice, settings.browserVoiceURI));
+    const hint = voiceHint(voiceStatus, settings.voice, noBrowserVoice);
+    voiceHintText.textContent = hint.text;
+    const hadFocus = activeElement() === retryBtn;
+    retryBtn.hidden = !hint.retry;
+    voiceHintEl.hidden = hint.text === '' && !hint.retry;
+    if (hadFocus && retryBtn.hidden && typeof voiceSelect.focus === 'function') voiceSelect.focus();
+    soundNoteEl.textContent = soundNote(voiceStatus);
+  }
+
+  /**
+   * Marca a opção do select. A do navegador escolhida que sumiu (ou sem preferência, ou sem nenhuma no
+   * idioma): a primeira do grupo "Do navegador", sem gravar. Pelo `selected` das opções, que vale também
+   * entre grupos; desmarca as outras antes de marcar a certa.
+   */
+  function selectVoiceOption(value: string): void {
+    const options = Array.from(voiceSelect.querySelectorAll('option'));
+    const target = options.find((o) => o.value === value)
+      ?? (settings.voice === 'browser' ? browserGroup.querySelector('option') : null);
+    for (const o of options) if (o !== target && o.selected) o.selected = false;
+    if (target && !target.selected) target.selected = true;
+  }
+
+  /**
+   * Esperando o áudio: aria-busy no play e o anel que pulsa (CSS), sem mexer no layout. O fundo volta ao
+   * normal enquanto não há voz; espera que passa de WAIT_NOTICE_MS (carga fria) é anunciada uma vez.
+   */
+  function showWaiting(w: boolean): void {
+    if (w === waiting) return;
+    waiting = w;
+    if (w) playBtn.setAttribute('aria-busy', 'true');
+    else playBtn.removeAttribute('aria-busy');
+    clearWaitNotice();
+    if (w) {
+      waitNoticeTimer = setTimeout(() => {
+        waitNoticeTimer = null;
+        if (!destroyed && waiting) notice(VOICE_LOADING_HINT);
+      }, WAIT_NOTICE_MS);
+    }
+    applyDuck();
+  }
+
+  function clearWaitNotice(): void {
+    if (waitNoticeTimer !== null) clearTimeout(waitNoticeTimer);
+    waitNoticeTimer = null;
+  }
+
+  /** O fundo só abaixa com a voz soando: tocando, sem espera de áudio e com o volume dela acima de 0. */
+  function applyDuck(): void {
+    ambience.duck(playing && !waiting && settings.voiceVolume > 0);
   }
 
   /** O Ambience mudou o estado de carga de um som: guarda, redesenha e, se não carregou, avisa. */
@@ -1328,14 +1518,16 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
       void flushPending();
       if (noticeTimer !== null) clearTimeout(noticeTimer);
       noticeTimer = null;
+      clearWaitNotice();
       clearCompactTimer();
       if (jumpTimer !== null) clearTimeout(jumpTimer);
       jumpTimer = null;
       win.removeEventListener('keydown', onKeyDown, true);
       win.removeEventListener('pagehide', onPageHide);
       doc.removeEventListener('visibilitychange', onVisibility);
-      narrator.destroy();
+      narrator.destroy(); // encerra o Worker da voz neural e para o som já agendado
       ambience.destroy();
+      out.destroy(); // fecha o AudioContext (o do fundo e o da voz são o mesmo)
       root.remove();
       uninstallStyles();
     },
@@ -1343,44 +1535,43 @@ export async function mountReader(host: HTMLElement, article: Article): Promise<
 
   // ---------------------------------------------------------------- vozes (sem travar a montagem)
 
+  // Chegaram as vozes do navegador: o grupo "Do navegador" se preenche e a fachada recebe a voz dele com a
+  // MESMA escolha (só a reserva, ou a do navegador escolhida, muda; o motor não é trocado).
+  const defaultBrowserOption = (): HTMLOptionElement =>
+    el(doc, 'option', { value: voiceValue('browser', null) }, 'Voz padrão do navegador');
   void loadVoices()
     .then((all) => {
       if (destroyed) return;
       const voices = sortVoices(all, model.lang);
-      voiceSelect.replaceChildren();
+      browserVoices = voices;
       voiceByURI.clear();
       if (voices.length === 0) {
-        // L11: avisa e o play segue com a voz padrão do lang.
-        voiceSelect.appendChild(el(doc, 'option', { value: '' }, 'Voz padrão do navegador'));
-        voiceSelect.disabled = true;
-        voiceHint.textContent = NO_VOICE_NOTICE;
-        voiceHint.hidden = false;
-        narrator.setVoice(null);
-        notice(NO_VOICE_NOTICE);
+        // L11: o play segue com a voz padrão do lang; o aviso só quando é ela que vai falar.
+        noBrowserVoice = true;
+        browserGroup.replaceChildren(defaultBrowserOption());
+        renderVoice();
+        if (voiceStatus.state === 'browser') notice(NO_VOICE_NOTICE);
         return;
       }
-      for (const v of voices) {
+      browserGroup.replaceChildren(...voices.map((v) => {
         voiceByURI.set(v.voiceURI, v);
-        voiceSelect.appendChild(el(doc, 'option', { value: v.voiceURI }, v.localService ? v.name : `${v.name} (online)`));
-      }
-      // Sem preferência (ou a salva sumiu): a primeira da ordem do sortVoices, sem gravar a escolha.
-      const chosen = (settings.browserVoiceURI ? voiceByURI.get(settings.browserVoiceURI) : undefined) ?? voices[0];
-      voiceSelect.value = chosen.voiceURI;
-      voiceSelect.disabled = false;
-      narrator.setVoice(chosen);
+        return el(doc, 'option', { value: voiceValue('browser', v.voiceURI) }, v.localService ? v.name : `${v.name} (online)`);
+      }));
+      renderVoice();
+      narrator.setVoice({ choice: settings.voice, browserVoice: reserveVoice() });
     })
     .catch(() => {
       if (destroyed) return;
-      voiceSelect.replaceChildren(el(doc, 'option', { value: '' }, 'Voz padrão do navegador'));
+      browserGroup.replaceChildren(defaultBrowserOption());
+      renderVoice();
     });
 
   // ---------------------------------------------------------------- entra na tela, parado
 
   applySettings();
+  renderVoice();
   host.appendChild(root);
-  const start = savedPos !== null && savedPos < total ? savedPos : 0;
-  if (start > 0) narrator.jumpTo(start); // parado: o narrador só guarda a palavra
-  showWord(start);
+  showWord(startAt);
   updateProgress();
   updatePlay(false);
   scheduleScroll(true, false);
