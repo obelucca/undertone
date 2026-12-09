@@ -275,6 +275,8 @@ a aba. Nada sai da máquina.
   `music-stream { readerTabId, streamId, tabId, origin, title }`; só o leitor daquela aba responde, depois
   do `getUserMedia({ audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId } } })`. O background
   guarda a aba (`music` na sessão) só com a resposta ok. Uma música por vez: conectar outra solta a anterior.
+  Leitor que não responde em `READER_REPLY_MS` (10 s), ou responde algo estranho, recebe um `music-stop`: se a
+  captura abrir depois, ela é largada em vez de tocar sem registro no background.
 - **Áudio**: com a captura, o Chrome para de tocar a aba localmente e o som sai pelo `AudioOut` do leitor:
   fonte → nível → volume → abaixa → pausa → limitador (o do ambiente) → `ambientIn` → teto de −1 dBFS.
 - **Volume**: `setVolume(0..100)`, curva `soundVolumeGain` ((v/100)²), já descontando a compensação do
@@ -292,8 +294,12 @@ a aba. Nada sai da máquina.
 - **Pausa**: `pause()`/`resume()` pedem ao background `music-media`; com a permissão do site, ele injeta na aba
   `pauseTabMedia`/`resumeTabMedia`: pausa os `<audio>`/`<video>` que tocam com som, lembra quais, e retoma
   exatamente esses (se a pessoa deu play numa delas, sai da lista). No Spotify Web, sem mídia no DOM, clica no
-  `[data-testid="control-button-playpause"]` se está tocando. Sem permissão ou com falha: **plano B**, ganho 0
-  enquanto pausado. `pause()` devolve `'tab' | 'mute' | 'none'`. Pedidos repetidos ou fora de ordem
+  `[data-testid="control-button-playpause"]` se está tocando, e observa o rodapé do player
+  (`MutationObserver` na subárvore: o botão é re-renderizado): se a pessoa der play depois da nossa pausa pegar,
+  a pausa deixa de ser nossa e a retomada não clica. A origem conectada vai por `args` às duas funções, que a
+  conferem dentro da aba (`location.origin`): a aba que navegou entre a checagem e a injeção não é tocada. Só
+  conta como pausa na aba a que achou o que pausar (`acted`); sem mídia tocando (`new Audio()` fora do DOM,
+  iframe, botão do Spotify mudado), sem permissão ou com falha: **plano B**, ganho 0 enquanto pausado. `pause()` devolve `'tab' | 'mute' | 'none'`. Pedidos repetidos ou fora de ordem
   terminam no último pedido; o mudo é função do pedido mais recente, então nunca fica preso. **Cada conexão
   nova começa tocando**: uma pausa pedida antes não vale para ela.
 - **Pausa junto com a leitura** (a tela, `app.ts`, decisão do Cleber em 09/12/2026): a música segue as
@@ -646,6 +652,13 @@ Fontes de leitura: `'Undertone Literata', Georgia, serif` · `'Undertone Atkinso
     instalação. No clique de "Usar esta aba como música", o popup pede (`chrome.permissions.request`, dentro
     do gesto) só a origem daquela aba (`https://open.spotify.com/*`). Serve para pausar e retomar a mídia
     na aba junto com a leitura. Negada, a música toca igual, e a pausa cai no plano B (ganho 0 no leitor).
+    **A permissão do site fica concedida depois do "Desconectar"**, de propósito: conectar a mesma música de
+    novo não pergunta outra vez. Quem quiser tirar, tira nos detalhes da extensão. O `http://*/*` fica
+    (rádio e player local em http).
+- `minimum_chrome_version: "116"` (M1): o `tabCapture.getMediaStreamId` com `consumerTabId`, chamado do
+  service worker, é do Chrome 116. Sem `externally_connectable` (travado no teste do manifesto).
+- `tabs.onUpdated` sem filtro: o Chrome não aceita filtro nesse evento (o `{ properties }` é do Firefox). O
+  ouvinte só age com `status: 'loading'` ou URL nova, e o resto volta na hora.
 - CSP e isolamento com a música: o `getUserMedia` de aba não passa pela CSP (não é rede nem `media-src`; o
   stream vai direto para o Web Audio) nem pelo COOP/COEP (`credentialless` só afeta subrecursos de outra
   origem). A CSP e o isolamento continuam os mesmos.

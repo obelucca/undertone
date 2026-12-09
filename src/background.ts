@@ -42,8 +42,8 @@ const music = new MusicHost({
   sendToReader: (cmd) => chrome.runtime.sendMessage(cmd),
   hasHostPermission: (pattern) => chrome.permissions.contains({ origins: [pattern] }),
   // Só na aba da música, só no quadro principal, e só a pausa ou a retomada de tab-media.ts.
-  runInTab: async (tabId, func) => {
-    const [first] = await chrome.scripting.executeScript({ target: { tabId }, func });
+  runInTab: async (tabId, func, origin) => {
+    const [first] = await chrome.scripting.executeScript({ target: { tabId }, func, args: [origin] });
     return first?.result ?? null;
   },
   now: () => Date.now(),

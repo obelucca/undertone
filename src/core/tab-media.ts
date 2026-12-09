@@ -4,7 +4,11 @@
 // fica numa global de lá entre a pausa e a retomada.
 //
 // As `func` são SERIALIZADAS: não podem usar nada de fora delas (nem import, nem constante do módulo,
-// nem outra função daqui). Tudo o que precisam está dentro de cada uma.
+// nem outra função daqui). Tudo o que precisam está dentro de cada uma; a origem esperada chega por `args`.
+//
+// A origem é conferida de novo DENTRO da aba: entre o background olhar a URL da aba e a injeção rodar, a aba
+// pode ter navegado para outro site (com a permissão `<all_urls>` opcional concedida para os dois, o
+// executeScript iria). Origem diferente: não faz nada.
 
 /** O que a injeção devolve. `acted`: havia mídia tocando (pausa) ou pausada por nós (retomada). */
 export interface TabMediaResult {
@@ -13,7 +17,10 @@ export interface TabMediaResult {
   how: 'media' | 'spotify' | 'none';
 }
 
-/** Global do mundo isolado com o que a pausa segurou. */
+/**
+ * Global do mundo isolado com o que a pausa segurou. `spotify`: a pausa foi pelo botão do player; `watch`
+ * desliga o observador que esquece essa pausa se a pessoa der play por conta própria.
+ */
 export const TAB_MEDIA_KEY = '__undertoneMusicHold';
 
 /**
@@ -24,9 +31,10 @@ export const TAB_MEDIA_KEY = '__undertoneMusicHold';
  * Sem mídia tocando no DOM e no Spotify Web, que toca por um elemento fora do documento: clica no
  * play/pause do player, se ele está tocando.
  */
-export function pauseTabMedia(): TabMediaResult {
+export function pauseTabMedia(expectedOrigin: string): TabMediaResult {
+  if (location.origin !== expectedOrigin) return { acted: false, how: 'none' };
   const KEY = '__undertoneMusicHold';
-  type Hold = { media: Set<HTMLMediaElement>; spotify: boolean };
+  type Hold = { media: Set<HTMLMediaElement>; spotify: boolean; watch?: MutationObserver | null };
   const scope = globalThis as unknown as Record<string, unknown>;
   // Propriedade própria só: um <img name="__undertoneMusicHold"> do site é propriedade nomeada da Window.
   const prev = Object.hasOwn(scope, KEY) ? (scope[KEY] as Hold) : null;
@@ -51,14 +59,38 @@ export function pauseTabMedia(): TabMediaResult {
     // ESPECÍFICO DO SPOTIFY WEB. O áudio sai de um <video> que não está no documento, então não dá para
     // achar pelo DOM; o caminho é o botão do player. `data-testid` é o atributo estável deles (o aria-label
     // muda com a língua). Tocando: o mediaSession diz 'playing'; sem ele, o rótulo "Pause"/"Pausar".
-    const button = document.querySelector<HTMLElement>('[data-testid="control-button-playpause"]');
-    const state = navigator.mediaSession?.playbackState;
-    const label = button?.getAttribute('aria-label') ?? '';
-    const playing = state === 'playing' || ((state === undefined || state === 'none') && /^paus/i.test(label));
-    if (button && playing) {
+    const BUTTON = '[data-testid="control-button-playpause"]';
+    const isPlaying = (): boolean => {
+      const b = document.querySelector<HTMLElement>(BUTTON);
+      const state = navigator.mediaSession?.playbackState;
+      const label = b?.getAttribute('aria-label') ?? '';
+      return state === 'playing' || ((state === undefined || state === 'none') && /^paus/i.test(label));
+    };
+    const button = document.querySelector<HTMLElement>(BUTTON);
+    if (button && isPlaying()) {
       button.click();
       hold.spotify = true;
       how = 'spotify';
+      // A pessoa pode dar play (e pausar de novo) no player antes da nossa retomada: aí a pausa não é mais
+      // nossa e a retomada não pode dar play. O botão é re-renderizado a cada troca, então o observador fica
+      // no rodapé do player (subárvore inteira). Só vale "tocando" depois de ver a nossa pausa pegar: o
+      // rótulo ainda diz "Pause" logo depois do clique.
+      hold.watch?.disconnect();
+      const bar = button.closest('footer, [data-testid="now-playing-bar"]') ?? document.body;
+      if (bar && typeof MutationObserver === 'function') {
+        let sawPaused = !isPlaying();
+        const watch = new MutationObserver(() => {
+          if (!isPlaying()) {
+            sawPaused = true;
+          } else if (sawPaused) {
+            hold.spotify = false;
+            hold.watch = null;
+            watch.disconnect();
+          }
+        });
+        watch.observe(bar, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-label'] });
+        hold.watch = watch;
+      }
     }
   }
 
@@ -68,16 +100,23 @@ export function pauseTabMedia(): TabMediaResult {
 
 /**
  * Retoma só o que a pausa segurou e que continua pausado e no documento. A lista é esquecida: retomar de
- * novo não faz nada. No Spotify Web, só clica se o player não estiver tocando (a pessoa pode ter dado play).
+ * novo não faz nada. No Spotify Web, só clica se a pausa ainda é nossa (a pessoa não deu play desde ela) e o
+ * player não está tocando.
  */
-export function resumeTabMedia(): TabMediaResult {
+export function resumeTabMedia(expectedOrigin: string): TabMediaResult {
+  if (location.origin !== expectedOrigin) return { acted: false, how: 'none' };
   const KEY = '__undertoneMusicHold';
-  type Hold = { media: Set<HTMLMediaElement>; spotify: boolean };
+  type Hold = { media: Set<HTMLMediaElement>; spotify: boolean; watch?: MutationObserver | null };
   const scope = globalThis as unknown as Record<string, unknown>;
   if (!Object.hasOwn(scope, KEY)) return { acted: false, how: 'none' };
   const hold = scope[KEY] as Hold;
   delete scope[KEY];
   if (!hold || !(hold.media instanceof Set)) return { acted: false, how: 'none' };
+  try {
+    hold.watch?.disconnect();
+  } catch {
+    // observador de um documento que já foi: nada a desligar
+  }
 
   let resumed = 0;
   for (const el of hold.media) {

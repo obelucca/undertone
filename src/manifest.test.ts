@@ -25,6 +25,11 @@ test('host só opcional, http(s), pedido site a site no clique de conectar a mú
 test('nenhum recurso exposto a páginas web e nenhum content script fixo', () => {
   assert.equal('web_accessible_resources' in manifest, false);
   assert.equal('content_scripts' in manifest, false);
+  assert.equal('externally_connectable' in manifest, false, 'nenhuma página nem extensão de fora fala com a nossa');
+});
+
+test('Chrome 116 no mínimo: o getMediaStreamId com consumerTabId vindo do service worker (M1)', () => {
+  assert.equal(manifest.minimum_chrome_version, '116');
 });
 
 test('comandos: só open-reader (Alt+Shift+U)', () => {

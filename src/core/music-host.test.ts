@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
-import { MUSIC_KEY, MusicHost, READERS_KEY, type HostTab, type MusicRecord } from './music-host.ts';
+import { describe, test, type TestContext } from 'node:test';
+import { MUSIC_KEY, MusicHost, READERS_KEY, READER_REPLY_MS, type HostTab, type MusicRecord } from './music-host.ts';
 import { MUSIC_BAD_TAB, MUSIC_CAPTURE_FAILED, MUSIC_NO_READER, MUSIC_READER_FAILED } from './music-protocol.ts';
 import { pauseTabMedia, resumeTabMedia } from './tab-media.ts';
 import type { MusicCommand } from './types.ts';
@@ -14,7 +14,7 @@ function setup() {
   const tabs = new Map<number, HostTab>();
   const granted = new Set<string>();
   const sent: MusicCommand[] = [];
-  const injected: { tabId: number; func: () => unknown }[] = [];
+  const injected: { tabId: number; func: (origin: string) => unknown; origin: string }[] = [];
   const streamRequests: { targetTabId: number; consumerTabId: number }[] = [];
   let clock = 1000;
   const env = {
@@ -27,7 +27,7 @@ function setup() {
     /** Resposta do leitor ao music-stream (padrão: conectou). */
     readerReply: (_cmd: MusicCommand): unknown => ({ ok: true }),
     streamId: async (): Promise<string> => 'stream-1',
-    inject: (_func: () => unknown): unknown => ({ acted: true, how: 'media' }),
+    inject: (_func: (origin: string) => unknown): unknown => ({ acted: true, how: 'media' }),
     tick(ms = 10) {
       clock += ms;
     },
@@ -53,8 +53,8 @@ function setup() {
       return env.readerReply(cmd);
     },
     hasHostPermission: async (pattern) => granted.has(pattern),
-    runInTab: async (tabId, func) => {
-      injected.push({ tabId, func });
+    runInTab: async (tabId, func, origin) => {
+      injected.push({ tabId, func, origin });
       return env.inject(func);
     },
     now: () => clock,
@@ -141,9 +141,29 @@ describe('MusicHost: conectar', () => {
     await withReaders(t);
     t.env.readerReply = () => ({ ok: false, error: 'O Chrome não deixou capturar o som desta aba.' });
     assert.deepEqual(await t.host.handle({ type: 'music-connect', tabId: 7 }), { ok: false, error: MUSIC_CAPTURE_FAILED });
+    assert.equal(t.sent.at(-1)?.type, 'music-stream', 'recusa explícita: o leitor já está em erro, sem "pare"');
     t.env.readerReply = () => undefined;
     assert.deepEqual(await t.host.handle({ type: 'music-connect', tabId: 7 }), { ok: false, error: MUSIC_READER_FAILED });
     assert.equal(record(t), undefined);
+  });
+
+  test('o leitor responde depois do prazo: erro, e o "pare" vai a ele (a captura atrasada não fica sem registro)', async (tc: TestContext) => {
+    const t = setup();
+    await withReaders(t);
+    tc.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      t.env.readerReply = (cmd) => (cmd.type === 'music-stream' ? new Promise(() => {}) : { ok: true });
+      const pending = t.host.handle({ type: 'music-connect', tabId: 7 });
+      for (let i = 0; i < 50 && t.sent.length === 0; i++) await new Promise((r) => setImmediate(r));
+      assert.equal(t.sent.length, 1);
+      tc.mock.timers.tick(READER_REPLY_MS);
+      assert.deepEqual(await pending, { ok: false, error: MUSIC_READER_FAILED });
+      assert.deepEqual(t.sent.map((c) => c.type), ['music-stream', 'music-stop']);
+      assert.equal(t.sent[1]?.readerTabId, 11);
+      assert.equal(record(t), undefined);
+    } finally {
+      tc.mock.timers.reset();
+    }
   });
 
   test('a mesma aba no mesmo leitor: já conectada, sem segunda captura', async () => {
@@ -204,12 +224,21 @@ describe('MusicHost: pausa e retomada na aba', () => {
   test('com a permissão do site: injeta a pausa SÓ na aba da música, e lembra que pausou', async () => {
     const t = await connected(true);
     assert.deepEqual(await t.host.handle({ type: 'music-media', action: 'pause' }, 11), { ok: true, acted: true });
-    assert.deepEqual(t.injected.map((i) => [i.tabId, i.func]), [[7, pauseTabMedia]]);
+    assert.deepEqual(t.injected.map((i) => [i.tabId, i.func, i.origin]), [[7, pauseTabMedia, SPOTIFY]], 'a origem esperada vai por args');
     assert.equal(record(t)?.paused, true);
     t.env.inject = () => ({ acted: false, how: 'none' });
     assert.deepEqual(await t.host.handle({ type: 'music-media', action: 'resume' }, 11), { ok: true, acted: false });
     assert.equal(t.injected[1].func, resumeTabMedia);
     assert.equal(record(t)?.paused, false);
+  });
+
+  test('pausa que não achou mídia (acted: false): não fica marcada como pausada (nada a retomar ao soltar)', async () => {
+    const t = await connected(true);
+    t.env.inject = () => ({ acted: false, how: 'none' });
+    assert.deepEqual(await t.host.handle({ type: 'music-media', action: 'pause' }, 11), { ok: true, acted: false });
+    assert.equal(record(t)?.paused, false);
+    await t.host.handle({ type: 'music-disconnect' });
+    assert.equal(t.injected.length, 1, 'o Desconectar não injeta retomada');
   });
 
   test('sem a permissão: no-permission, nada injetado (a tela cai no plano B)', async () => {

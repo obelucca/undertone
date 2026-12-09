@@ -490,6 +490,17 @@ describe('Music: pausa e retomada', () => {
     assert.equal(t.chain().mute.gain.value, 1);
   });
 
+  test('a pausa na aba não achou mídia tocando (acted: false): plano B, mudo, e a retomada não vai à aba', async () => {
+    const t = setup();
+    t.bridge.reply = () => ({ ok: true, acted: false });
+    await t.music.connect('s', SRC);
+    assert.equal(await t.music.pause(), 'mute');
+    assert.equal(t.chain().mute.gain.value, 0, 'a aba segue tocando: o leitor zera');
+    assert.equal(await t.music.resume(), 'mute');
+    assert.deepEqual(t.bridge.calls, ['pause']);
+    assert.equal(t.chain().mute.gain.value, 1);
+  });
+
   test('a pausa na aba falha (ou o canal cai): plano B', async () => {
     const t = setup();
     t.bridge.media = () => Promise.reject(new Error('canal caiu'));

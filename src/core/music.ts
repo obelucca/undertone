@@ -439,7 +439,9 @@ export class Music implements MusicApi {
       }
       if (gen !== this.gen || !this.link) return; // desconectou ou trocou no meio
       if (action === 'pause') {
-        if (res.ok) this.tabPaused = true;
+        // Só conta a pausa que achou o que pausar: sem mídia tocando no DOM (`new Audio()` solto, iframe, botão
+        // do Spotify mudado) a aba segue tocando, e o certo é o plano B.
+        if (res.ok && res.acted) this.tabPaused = true;
       } else {
         this.tabPaused = false; // retomada que falhou não tem outra tentativa: a aba é da pessoa
         this.lastResume = res.ok ? 'tab' : 'mute';

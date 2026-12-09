@@ -53,8 +53,11 @@ export interface MusicHostDeps {
   sendToReader(cmd: MusicCommand): Promise<unknown>;
   /** chrome.permissions.contains({ origins: [padrão] }). */
   hasHostPermission(pattern: string): Promise<boolean>;
-  /** chrome.scripting.executeScript({ target: { tabId }, func }) → o result do quadro principal. */
-  runInTab(tabId: number, func: () => unknown): Promise<unknown>;
+  /**
+   * chrome.scripting.executeScript({ target: { tabId }, func, args: [origin] }) → o result do quadro principal.
+   * A `func` confere a origem dentro da aba (a aba pode ter navegado entre a checagem e a injeção).
+   */
+  runInTab(tabId: number, func: (origin: string) => unknown, origin: string): Promise<unknown>;
   now(): number;
 }
 
@@ -237,6 +240,11 @@ export class MusicHost {
       reply = null;
     }
     if (!isRecord(reply) || reply.ok !== true) {
+      // Sem resposta (prazo, canal caído, resposta estranha): o leitor pode ainda abrir a captura depois, e
+      // ela ficaria tocando sem registro aqui. O "pare" larga a conexão atrasada (a Music descarta a resposta
+      // velha). Sem esperar: o leitor já não respondeu uma vez, e a fila não fica presa por ele. Uma recusa
+      // explícita (`ok: false`) não precisa: o leitor já está em erro e mostra a mensagem.
+      if (!isRecord(reply) || reply.ok !== false) void this.tell({ type: 'music-stop', readerTabId });
       const error = isRecord(reply) && typeof reply.error === 'string' && reply.error ? reply.error : MUSIC_READER_FAILED;
       return { ok: false, error: error.slice(0, 300) };
     }
@@ -263,9 +271,10 @@ export class MusicHost {
     const music = await this.music();
     if (!music || music.readerTabId !== readerTabId) return { ok: false, reason: 'no-music' };
     if (!(await this.allowed(music))) return { ok: false, reason: 'no-permission' };
-    const result = await this.run(music.tabId, action);
+    const result = await this.run(music, action);
     if (!result) return { ok: false, reason: 'failed' };
-    await this.d.session.set({ [MUSIC_KEY]: { ...music, paused: action === 'pause' } });
+    // Só há o que retomar ao soltar a aba se a pausa achou mídia (acted).
+    await this.d.session.set({ [MUSIC_KEY]: { ...music, paused: action === 'pause' ? result.acted : false } });
     return { ok: true, acted: result.acted };
   }
 
@@ -274,7 +283,7 @@ export class MusicHost {
   /** A aba deixa de ser a da música: retoma o que a pausa segurou (se der) e esquece. */
   private async release(music: MusicRecord): Promise<void> {
     await this.clearMusic();
-    if (music.paused && (await this.allowed(music))) await this.run(music.tabId, 'resume');
+    if (music.paused && (await this.allowed(music))) await this.run(music, 'resume');
   }
 
   /** Permissão do site concedida E a aba ainda nele (a injeção só vai para a origem conectada). */
@@ -290,9 +299,10 @@ export class MusicHost {
     return !!tab && originOf(tab.url) === music.origin;
   }
 
-  private async run(tabId: number, action: 'pause' | 'resume'): Promise<ReturnType<typeof parseTabMediaResult>> {
+  private async run(music: MusicRecord, action: 'pause' | 'resume'): Promise<ReturnType<typeof parseTabMediaResult>> {
     try {
-      return parseTabMediaResult(await this.d.runInTab(tabId, action === 'pause' ? pauseTabMedia : resumeTabMedia));
+      const func = action === 'pause' ? pauseTabMedia : resumeTabMedia;
+      return parseTabMediaResult(await this.d.runInTab(music.tabId, func, music.origin));
     } catch {
       return null;
     }
