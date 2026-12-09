@@ -39,8 +39,8 @@
 // Como a palavra fica junto com a voz:
 // - cada trecho chega do Worker com o PCM e o início exato de cada palavra (`starts`, em s do PCM) e é
 //   agendado na chegada com `AudioBufferSourceNode.start(when, offset)`, sem timer;
-// - a palavra k é OUVIDA em `when + starts[k] − offset`, no relógio do AudioContext; o instante ouvido agora
-//   vem de `getOutputTimestamp()` (`contextTime + (performance.now() − performanceTime)/1000`, nunca além do
+// - a palavra k é OUVIDA em `when + starts[k] − offset + VOICE_CHAIN_LATENCY_S` (o pre-delay do limitador),
+//   no relógio do AudioContext; o instante ouvido agora vem de `getOutputTimestamp()` (`contextTime + (performance.now() − performanceTime)/1000`, nunca além do
 //   `currentTime`), com reserva em `currentTime − outputLatency`;
 // - um laço de requestAnimationFrame emite `onWord(k)` no primeiro quadro em que o ouvido passa desse
 //   instante (atraso < 1 quadro, nunca antes). Aba escondida: um setTimeout grosso só acompanha a posição.
@@ -56,7 +56,7 @@
 //   que furar no meio.
 import { ChunkCache, ChunkPlanner, GenModel, type CachedChunk, type WordRange } from './chunks.ts';
 import { JUMP_DELAY_MS } from './narrator.ts';
-import { VoiceChain, VoiceLevel, clampVolume } from './voice-level.ts';
+import { VOICE_CHAIN_LATENCY_S, VoiceChain, VoiceLevel, clampVolume } from './voice-level.ts';
 import type { AudioOutApi, NarratorCore, NarratorEvents, NeuralVoiceId, ReadingModel, TtsRequest, TtsResponse } from './types.ts';
 
 /** O lado da página da conversa com o Worker (injetável: no node não há Worker). */
@@ -112,8 +112,13 @@ export interface NeuralNarratorEvents extends NarratorEvents {
   onEngineError?(stage: 'load' | 'synth', message: string): void;
 }
 
-/** Retomada e salto em cache começam tanto antes do início da palavra. */
-export const RESUME_LEAD_S = 0.04;
+/**
+ * Retomada e salto em cache começam tanto antes do início da palavra. Pouco: os inícios já vêm adiantados
+ * para o ataque da consoante (KITTEN_ONSET_SHIFT_S); mais que isto tocaria o fim da palavra anterior.
+ */
+export const RESUME_LEAD_S = 0.01;
+/** Fade de entrada quando o som começa no meio do PCM (retomada, salto em cache): sem estalo. */
+export const RESUME_FADE_S = 0.005;
 /** Fade da pausa, do salto e da troca de velocidade. */
 export const PAUSE_FADE_S = 0.015;
 /** O primeiro trecho de uma leitura começa tanto depois do currentTime (o render precisa de folga). */
@@ -128,13 +133,15 @@ export const COARSE_TICK_MS = 250;
 export const EST_WORD_S = 0.36;
 /** Peso da medida nova na média móvel da duração por palavra. */
 export const WORD_S_ALPHA = 0.3;
-/** O silêncio que o motor deixa nas bordas de cada trecho (Kitten: 50 ms antes, 80 ms depois). */
-export const CHUNK_PAD_S = 0.13;
+/** O silêncio que o motor deixa nas bordas de cada trecho (Kitten: 120 ms antes, 80 ms depois). */
+export const CHUNK_PAD_S = 0.2;
 /** Folga entre a geração estimada de um trecho e o fim do áudio à frente. */
 export const FIT_MARGIN_S = 0.25;
 /** O primeiro som de uma leitura nunca atrasa mais que isto à espera dos trechos seguintes. */
 export const MAX_START_DELAY_S = 2;
 const TRACE_MAX = 50_000;
+/** Pedidos descartados por um salto cujo resultado ainda pode chegar (para o cache). */
+const DROPPED_MAX = 4;
 
 interface Segment {
   when: number;
@@ -241,6 +248,8 @@ export class NeuralNarrator implements NarratorCore {
   private port: TtsPort | null = null;
   private nextId = 1;
   private requests = new Map<number, Req>();
+  /** Descartados por um salto: o resultado, se chegar, vai só para o cache. */
+  private dropped = new Map<number, Req>();
   private session: Session | null = null;
 
   private word = 0;
@@ -413,6 +422,7 @@ export class NeuralNarrator implements NarratorCore {
     const port = this.port;
     this.port = null;
     this.requests.clear();
+    this.dropped.clear();
     try { port?.terminate(); } catch { /* já encerrado */ }
     try { this.chain?.disconnect(); } catch { /* idem */ }
     this.chain = null;
@@ -470,6 +480,7 @@ export class NeuralNarrator implements NarratorCore {
     const port = this.port;
     this.port = null;
     this.requests.clear();
+    this.dropped.clear();
     try { port?.terminate(); } catch { /* já encerrado */ }
     this.events.onEngineError?.('load', message);
     if (this.destroyed) return;
@@ -487,6 +498,9 @@ export class NeuralNarrator implements NarratorCore {
   /** Salto (ou troca de velocidade): descarta o que o Worker gerava e recomeça da palavra `i` depois do atraso. */
   private restartAt(i: number): void {
     if (this.port && this.requests.size) this.port.post({ type: 'drop', below: this.nextId });
+    // o que o Worker já está rodando ainda chega (o run não para): vai para o cache, sem agendar
+    for (const r of this.requests.values()) this.dropped.set(r.id, r);
+    while (this.dropped.size > DROPPED_MAX) this.dropped.delete(this.dropped.keys().next().value!);
     this.requests.clear();
     this.begin(i, JUMP_DELAY_MS);
   }
@@ -576,9 +590,9 @@ export class NeuralNarrator implements NarratorCore {
   private aheadSeconds(s: Session): number {
     const heard = this.ctx ? this.heard() : 0;
     // o agendado conta uma vez só, até o fim do último trecho (somar trecho a trecho contava o mesmo tempo várias vezes)
-    let total = s.cursor !== null ? Math.max(0, s.cursor - heard) : 0;
+    let total = s.cursor !== null ? Math.max(0, s.cursor + VOICE_CHAIN_LATENCY_S - heard) : 0;
     for (const it of s.items) {
-      if (it.skipped || it.seg) continue;
+      if (it.skipped || it.seg || it.failed) continue; // o que falhou não tem som: não adia o plano seguinte
       if (it.entry) total += it.entry.duration - this.offsetOf(it, it.entry);
       else total += this.durEst(it.last - it.from + 1, s.rate);
     }
@@ -697,7 +711,13 @@ export class NeuralNarrator implements NarratorCore {
       const source = ctx.createBufferSource();
       source.buffer = buffer;
       const gain = ctx.createGain();
-      gain.gain.value = this.level.gain;
+      const level = this.level.gain;
+      gain.gain.value = level;
+      if (offset > 0) {
+        // começa no meio do PCM: fade curto de entrada
+        gain.gain.setValueAtTime(0, when);
+        gain.gain.linearRampToValueAtTime(level, when + RESUME_FADE_S);
+      }
       source.connect(gain);
       gain.connect(chain.input);
       source.onended = () => {
@@ -709,7 +729,9 @@ export class NeuralNarrator implements NarratorCore {
       it.seg = { when, offset, end, source, gain };
       s.cursor = end;
       s.lastLast = it.last;
-      for (let k = it.from; k <= it.last; k++) s.marks.push({ t: when + (e.starts[k - it.first] ?? 0) - offset, word: k });
+      // a palavra sai do alto-falante depois do limitador da voz (o pre-delay fixo dele)
+      const heardAt = when - offset + VOICE_CHAIN_LATENCY_S;
+      for (let k = it.from; k <= it.last; k++) s.marks.push({ t: heardAt + (e.starts[k - it.first] ?? 0), word: k });
       scheduled = true;
       this.trace?.({
         type: 'schedule', first: it.first, last: it.last, from: it.from, when, offset, end,
@@ -782,16 +804,17 @@ export class NeuralNarrator implements NarratorCore {
   }
 
   private onAudio(msg: Extract<TtsResponse, { type: 'audio' }>): void {
-    const req = this.requests.get(msg.id);
-    if (!req) return; // descartado por um salto
+    const dropped = this.dropped.get(msg.id);
+    const req = this.requests.get(msg.id) ?? dropped;
+    if (!req) return;
     const n = req.last - req.first + 1;
     const ok = msg.pcm instanceof Float32Array && msg.sampleRate > 0 && Array.isArray(msg.starts) && msg.starts.length === n
       && Array.isArray(msg.ends) && msg.ends.length === n && Number.isFinite(msg.duration);
     if (!ok) {
-      this.onSynthError(msg.id, 'resposta de áudio inválida');
+      if (dropped) this.dropped.delete(msg.id);
+      else this.onSynthError(msg.id, 'resposta de áudio inválida');
       return;
     }
-    this.requests.delete(msg.id);
     this.lastReplyAt = this.now();
     this.learn(msg.genMs, msg.duration, n, req.rate);
     const entry: CachedChunk = {
@@ -799,6 +822,13 @@ export class NeuralNarrator implements NarratorCore {
       starts: msg.starts, ends: msg.ends, duration: msg.duration, rms: msg.rms, peak: msg.peak,
     };
     this.cache.put(entry);
+    if (dropped) {
+      // gerado para uma leitura que um salto descartou: fica no cache (um salto de volta toca dele), sem agendar
+      this.dropped.delete(msg.id);
+      this.trace?.({ type: 'chunk', id: msg.id, first: req.first, last: req.last, genMs: msg.genMs, duration: msg.duration, timing: `${msg.timing} (descartado)`, at: this.now() });
+      return;
+    }
+    this.requests.delete(msg.id);
     this.level.update(msg.rms);
     this.trace?.({ type: 'chunk', id: msg.id, first: req.first, last: req.last, genMs: msg.genMs, duration: msg.duration, timing: msg.timing, at: this.now() });
     this.events.onChunkStats?.({ genMs: msg.genMs, duration: msg.duration });
@@ -824,6 +854,10 @@ export class NeuralNarrator implements NarratorCore {
 
   /** O trecho falhou: avisa a fachada e segue para o próximo (as palavras dele ficam sem som). */
   private onSynthError(id: number | null, message: string): void {
+    if (id !== null && this.dropped.delete(id)) {
+      this.lastReplyAt = this.now();
+      return;
+    }
     if (id === null || !this.requests.has(id)) return;
     this.requests.delete(id);
     this.lastReplyAt = this.now();
@@ -891,7 +925,7 @@ export class NeuralNarrator implements NarratorCore {
       const next = s.items.find((it) => !it.seg && !it.skipped);
       if (next && !next.entry && !next.failed) {
         const gap = s.lastLast === null ? 0 : this.planner.gapBefore(s.lastLast, next.first);
-        if (heard >= s.cursor + gap) this.setWaiting(true); // falta de áudio: o trecho seguinte não chegou
+        if (heard >= s.cursor + gap + VOICE_CHAIN_LATENCY_S) this.setWaiting(true); // falta de áudio: o trecho seguinte não chegou
         if (this.destroyed || this.session !== s) return;
       }
     }
@@ -916,7 +950,7 @@ export class NeuralNarrator implements NarratorCore {
     const last = s.items[s.items.length - 1];
     if (last.last < this.model.words.length - 1) return false;
     if (s.items.some((it) => !it.seg && !it.skipped)) return false;
-    return s.cursor === null || heard >= s.cursor;
+    return s.cursor === null || heard >= s.cursor + VOICE_CHAIN_LATENCY_S;
   }
 
   /** O áudio todo já saiu (as fontes acabaram sozinhas e se desligam no onended). */

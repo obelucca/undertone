@@ -1,8 +1,8 @@
 // Despachante do Worker da voz: recebe os TtsRequest da página, roda um de cada vez (load e synth na ordem
 // em que chegaram, cada um depois de uma volta ao laço de eventos) e responde com TtsResponse. `drop` é
-// imediato: descarta os synth na fila com id abaixo do limite e marca o que está rodando para que o
-// resultado dele seja jogado fora (um run do ORT não se interrompe). Puro e sem ORT: o worker.ts liga isto
-// ao `self` e aos motores de verdade.
+// imediato: descarta os synth na fila com id abaixo do limite. O que já está rodando termina (um run do ORT
+// não se interrompe) e o áudio dele ainda vai para a página, que o guarda no cache sem tocar (um salto de
+// volta usa); o erro dele não é avisado. Puro e sem ORT: o worker.ts liga isto ao `self` e aos motores.
 import type { NeuralVoiceId, TtsRequest, TtsResponse, TtsWordSpan } from '../core/types.ts';
 import type { TtsEngine } from './engine.ts';
 
@@ -153,7 +153,7 @@ export class TtsDispatcher {
     const t0 = this.deps.now();
     try {
       const audio = await engine.synth(job.text, job.words, job.rate);
-      if (job.id < this.below) return; // um drop chegou durante o run
+      // mesmo com um drop durante o run: o áudio já custou e a página guarda no cache
       this.deps.post({ type: 'audio', id: job.id, ...audio, genMs: this.deps.now() - t0 }, [audio.pcm.buffer]);
     } catch (err) {
       if (job.id < this.below) return;

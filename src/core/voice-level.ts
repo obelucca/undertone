@@ -42,6 +42,14 @@ export function clampVolume(volume: number): number {
   return Math.max(0, Math.min(1, volume));
 }
 
+/**
+ * O atraso da cadeia da voz: o DynamicsCompressorNode do Chromium tem pre-delay fixo (lookahead) de 6 ms.
+ * Medido no QA do N1 (Chromium 1234, OfflineAudioContext de 48 kHz, clique e rajada de 220 Hz, volumes 1 e
+ * 0,4): a saída começa 288 amostras = 6,0 ms depois da entrada, em todos. O som de uma fonte agendada em
+ * `when` sai do alto-falante em `when + isto` (mais a latência de saída, que o relógio ouvido já desconta).
+ */
+export const VOICE_CHAIN_LATENCY_S = 0.006;
+
 /** A parte fixa da cadeia da voz: volume e limitador, ligados no `voiceIn`. */
 export class VoiceChain {
   readonly input: GainNode;

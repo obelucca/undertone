@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { EngineContext, Ort } from './engine.ts';
 import { KITTEN_FILES, KITTEN_VOICE_COLS, KITTEN_VOICE_ROWS } from './files.ts';
-import { KITTEN_HOP, KITTEN_ONSET_SHIFT_S, KITTEN_SPEED_AT_1X, KittenEngine, kittenTokens, speedPriorOf } from './kitten.ts';
+import { KITTEN_HOP, KITTEN_LEAD_S, KITTEN_ONSET_SHIFT_S, KITTEN_SPEED_AT_1X, KittenEngine, kittenTokens, speedPriorOf } from './kitten.ts';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -144,7 +144,7 @@ describe('KittenEngine.synth', () => {
     assert.equal(audio.timing, 'exact');
     assert.equal(audio.sampleRate, 24000);
     assert.equal(audio.starts.length, 3);
-    assert.equal(audio.starts[0], 0, 'a primeira palavra a 50 ms do corte, menos o adiantamento do início acústico');
+    assert.ok(Math.abs(audio.starts[0] - (KITTEN_LEAD_S - KITTEN_ONSET_SHIFT_S)) < 1e-9, 'a primeira palavra a 120 ms do corte, menos o adiantamento do início acústico');
     assert.ok(audio.starts[1] > audio.ends[0] && audio.starts[2] > audio.ends[1]);
     assert.ok(audio.ends[2] <= audio.duration);
     assert.ok(outputs.every((t) => t.disposed), 'as saídas do ORT são soltas');
@@ -187,6 +187,7 @@ describe('Kitten de verdade (UT_MODELS=1)', { skip: acoustic ? false : 'defina U
       'The city council approved the new budget on Tuesday, after months of debate over how much money should go to schools, parks, and public transport.',
       'Researchers say the findings, published in 2024, suggest that people sleep better.',
       'Above all, the old house stood empty. Every evening, an owl called out; nobody answered. In March, everything changed.',
+      'The kitten pressed the button twice, and nothing happened.',
     ];
     const sr = 24000;
     const rmsOf = (pcm: Float32Array, a: number, b: number) => {
@@ -202,6 +203,11 @@ describe('Kitten de verdade (UT_MODELS=1)', { skip: acoustic ? false : 'defina U
       const audio = await k.synth(text, words, 1);
       assert.equal(audio.timing, 'exact', 'Σ duration × 600 == amostras + 5000');
       for (let i = 1; i < words.length; i++) assert.ok(audio.starts[i] > audio.starts[i - 1], `início crescente (${i})`);
+      // o corte do silêncio inicial não come o ataque da primeira palavra: os primeiros 10 ms são silêncio
+      const head = rmsOf(audio.pcm, 0, 0.01 * sr);
+      const firstAt = Math.round(audio.starts[0] * sr);
+      const firstWord = rmsOf(audio.pcm, firstAt, firstAt + 0.06 * sr);
+      assert.ok(head < firstWord * 0.1, `começo do trecho ${head.toFixed(5)}, primeira palavra ${firstWord.toFixed(4)}`);
       for (let i = 1; i < words.length; i++) {
         // só depois de pausa de verdade: pontuação na palavra anterior e ≥ 3 quadros entre os tokens
         const tokenGap = audio.starts[i] + KITTEN_ONSET_SHIFT_S - audio.ends[i - 1];

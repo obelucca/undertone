@@ -3,10 +3,11 @@ import { describe, test } from 'node:test';
 import { FakeContext, FakeOut, type FakeNode, type FakeSource } from './audio-test-helpers.ts';
 import { BLOCK_GAP_S, SENTENCE_GAP_S } from './chunks.ts';
 import { LIMITER_MAKEUP } from './ambience.ts';
+import { VOICE_CHAIN_LATENCY_S } from './voice-level.ts';
 import { JUMP_DELAY_MS } from './narrator.ts';
 import { buildTestModel } from './narrator-test-helpers.ts';
 import {
-  COARSE_TICK_MS, MAX_IN_FLIGHT, MAX_START_DELAY_S, NeuralNarrator, PAUSE_FADE_S, PREFETCH_S, RESUME_LEAD_S, START_LEAD_S,
+  COARSE_TICK_MS, MAX_IN_FLIGHT, MAX_START_DELAY_S, NeuralNarrator, PAUSE_FADE_S, PREFETCH_S, RESUME_FADE_S, RESUME_LEAD_S, START_LEAD_S,
   type NeuralNarratorEvents, type TtsPort,
 } from './neural-narrator.ts';
 import type { ReadingModel, TtsRequest, TtsResponse, VoiceStatus } from './types.ts';
@@ -154,7 +155,7 @@ function harness(model: ReadingModel, opts: { latency?: number; port?: FakePort;
     }
   }
 
-  /** O instante agendado (relógio do contexto) do começo da palavra w, pela fonte que a toca. */
+  /** O instante (relógio do contexto) em que o começo da palavra w sai do alto-falante, pela fonte que a toca (mais o pre-delay do limitador). */
   function scheduledAt(w: number): number[] {
     const out: number[] = [];
     for (const s of ctx.sources) {
@@ -165,7 +166,7 @@ function harness(model: ReadingModel, opts: { latency?: number; port?: FakePort;
       const first = firstWordOf(model, req);
       const k = w - first;
       if (k < 0 || k >= a.starts.length) continue;
-      const t = s.startedAt + a.starts[k] - s.offset;
+      const t = s.startedAt + a.starts[k] - s.offset + VOICE_CHAIN_LATENCY_S;
       if (a.starts[k] >= s.offset - 1e-9 && (s.stoppedAt === null || s.stoppedAt > t)) out.push(t);
     }
     return out;
@@ -391,6 +392,48 @@ describe('sincronia (quadros falsos de 16,7 ms)', () => {
 
 // ---------------------------------------------------------------- pausa, retomada, salto, velocidade
 
+describe('relógio ouvido (getOutputTimestamp)', () => {
+  const heardOf = (h: ReturnType<typeof harness>) => (h.n as unknown as { heard(): number }).heard();
+
+  test('carimbo atrasado 10 ms, com latência de 20 ms: extrapola até currentTime − latência', () => {
+    const h = harness(MODEL, { latency: 0.02 });
+    startPlaying(h);
+    h.advance(500);
+    h.ctx.stampLagMs = 10;
+    assert.ok(Math.abs(heardOf(h) - (h.ctx.currentTime - 0.02)) < 1e-9);
+    const from = h.log.words.length;
+    h.advance(1500);
+    assert.ok(assertSync(h, from) >= 3, 'a sincronia segue com o carimbo atrasado');
+  });
+
+  test('carimbo que extrapolaria além do currentTime: fica no currentTime', () => {
+    const h = harness(MODEL);
+    startPlaying(h);
+    h.advance(500);
+    h.ctx.stampLagMs = 10;
+    h.ctx.stampPerfExtraMs = 50; // o performanceTime do carimbo mais velho que o contextTime dele
+    assert.equal(heardOf(h), h.ctx.currentTime);
+  });
+
+  test('contexto parado (state ≠ running): sem extrapolar, o ouvido é o do carimbo', () => {
+    const h = harness(MODEL, { latency: 0.02 });
+    startPlaying(h);
+    h.advance(500);
+    h.ctx.stampLagMs = 10;
+    h.ctx.state = 'suspended';
+    assert.ok(Math.abs(heardOf(h) - (h.ctx.currentTime - 0.02 - 0.01)) < 1e-9);
+  });
+
+  test('sem carimbo: currentTime − outputLatency', () => {
+    const h = harness(MODEL, { latency: 0.02 });
+    startPlaying(h);
+    h.advance(500);
+    h.ctx.noTimestamp = true;
+    h.ctx.outputLatency = 0.02;
+    assert.ok(Math.abs(heardOf(h) - (h.ctx.currentTime - 0.02)) < 1e-9);
+  });
+});
+
 describe('pausa e retomada', () => {
   test('pausa: a palavra fica a ouvida, fade de 15 ms na fonte que soa, as futuras nem começam', () => {
     const h = harness(MODEL);
@@ -411,7 +454,7 @@ describe('pausa e retomada', () => {
     assert.deepEqual(h.log.events, ['play false'], 'pausado, nada de palavra nem de espera');
   });
 
-  test('retomada em cache: imediata, do início da palavra menos 40 ms, e a sincronia segue', () => {
+  test('retomada em cache: imediata, do início da palavra menos 10 ms, e a sincronia segue', () => {
     const h = harness(MODEL);
     startPlaying(h);
     h.advance(1100);
@@ -425,10 +468,22 @@ describe('pausa e retomada', () => {
     const src = h.ctx.sources[sources];
     assert.ok(Math.abs(src.offset - (LEAD_S + w * WORD_S - RESUME_LEAD_S)) < 1e-9, `offset ${src.offset}`);
     assert.ok(Math.abs(src.startedAt! - (h.ctx.currentTime + START_LEAD_S)) < 1e-9);
+    // começa no meio do PCM: fade de entrada de 5 ms, do zero ao nível
+    const gain = src.outputs[0] as FakeNode;
+    const level = gain.gain.value;
+    assert.deepEqual(gain.gain.events, [`set 0 @${src.startedAt}`, `ramp ${level} @${src.startedAt! + RESUME_FADE_S}`]);
     h.port.answerAll();
     h.advance(1500);
     assert.equal(h.log.words[from].word, w + 1, 'a palavra retomada não repete');
     assert.ok(assertSync(h, from) >= 3);
+  });
+
+  test('trecho que começa do início do PCM (offset 0): sem fade de entrada (o PCM já tem o dele)', () => {
+    const h = harness(MODEL);
+    startPlaying(h);
+    const gain = h.ctx.sources[0].outputs[0] as FakeNode;
+    assert.equal(h.ctx.sources[0].offset, 0);
+    assert.deepEqual(gain.gain.events, []);
   });
 
   test('pausa antes do áudio chegar: o pedido segue e a retomada usa ele (sem pedir de novo)', () => {
@@ -462,10 +517,14 @@ describe('salto e velocidade', () => {
     assert.deepEqual(h.log.events, ['word 13', 'wait true']);
     assert.deepEqual(h.port.drops(), [nextId], 'drop de tudo que estava na fila ou rodando');
     for (const s of h.ctx.sources) assert.notEqual(s.stoppedAt, null, 'o som velho parou');
-    // a resposta velha que chega depois é ignorada (não toca)
+    // a resposta velha que chega depois não toca, mas fica no cache (o run não para no Worker)
     const sourcesBefore = h.ctx.sources.length;
+    const eventsBefore = h.log.events.length;
     h.port.send(fakeAudio(inFlight[0]));
     assert.equal(h.ctx.sources.length, sourcesBefore);
+    assert.equal(h.log.events.length, eventsBefore, 'nem stats nem espera');
+    const cached = (h.n as unknown as { cache: { size: number } }).cache.size;
+    assert.ok(cached >= 2, `no cache: ${cached}`);
     h.advance(JUMP_DELAY_MS - 20);
     assert.equal(h.port.pending().length, 0, 'nada pedido durante o atraso');
     h.advance(40);
@@ -597,6 +656,44 @@ describe('geração e falta de áudio', () => {
     const err = h.log.events.indexOf('error synth run falhou');
     assert.ok(h.log.events.indexOf('wait false') > err, 'o som seguinte começa');
     assert.ok(h.log.words.length === 0 || h.log.words[0].word >= first.words.length);
+  });
+
+  test('o resultado de um pedido descartado por salto vai para o cache: o salto de volta toca dele sem pedir', () => {
+    const h = harness(MODEL);
+    h.n.play();
+    h.port.loaded();
+    const [head, second] = h.port.pending();
+    h.port.answer(head);
+    h.n.jumpTo(13);
+    h.advance(JUMP_DELAY_MS + 20);
+    h.port.answer(second); // chega depois do salto
+    h.port.answerAll();
+    const asked = h.port.synths().length;
+    const w = firstWordOf(MODEL, second);
+    h.n.jumpTo(w);
+    h.advance(JUMP_DELAY_MS + 20);
+    assert.ok(!h.port.synths().slice(asked).some((r) => firstWordOf(MODEL, r) === w), 'não pediu de novo');
+    assert.ok(h.log.events.at(-1) !== 'wait true', 'tocou do cache');
+  });
+
+  test('trecho que falhou não adia o plano seguinte: o próximo é pedido na hora', () => {
+    const h = harness(TITLED);
+    h.n.play();
+    h.port.loaded();
+    const [head] = h.port.pending();
+    h.port.answer(head);
+    const second = h.port.pending()[0];
+    const before = h.port.synths().length;
+    h.port.answered.add(second.id);
+    h.port.send({ type: 'error', id: second.id, stage: 'synth', message: 'run falhou' });
+    assert.ok(h.port.synths().length > before, 'pediu o seguinte na mesma volta, sem esperar o laço grosso');
+    // o que falhou não conta como áudio à frente: dá o mesmo que se ele tivesse sido pulado
+    const n = h.n as unknown as { aheadSeconds(s: unknown): number; session: { items: Array<{ failed: boolean; skipped: boolean }> } };
+    const failed = n.session.items.find((it) => it.failed);
+    assert.ok(failed, 'o trecho que falhou ainda está no plano');
+    const counted = n.aheadSeconds(n.session);
+    failed.skipped = true;
+    assert.ok(Math.abs(n.aheadSeconds(n.session) - counted) < 1e-9);
   });
 
   test('fim do artigo: onPlayState(false) e onEnd; o play seguinte recomeça da palavra 0', () => {

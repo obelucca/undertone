@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import { alignPhonemes, exactTimes, spreadTimes, tokensPerWord } from './align.ts';
-import { finishKitten, KITTEN_HOP, KITTEN_ONSET_SHIFT_S, KITTEN_SAMPLE_RATE, KITTEN_TAIL_CUT, kittenTokens } from './kitten.ts';
+import { finishKitten, KITTEN_HOP, KITTEN_LEAD_S, KITTEN_ONSET_SHIFT_S, KITTEN_SAMPLE_RATE, KITTEN_TAIL_CUT, kittenTokens } from './kitten.ts';
 import { phonemizeEnUs, splitPunctuation, type Phonemize } from './phonemes.ts';
 import type { TtsWordSpan } from '../core/types.ts';
 
@@ -40,7 +40,7 @@ function spikeStarts(p: SpikePhrase): number[] {
 }
 
 describe('align com o fixture do spike (phonemizer de verdade)', () => {
-  test('os ids saem iguais aos do spike nas 4 frases', async () => {
+  test('os ids saem iguais aos de referência nas 5 frases (o \w do Python)', async () => {
     for (const p of SPIKE) {
       const a = await alignPhonemes(p.text, spans(p.text), phonemizeEnUs);
       const t = kittenTokens(a.phonemes, a.owners);
@@ -59,10 +59,10 @@ describe('align com o fixture do spike (phonemizer de verdade)', () => {
     const t = kittenTokens(a.phonemes, a.owners);
     const samples = p.duration.map((d) => d * KITTEN_HOP);
     assert.equal(samples.reduce((x, y) => x + y, 0), p.nSamples + KITTEN_TAIL_CUT);
-    const trim = samples[0] - 0.05 * KITTEN_SAMPLE_RATE;
+    const trim = samples[0] - KITTEN_LEAD_S * KITTEN_SAMPLE_RATE;
     const times = exactTimes(t.owners, samples, words.length, KITTEN_SAMPLE_RATE, trim);
     assert.equal(times.starts.length, words.length);
-    assert.ok(Math.abs(times.starts[0] - 0.05) < 1e-9, 'a primeira palavra começa 50 ms depois do corte');
+    assert.ok(Math.abs(times.starts[0] - KITTEN_LEAD_S) < 1e-9, 'o primeiro token fica a 120 ms do corte');
     for (let i = 1; i < words.length; i++) assert.ok(times.starts[i] > times.starts[i - 1], `início crescente em ${i}`);
     for (let i = 0; i < words.length; i++) assert.ok(times.ends[i] > times.starts[i]);
     // a mesma conta do spike, por outro caminho (a string de tokens dele)
@@ -88,6 +88,25 @@ describe('align com o fixture do spike (phonemizer de verdade)', () => {
     assert.equal(ref.length, words.length + 3);
     assert.ok(Math.abs(times.starts[iNum] - (ref[iNum] * KITTEN_HOP) / KITTEN_SAMPLE_RATE) < 1e-9);
     assert.ok(Math.abs(times.starts[iNum + 1] - (ref[iNum + 4] * KITTEN_HOP) / KITTEN_SAMPLE_RATE) < 1e-9);
+  });
+});
+
+describe('marca combinante (o n̩ silábico de "kitten" e "button")', () => {
+  test('o U+0329 vira um run sozinho, depois de um espaço, como no \w do Python, e é da mesma palavra', async () => {
+    const p = SPIKE.find((x) => x.text.includes('button'))!;
+    assert.ok(p.toks.includes('n ̩'), p.toks);
+    const words = spans(p.text);
+    const a = await alignPhonemes(p.text, words, phonemizeEnUs);
+    const t = kittenTokens(a.phonemes, a.owners);
+    assert.deepEqual(t.ids, p.ids);
+    const mark = t.ids.indexOf(175);
+    assert.ok(mark > 0, 'o id do U+0329');
+    assert.equal(t.ids[mark - 1], 16, 'um espaço antes');
+    const kitten = words.findIndex((w) => p.text.slice(w.start, w.end) === 'kitten');
+    assert.equal(t.owners[mark], kitten, 'o U+0329 é da palavra');
+    assert.equal(t.owners[mark - 1], -1, 'o espaço não é de ninguém');
+    const samples = p.duration.map((d) => d * KITTEN_HOP);
+    assert.equal(samples.reduce((x, y) => x + y, 0), p.nSamples + KITTEN_TAIL_CUT, 'Σ duração × 600 confere com estes ids');
   });
 });
 
@@ -173,7 +192,7 @@ describe('exactTimes e spreadTimes', () => {
 });
 
 describe('finishKitten (o pós-processamento, sem o modelo)', () => {
-  test('frase 1 do spike: corta o silêncio deixando 50 ms, termina no fim (o corte das 5000 já passa dos 80 ms)', async () => {
+  test('frase 1 do spike: corta o silêncio deixando 120 ms, termina no fim (o corte das 5000 já passa dos 80 ms)', async () => {
     const p = SPIKE[1];
     const words = spans(p.text);
     const a = await alignPhonemes(p.text, words, phonemizeEnUs);
@@ -182,11 +201,11 @@ describe('finishKitten (o pós-processamento, sem o modelo)', () => {
     const wave = new Float32Array(total).map((_, i) => Math.sin(i / 7) * 0.3);
     const out = finishKitten(wave, p.duration.map((d) => BigInt(d)), t.owners, words.length);
     assert.equal(out.timing, 'exact');
-    const trim = p.duration[0] * KITTEN_HOP - 1200;
+    const trim = p.duration[0] * KITTEN_HOP - KITTEN_LEAD_S * KITTEN_SAMPLE_RATE;
     assert.equal(out.pcm.length, p.nSamples - trim);
     assert.ok(Math.abs(out.duration - out.pcm.length / 24000) < 1e-12);
-    assert.equal(out.starts[0], 0, 'a primeira palavra: 50 ms do corte, menos os 50 ms do início acústico');
     const raw = exactTimes(t.owners, p.duration.map((d) => d * KITTEN_HOP), words.length, KITTEN_SAMPLE_RATE, trim);
+    assert.ok(Math.abs(out.starts[0] - (KITTEN_LEAD_S - KITTEN_ONSET_SHIFT_S)) < 1e-9, 'a primeira palavra: 120 ms do corte, menos os 50 ms do início acústico');
     for (let i = 1; i < words.length; i++) assert.ok(Math.abs(out.starts[i] - (raw.starts[i] - KITTEN_ONSET_SHIFT_S)) < 1e-9);
     assert.deepEqual(out.ends, raw.ends.map((e) => Math.min(e, out.duration)), 'os fins não mudam (só o último, no corte)');
     assert.ok(out.ends.every((e) => e <= out.duration));
@@ -201,13 +220,26 @@ describe('finishKitten (o pós-processamento, sem o modelo)', () => {
     const owners = [-1, 0, -1, -1, -1];
     const wave = new Float32Array(33 * KITTEN_HOP).fill(0.1);
     const out = finishKitten(wave, durations, owners, 1);
-    const trim = 10 * KITTEN_HOP - 1200;
+    const trim = 10 * KITTEN_HOP - KITTEN_LEAD_S * KITTEN_SAMPLE_RATE;
     assert.equal(out.pcm.length, 13 * KITTEN_HOP + 1920 - trim);
   });
 
-  test('soma que não bate com a onda: tempos espalhados pelos fonemas ("spread"), sem corte', () => {
+  test('soma que não bate com a onda: tempos espalhados ("spread"), mas o pad inicial sai igual e a palavra começa depois dele', () => {
+    // pad de 20 quadros (0,5 s): a onda tem 12 000 amostras a mais que a soma (a conferência falha)
+    const durations = [20, 4, 4, 10, 10];
+    const owners = [-1, 0, 1, -1, -1];
+    const wave = new Float32Array(48 * KITTEN_HOP + 12_000).fill(0.1);
+    const out = finishKitten(wave, durations, owners, 2);
+    assert.equal(out.timing, 'spread');
+    const trim = 20 * KITTEN_HOP - KITTEN_LEAD_S * KITTEN_SAMPLE_RATE;
+    assert.equal(out.pcm.length, wave.length - KITTEN_TAIL_CUT - trim, 'o pad sai; o fim fica (sem a conferência não se sabe onde o texto acaba)');
+    assert.ok(Math.abs(out.starts[0] - KITTEN_LEAD_S) < 1e-9, 'a primeira palavra depois do que sobrou do pad');
+    assert.ok(out.starts[1] > out.starts[0] && out.ends[1] <= out.duration + 1e-9);
+  });
+
+  test('sem as durações: spread desde o começo, sem corte', () => {
     const wave = new Float32Array(10_000).fill(0.1);
-    const out = finishKitten(wave, [1, 2, 3], [-1, 0, -1], 1);
+    const out = finishKitten(wave, [], [-1, 0, -1], 1);
     assert.equal(out.timing, 'spread');
     assert.equal(out.pcm.length, 5000);
     assert.deepEqual(out.starts, [0]);

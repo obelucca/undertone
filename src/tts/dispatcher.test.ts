@@ -184,7 +184,7 @@ describe('TtsDispatcher', () => {
     assert.deepEqual(p.transfer, [a1.pcm.buffer]);
   });
 
-  test('drop tira da fila os synth abaixo do limite e descarta o que estava rodando', async () => {
+  test('drop tira da fila os synth abaixo do limite; o que estava rodando ainda responde (para o cache da página)', async () => {
     const { d, engines, msgs } = setup();
     d.handle({ type: 'load', voice: 'kitten-bella', base: BASE, threads: 0 });
     for (const id of [1, 2, 3, 4]) d.handle({ type: 'synth', id, text: `t${id}`, words, rate: 1 });
@@ -197,7 +197,7 @@ describe('TtsDispatcher', () => {
     e.pending[1].resolve(audio());
     await flush();
     const audios = msgs().filter((m) => m.type === 'audio').map((m) => (m.type === 'audio' ? m.id : -1));
-    assert.deepEqual(audios, [4]);
+    assert.deepEqual(audios, [1, 4]);
   });
 
   test('cada job começa depois de uma volta ao laço: o drop que chega junto (ou durante o run) vale antes', async () => {

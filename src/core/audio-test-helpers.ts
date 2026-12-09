@@ -103,6 +103,10 @@ export class FakeContext {
   now: () => number = () => 0;
   /** Sem getOutputTimestamp (reserva: currentTime − outputLatency). */
   noTimestamp = false;
+  /** O carimbo do getOutputTimestamp é de tantos ms atrás (o contextTime e o performanceTime dele). */
+  stampLagMs = 0;
+  /** O performanceTime do carimbo mais velho ainda, tantos ms (extrapolaria além do currentTime). */
+  stampPerfExtraMs = 0;
 
   createGain(): FakeNode {
     const g = new FakeNode('gain');
@@ -126,7 +130,10 @@ export class FakeContext {
   }
   getOutputTimestamp(): { contextTime?: number; performanceTime?: number } {
     if (this.noTimestamp) return {};
-    return { contextTime: this.currentTime - this.latency, performanceTime: this.now() };
+    return {
+      contextTime: this.currentTime - this.latency - this.stampLagMs / 1000,
+      performanceTime: this.now() - this.stampLagMs - this.stampPerfExtraMs,
+    };
   }
   resume(): Promise<void> {
     this.resumed++;

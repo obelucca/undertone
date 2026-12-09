@@ -19,8 +19,12 @@ export const KITTEN_TAIL_CUT = 5000;
  * o speed_priors da Bella no config.json (0,8) deixaria tudo 25% mais lento. Ajustar de ouvido.
  */
 export const KITTEN_SPEED_AT_1X = 1.0;
-/** Silêncio que fica antes da primeira palavra, depois do corte do silêncio inicial (o pad). */
-export const KITTEN_LEAD_S = 0.05;
+/**
+ * O que fica antes do primeiro token do texto, depois do corte do silêncio inicial (o pad). O som da primeira
+ * palavra começa até ~110 ms antes do token dela (ver KITTEN_ONSET_SHIFT_S): com menos, o ataque da consoante
+ * sairia cortado em todo trecho.
+ */
+export const KITTEN_LEAD_S = 0.12;
 /** Silêncio que fica depois do último token do texto (a pontuação final, ou a última palavra). */
 export const KITTEN_TAIL_S = 0.08;
 /**
@@ -46,8 +50,12 @@ const PAD = 0;
 const SPACE = DICT.get(' ')!;
 const END_MARK = DICT.get('…')!;
 
-/** Os runs do tokenizador do kittentts: palavra fonética (com acentos e marcas) ou um sinal solto. */
-const TOKEN_RUN = /[\p{L}\p{M}\p{N}_ˈˌːᵻ]+|[^\p{L}\p{M}\p{N}_\s]/gu;
+/**
+ * Os runs do tokenizador do kittentts (`\w+|[^\w\s]` do Python): palavra fonética ou um sinal solto. O `\w`
+ * do Python é letra, número ou _ (isalnum): marca combinante (Mn, como o U+0329 do "n̩" de "button") não é
+ * `\w` e vira um run sozinho, separado por espaço.
+ */
+const TOKEN_RUN = /[\p{L}\p{N}_]+|[^\p{L}\p{N}_\s]/gu;
 
 export interface KittenTokens {
   ids: number[];
@@ -88,8 +96,9 @@ export function kittenTokens(phonemes: string, owners: readonly number[]): Kitte
 
 /**
  * Do que o modelo devolveu ao áudio do trecho: confere Σ duration × 600 == onda (antes do corte das 5000),
- * corta as 5000 do fim como o kittentts, apara o silêncio inicial deixando 50 ms e o fim 80 ms depois do
- * último token do texto, faz os fades de 5 ms e mede o nível. Sem a conferência, os tempos são 'spread'.
+ * corta as 5000 do fim como o kittentts, apara o silêncio inicial deixando 120 ms e o fim 80 ms depois do
+ * último token do texto, faz os fades de 5 ms e mede o nível. Sem a conferência, os tempos são 'spread'
+ * (espalhados pelos tokens de cada palavra), depois do mesmo corte inicial pelo pad, se a duração dele veio.
  */
 export function finishKitten(wave: Float32Array, durations: ArrayLike<number | bigint>, owners: readonly number[], wordCount: number): TtsAudio {
   const sr = KITTEN_SAMPLE_RATE;
@@ -97,10 +106,11 @@ export function finishKitten(wave: Float32Array, durations: ArrayLike<number | b
   const sum = samples.reduce((a, b) => a + b, 0);
   const nSamples = Math.max(0, wave.length - KITTEN_TAIL_CUT);
   const exact = sum === wave.length && samples.length === owners.length && samples.length >= 3;
-  let trimStart = 0;
   let end = nSamples;
+  // o pad inicial (~0,6 s) sai mesmo sem a conferência, se a duração dele veio: senão a palavra marcaria antes do som
+  const pad = samples.length >= 3 && Number.isFinite(samples[0]) && samples[0] > 0 ? samples[0] : 0;
+  const trimStart = Math.max(0, Math.min(nSamples, pad - Math.round(KITTEN_LEAD_S * sr)));
   if (exact) {
-    trimStart = Math.max(0, Math.min(nSamples, samples[0] - Math.round(KITTEN_LEAD_S * sr)));
     // o último token do texto é o antepenúltimo (depois dele vêm o … e o pad que o kittentts acrescenta)
     let cumText = 0;
     for (let i = 0; i < samples.length - 2; i++) cumText += samples[i];
@@ -117,7 +127,13 @@ export function finishKitten(wave: Float32Array, durations: ArrayLike<number | b
       times.ends[w] = Math.min(times.ends[w], duration);
     }
   } else {
-    times = spreadTimes(tokensPerWord(owners, wordCount), duration);
+    // espalhados depois do que sobrou do pad, até o fim
+    const lead = Math.min(duration, (pad - trimStart) / sr);
+    times = spreadTimes(tokensPerWord(owners, wordCount), duration - lead);
+    for (let w = 0; w < wordCount; w++) {
+      times.starts[w] += lead;
+      times.ends[w] += lead;
+    }
   }
   const { rms, peak } = activeRms(pcm, sr);
   return { pcm, sampleRate: sr, starts: times.starts, ends: times.ends, duration, rms, peak, timing: exact ? 'exact' : 'spread' };
