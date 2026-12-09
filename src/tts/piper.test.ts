@@ -7,7 +7,7 @@ import type { EngineContext, Ort } from './engine.ts';
 import { PIPER_FILES } from './files.ts';
 import { phonemizerFor } from './phonemes.ts';
 import {
-  finishPiper, parsePiperConfig, PIPER_ALIGNMENT_OUTPUT, PIPER_AUDIO_OUTPUT, PIPER_DEFAULT_ESPEAK_VOICE, PIPER_HOP, PIPER_LEAD_S,
+  finishPiper, parsePiperConfig, PIPER_ALIGNMENT_OUTPUT, PIPER_AUDIO_OUTPUT, PIPER_DEFAULT_ESPEAK_VOICE, PIPER_HOP,
   PIPER_ONSET_SHIFT_S, PIPER_SAMPLE_RATE, PIPER_TAIL_S, PiperEngine, piperTokens,
 } from './piper.ts';
 import type { TtsWordSpan } from '../core/types.ts';
@@ -61,6 +61,11 @@ describe('parsePiperConfig', () => {
     assert.equal(parsePiperConfig(configJson({ espeak: undefined })).espeakVoice, PIPER_DEFAULT_ESPEAK_VOICE);
   });
 
+  test('ruído 0 vale (Piper determinístico); length_scale 0 não', () => {
+    const c = parsePiperConfig(configJson({ inference: { noise_scale: 0, length_scale: 0, noise_w: 0 } }));
+    assert.deepEqual([c.noiseScale, c.lengthScale, c.noiseW], [0, 1, 0]);
+  });
+
   test('o que não serve lança com o nome do arquivo', () => {
     assert.throws(() => parsePiperConfig(null), /onnx\.json: não é um objeto/);
     assert.throws(() => parsePiperConfig(configJson({ audio: { sample_rate: 16000 } })), /sample_rate 16000, esperava 22050/);
@@ -87,21 +92,33 @@ describe('piperTokens', () => {
     assert.deepEqual(t.missing, []);
   });
 
-  test('no fim, o espaço fica depois de , ; : e não depois de . ! ? (como o piper_phonemize)', () => {
+  test('espaço só depois de , ; : (também no fim); depois de . ! ? no meio, a frase fecha e outra abre ($ ^ _)', () => {
     const map = mapOf(smallMap());
     const own = (s: string) => Array.from(s, () => 0);
     assert.deepEqual(piperTokens('ab ,', own('ab ,'), map).ids.slice(-5), [8, 0, 3, 0, 2]);
     assert.deepEqual(piperTokens('ab ?', own('ab ?'), map).ids.slice(-3), [13, 0, 2]);
     assert.deepEqual(piperTokens('ab', own('ab'), map).ids.slice(-3), [15, 0, 2]);
+    // "ab. cd!" → ^ _ a _ b _ . _ $ ^ _ c _ d _ ! _ $ (como o piper_phonemize em "Yes. No.")
+    const t = piperTokens('ab . cd !', [0, 0, -1, -1, -1, 1, 1, -1, -1], map);
+    assert.deepEqual(t.ids, [1, 0, 14, 0, 15, 0, 10, 0, 2, 1, 0, 16, 0, 17, 0, 4, 0, 2]);
+    assert.deepEqual(t.owners, [-1, -1, 0, 0, 0, 0, -1, -1, -1, -1, -1, 1, 1, 1, 1, -1, -1, -1]);
+    assert.equal(t.last, 16);
   });
 
-  test('pontuação fora das orações some (— " ( )), e uma corrida dá uma só', () => {
+  test('o travessão vira ;, o resto fora das orações some (" ( ) …), e uma corrida dá uma só', () => {
     const map = mapOf(smallMap());
-    const t1 = piperTokens('ab — cd', [0, 0, -1, -1, -1, 1, 1], map);
+    for (const dash of ['—', '–']) {
+      const t = piperTokens(`ab ${dash} cd`, [0, 0, -1, -1, -1, 1, 1], map);
+      assert.deepEqual(t.ids, [1, 0, 14, 0, 15, 0, 12, 0, 3, 0, 16, 0, 17, 0, 2], dash);
+    }
+    // as reticências somem, mas (diferente do piper_phonemize, que cola "wˈeɪtðˈɛn") o espaço fica
+    const t1 = piperTokens('ab … cd', [0, 0, -1, -1, -1, 1, 1], map);
     assert.deepEqual(t1.ids, [1, 0, 14, 0, 15, 0, 3, 0, 16, 0, 17, 0, 2]);
-    const t2 = piperTokens('ab ?! cd', [0, 0, -1, -1, -1, -1, 1, 1], map);
-    assert.deepEqual(t2.ids, [1, 0, 14, 0, 15, 0, 13, 0, 3, 0, 16, 0, 17, 0, 2]);
     assert.deepEqual(t1.missing, [], 'o que some não conta como faltando');
+    const t2 = piperTokens('ab ?! cd', [0, 0, -1, -1, -1, -1, 1, 1], map);
+    assert.deepEqual(t2.ids, [1, 0, 14, 0, 15, 0, 13, 0, 2, 1, 0, 16, 0, 17, 0, 2]);
+    const t3 = piperTokens('ab ), cd', [0, 0, -1, -1, -1, -1, 1, 1], map);
+    assert.deepEqual(t3.ids, [1, 0, 14, 0, 15, 0, 8, 0, 3, 0, 16, 0, 17, 0, 2]);
   });
 
   test('fonema em NFD (ç = c + ̧) e o que não está no mapa vai para missing', () => {
@@ -120,7 +137,7 @@ interface PiperRef {
 const REF: PiperRef = JSON.parse(readFileSync(new URL('./fixtures/piper-ref-ids.json', import.meta.url), 'utf8'));
 
 describe('ids contra o piper_phonemize (phonemizer de verdade)', () => {
-  test('os ids saem iguais aos do piper_phonemize nas 4 frases, na voz do .onnx.json ("en")', async () => {
+  test('os ids saem iguais aos do piper_phonemize nas 8 frases (travessão, . ! ? no meio, aspas e parênteses), na voz do .onnx.json ("en")', async () => {
     assert.equal(REF.espeakVoice, 'en');
     const phonemize = phonemizerFor(REF.espeakVoice);
     const map = mapOf(REF.phoneme_id_map);
@@ -131,9 +148,10 @@ describe('ids contra o piper_phonemize (phonemizer de verdade)', () => {
       assert.deepEqual(t.ids, p.ids, p.text);
       assert.deepEqual(t.missing, []);
       assert.equal(t.owners.length, t.ids.length);
-      // toda palavra tem fonema, e os donos vêm na ordem
+      // toda palavra com letra ou número tem fonema, e os donos vêm na ordem (o "—" solto não tem)
       const seen = [...new Set(t.owners.filter((o) => o >= 0))];
-      assert.deepEqual(seen, words.map((_, i) => i), p.text);
+      const sounded = words.map((w, i) => (/[\p{L}\p{N}]/u.test(p.text.slice(w.start, w.end)) ? i : -1)).filter((i) => i >= 0);
+      assert.deepEqual(seen, sounded, p.text);
     }
   });
 });
@@ -151,14 +169,14 @@ describe('finishPiper', () => {
   const map = mapOf(smallMap());
   const tokens = piperTokens('ab , cd .', [0, 0, -1, -1, -1, 1, 1, -1, -1], map);
 
-  test('Σ quadros × 256 confere: exact, inícios do id menos o adiantamento, sem corte se o silêncio é curto', () => {
+  test('Σ quadros × 256 confere: exact, a primeira palavra no id dela, as outras adiantadas, o começo inteiro', () => {
     const frames = framesFor(tokens.ids.length);
     const wave = sine(sumOf(frames) * PIPER_HOP);
     const a = finishPiper(wave, frames, tokens, 2);
     assert.equal(a.timing, 'exact');
     assert.equal(a.sampleRate, SR);
-    // ^ (2) + _ (1) = 3 quadros antes do primeiro fonema, menos que PIPER_LEAD_S: nada é cortado
-    assert.ok(Math.abs(a.starts[0] - Math.max(0, (3 * PIPER_HOP) / SR - PIPER_ONSET_SHIFT_S)) < 1e-9);
+    // ^ (2) + _ (1) = 3 quadros antes do primeiro fonema; a primeira palavra fica no id dela, sem desconto
+    assert.ok(Math.abs(a.starts[0] - (3 * PIPER_HOP) / SR) < 1e-9);
     // a palavra 1 começa no id 10: 3 + 8 × 3 quadros
     assert.ok(Math.abs(a.starts[1] - ((27 * PIPER_HOP) / SR - PIPER_ONSET_SHIFT_S)) < 1e-9);
     assert.ok(Math.abs(a.ends[0] - (15 * PIPER_HOP) / SR) < 1e-9, 'o fim inclui o _ depois do último fonema');
@@ -170,18 +188,30 @@ describe('finishPiper', () => {
     assert.equal(a.pcm[0], 0, 'fade de entrada');
   });
 
-  test('silêncio inicial longo: corta deixando PIPER_LEAD_S antes do primeiro fonema', () => {
+  test('silêncio inicial longo: o começo não é aparado (corte ali só arriscaria o ataque)', () => {
     const frames = framesFor(tokens.ids.length, 40);
     const wave = sine(sumOf(frames) * PIPER_HOP);
     const a = finishPiper(wave, frames, tokens, 2);
     assert.equal(a.timing, 'exact');
-    assert.ok(Math.abs(a.starts[0] - (Math.round(PIPER_LEAD_S * SR) / SR - PIPER_ONSET_SHIFT_S)) < 1e-9);
+    assert.ok(Math.abs(a.starts[0] - (41 * PIPER_HOP) / SR) < 1e-9);
   });
 
-  test('Σ não confere, ou sem a saída de alinhamento: spread sobre a onda inteira', () => {
+  test('quadros que não somam a onda: spread na proporção deles, com o pad do começo respeitado', () => {
+    const frames = framesFor(tokens.ids.length, 40);
+    const total = sumOf(frames) * PIPER_HOP;
+    const wave = sine(total + 700);
+    const a = finishPiper(wave, frames, tokens, 2);
+    assert.equal(a.timing, 'spread');
+    assert.equal(a.pcm.length, wave.length);
+    const scale = wave.length / total;
+    assert.ok(Math.abs(a.starts[0] - ((41 * PIPER_HOP) / SR) * scale) < 1e-9, 'não começa no 0, em cima do pad');
+    assert.ok(Math.abs(a.starts[1] - ((65 * PIPER_HOP) / SR) * scale) < 1e-9);
+  });
+
+  test('sem quadros (ou um número errado deles): spread pelos ids sobre a onda inteira', () => {
     const frames = framesFor(tokens.ids.length);
     const wave = sine(sumOf(frames) * PIPER_HOP + 7);
-    for (const f of [frames, null, frames.subarray(1)]) {
+    for (const f of [null, frames.subarray(1), new Float32Array(tokens.ids.length)]) {
       const a = finishPiper(wave, f, tokens, 2);
       assert.equal(a.timing, 'spread');
       assert.equal(a.pcm.length, wave.length);
@@ -269,7 +299,9 @@ describe('PiperEngine.load', () => {
   test('.onnx.json faltando ou que não serve: lança sem ter criado sessão do ORT', async () => {
     for (const body of [404, '{', JSON.stringify(configJson({ audio: { sample_rate: 24000 } }))]) {
       const { ctx, created } = fake({ files: { [`models/${PIPER_FILES.config}`]: body } });
-      await assert.rejects(new PiperEngine(ctx, lower).load(), Error, String(body));
+      const name = PIPER_FILES.config.replaceAll('.', '\\.');
+      const expected = body === 404 ? new RegExp(`${name}: HTTP 404`) : body === '{' ? new RegExp(`${name}: JSON inválido`) : new RegExp(`${name}: sample_rate 24000`);
+      await assert.rejects(new PiperEngine(ctx, lower).load(), expected);
       assert.deepEqual(created, [], String(body));
     }
   });
@@ -306,11 +338,11 @@ describe('PiperEngine.synth', () => {
   const text = 'Hello there, world.';
   const words = [{ start: 0, end: 5 }, { start: 6, end: 12 }, { start: 13, end: 19 }];
 
-  test('ids do piper_phonemize, input_lengths, scales = [0,667, 1/rate, 0,8], tempos exatos, saídas soltas', async () => {
+  test('ids do piper_phonemize, input_lengths, scales = [0,667, 1/rate, 0,8] (rate 2), tempos exatos, saídas soltas', async () => {
     const { ctx, feeds, outputs } = fake();
     const p = new PiperEngine(ctx, lower);
     await p.load();
-    const audio = await p.synth(text, words, 1.25);
+    const audio = await p.synth(text, words, 2);
     const f = feeds[0];
     const a = await alignPhonemes(text, words, lower);
     const expected = piperTokens(a.phonemes, a.owners, mapOf(smallMap())).ids;
@@ -322,7 +354,7 @@ describe('PiperEngine.synth', () => {
     assert.deepEqual(f.input_lengths.dims, [1]);
     const scales = Array.from(f.scales.data as Float32Array);
     assert.deepEqual(f.scales.dims, [3]);
-    assert.ok(Math.abs(scales[0] - 0.667) < 1e-6 && Math.abs(scales[1] - 0.8) < 1e-6 && Math.abs(scales[2] - 0.8) < 1e-6, String(scales));
+    assert.ok(Math.abs(scales[0] - 0.667) < 1e-6 && Math.abs(scales[1] - 0.5) < 1e-6 && Math.abs(scales[2] - 0.8) < 1e-6, String(scales));
     assert.equal(audio.timing, 'exact');
     assert.equal(audio.sampleRate, SR);
     assert.equal(audio.starts.length, 3);
@@ -348,6 +380,16 @@ describe('PiperEngine.synth', () => {
     assert.equal(audio.timing, 'spread');
     assert.equal(audio.starts.length, 3);
     assert.ok(outputs.every((t) => t.disposed));
+  });
+
+  test('velocidade fora de [0,25, 4] vem para dentro', async () => {
+    const { ctx, feeds } = fake();
+    const p = new PiperEngine(ctx, lower);
+    await p.load();
+    await p.synth(text, words, 100);
+    await p.synth(text, words, 0.01);
+    const lengths = feeds.map((f) => (f.scales.data as Float32Array)[1]);
+    assert.ok(Math.abs(lengths[0] - 1 / 4) < 1e-6 && Math.abs(lengths[1] - 1 / 0.25) < 1e-6, String(lengths));
   });
 
   test('velocidade inválida ou trecho sem fonema: erro legível', async () => {
@@ -387,6 +429,9 @@ describe('Piper de verdade (UT_MODELS=1)', { skip: acoustic ? false : 'defina UT
       'Above all, the old house stood empty. Every evening, an owl called out; nobody answered. In March, everything changed.',
       'Yes. No. Maybe, perhaps; certainly: absolutely. Look! Why? Because, frankly, nobody knows.',
       'Still, she waited. Then, quietly, the door opened; somebody laughed. Finally, they left.',
+      // frases curtas, para a primeira palavra do trecho (que começa sem o desconto do adiantamento)
+      'So the city council approved it.', 'She waited for a while.', 'Then the door opened.', 'And nobody answered.',
+      'Finally, they left.', 'Six students stayed.', 'People sleep better.', 'Hello there.',
     ];
     const rmsOf = (pcm: Float32Array, a: number, b: number) => {
       let e = 0;
@@ -398,6 +443,8 @@ describe('Piper de verdade (UT_MODELS=1)', { skip: acoustic ? false : 'defina UT
     let checked = 0;
     /** Início acústico − início devolvido, em ms, nas palavras depois de pausa (positivo = o som vem depois). */
     const lateMs: number[] = [];
+    /** O mesmo, só da primeira palavra de cada trecho. */
+    const firstMs: number[] = [];
     let genMs = 0;
     let audioS = 0;
     for (const rate of [0.8, 1, 1.3]) {
@@ -409,19 +456,17 @@ describe('Piper de verdade (UT_MODELS=1)', { skip: acoustic ? false : 'defina UT
         audioS += audio.duration;
         assert.equal(audio.timing, 'exact', 'Σ quadros × 256 == amostras');
         for (let i = 1; i < words.length; i++) assert.ok(audio.starts[i] > audio.starts[i - 1], `início crescente (${i})`);
-        // o ataque da primeira palavra: se o corte do silêncio inicial agiu, o que sobrou antes dela é silêncio
-        const trimmed = Math.abs(audio.starts[0] + PIPER_ONSET_SHIFT_S - PIPER_LEAD_S) < 1e-6;
-        if (trimmed) {
-          const head = rmsOf(audio.pcm, 0, 0.01 * SR);
-          const first = rmsOf(audio.pcm, audio.starts[0] * SR, (audio.starts[0] + 0.06) * SR);
-          assert.ok(head < first * 0.1, `começo do trecho ${head.toFixed(5)}, primeira palavra ${first.toFixed(4)}`);
-        }
-        // o corte do fim não come a última palavra: os últimos 10 ms são quase silêncio
-        assert.ok(rmsOf(audio.pcm, audio.pcm.length - 0.01 * SR, audio.pcm.length) < audio.rms * 0.1, 'fim do trecho');
-        for (let i = 1; i < words.length; i++) {
-          // só depois de pausa de verdade: pontuação na palavra anterior e ≥ 3 quadros entre os ids das duas
-          const tokenGap = audio.starts[i] + PIPER_ONSET_SHIFT_S - audio.ends[i - 1];
-          if (!/[,;:.!?]$/.test(text.slice(words[i - 1].start, words[i - 1].end)) || tokenGap < (3 * PIPER_HOP) / SR) continue;
+        // O começo não é aparado (o finishPiper não corta ali: ver PIPER_TAIL_S), então não há o que conferir
+        // do corte inicial; a primeira palavra entra na distribuição do início acústico, abaixo.
+        // O corte do fim não come a última palavra: os 10 ms antes do fade de saída (5 ms) são quase silêncio.
+        assert.ok(rmsOf(audio.pcm, audio.pcm.length - 0.015 * SR, audio.pcm.length - 0.005 * SR) < audio.rms * 0.1, 'fim do trecho');
+        for (let i = 0; i < words.length; i++) {
+          // a primeira palavra (depois do silêncio do começo), ou depois de pausa de verdade: pontuação na
+          // palavra anterior e ≥ 3 quadros entre os ids das duas
+          if (i > 0) {
+            const tokenGap = audio.starts[i] + PIPER_ONSET_SHIFT_S - audio.ends[i - 1];
+            if (!/[,;:.!?]$/.test(text.slice(words[i - 1].start, words[i - 1].end)) || tokenGap < (3 * PIPER_HOP) / SR) continue;
+          }
           const at = audio.starts[i] * SR;
           const name = `"${text.slice(words[i].start, words[i].end)}" a ${rate}×`;
           // e silêncio de verdade entre as duas (o Piper às vezes atravessa a vírgula ou o ";" sem parar): o
@@ -430,7 +475,7 @@ describe('Piper de verdade (UT_MODELS=1)', { skip: acoustic ? false : 'defina UT
           for (let k = at; k < at + 0.15 * SR; k += 16) peak = Math.max(peak, rmsOf(audio.pcm, k - 32, k + 32));
           let from = Number.NaN;
           let low = Number.POSITIVE_INFINITY;
-          for (let k = Math.max(audio.ends[i - 1] * SR, at - 0.15 * SR); k <= at; k += 8) {
+          for (let k = Math.max(i > 0 ? audio.ends[i - 1] * SR : 0, at - 0.15 * SR); k <= at; k += 8) {
             const e = rmsOf(audio.pcm, k - 32, k + 32);
             if (e < low) [low, from] = [e, k];
           }
@@ -450,12 +495,20 @@ describe('Piper de verdade (UT_MODELS=1)', { skip: acoustic ? false : 'defina UT
           }
           assert.ok(Number.isFinite(onset), `${name}: sem início acústico`);
           lateMs.push(((onset - at) / SR) * 1000);
+          if (i === 0) firstMs.push(((onset - at) / SR) * 1000);
           checked++;
         }
         assert.ok(audio.rms > 0.01 && audio.peak <= 1.5);
       }
     }
     assert.ok(checked >= 20, `palavras depois de pausa conferidas: ${checked}`);
+    // A primeira palavra: sem o desconto, o som chega na mediana ~+10 ms (com ele, era ~+30 ms, e 1/3 passava
+    // de +40 ms: marcada antes de soar). Medida também à parte, com limite para o mais adiantado.
+    firstMs.sort((a, b) => a - b);
+    const firstMedian = firstMs[firstMs.length >> 1];
+    assert.ok(firstMs.length >= 12, `primeiras palavras conferidas: ${firstMs.length}`);
+    assert.ok(firstMedian > -30 && firstMedian < 25, `primeira palavra: mediana ${firstMedian.toFixed(0)} ms`);
+    assert.ok(firstMs.filter((d) => d > 40).length / firstMs.length <= 0.25, `primeira palavra: ${firstMs.map((d) => d.toFixed(0)).join(' ')}`);
     // O Piper é estocástico (noise_scale, noise_w): cobra a distribuição, não cada palavra. Medido em 09/12
     // (~430 palavras em 6 rodadas): o som vem na mediana 3 a 8 ms depois do início devolvido; 6 a 13% começam
     // mais de 40 ms depois dele (ataque fraco), até ~140 ms; 3 a 7% mais de 80 ms antes (sibilantes), até ~130.
@@ -466,9 +519,10 @@ describe('Piper de verdade (UT_MODELS=1)', { skip: acoustic ? false : 'defina UT
     assert.ok(median > -30 && median < 25, `mediana do início acústico − início devolvido: ${median.toFixed(0)} ms`);
     assert.ok(late <= 0.2, `${(late * 100).toFixed(0)}% começam mais de 40 ms depois do início devolvido`);
     assert.ok(early <= 0.2, `${(early * 100).toFixed(0)}% começam mais de 80 ms antes do início devolvido`);
-    assert.ok(lateMs[lateMs.length - 1] < 200, `o pior: ${lateMs[lateMs.length - 1].toFixed(0)} ms depois`);
+    assert.ok(lateMs[lateMs.length - 1] < 200, `o pior atrasado: ${lateMs[lateMs.length - 1].toFixed(0)} ms depois`);
+    assert.ok(lateMs[0] > -200, `o pior adiantado: ${(-lateMs[0]).toFixed(0)} ms antes`);
     // RTF no Node com 1 thread (informativo; o navegador usa até 4)
-    console.log(`# Piper no Node, 1 thread: RTF ${(genMs / 1000 / audioS).toFixed(2)} (${audioS.toFixed(1)} s de áudio); início acústico − devolvido: mediana ${median.toFixed(0)} ms, ${(late * 100).toFixed(0)}% > +40 ms, ${(early * 100).toFixed(0)}% < −80 ms, de ${lateMs[0].toFixed(0)} a ${lateMs[lateMs.length - 1].toFixed(0)}, n ${lateMs.length}`);
+    console.log(`# Piper no Node, 1 thread: RTF ${(genMs / 1000 / audioS).toFixed(2)} (${audioS.toFixed(1)} s de áudio); início acústico − devolvido: mediana ${median.toFixed(0)} ms, ${(late * 100).toFixed(0)}% > +40 ms, ${(early * 100).toFixed(0)}% < −80 ms, de ${lateMs[0].toFixed(0)} a ${lateMs[lateMs.length - 1].toFixed(0)}, n ${lateMs.length}; primeira palavra: mediana ${firstMedian.toFixed(0)} ms, ${firstMs.filter((d) => d > 40).length}/${firstMs.length} > +40 ms, de ${firstMs[0].toFixed(0)} a ${firstMs[firstMs.length - 1].toFixed(0)}`);
     await p.release();
   });
 });

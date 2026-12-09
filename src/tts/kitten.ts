@@ -1,7 +1,7 @@
 // Kitten TTS nano 0.8, voz Bella (expr-voice-2-f), 24 kHz, com os tempos exatos por palavra: o modelo devolve
 // `duration` por token, e Σ duration × 600 == amostras + 5000 (o kittentts corta as 5000 últimas).
 import { KITTEN_FILES, KITTEN_SAMPLE_RATE, KITTEN_VOICE_COLS, KITTEN_VOICE_ROWS, MODELS_DIR } from './files.ts';
-import { fetchPackaged, packagedUrl, type EngineContext, type TtsAudio, type TtsEngine } from './engine.ts';
+import { clampRate, fetchPackaged, fetchPackagedJson, packagedUrl, type EngineContext, type TtsAudio, type TtsEngine } from './engine.ts';
 import { alignPhonemes, exactTimes, spreadTimes, tokensPerWord, type WordTimes } from './align.ts';
 import { phonemizeEnUs, type Phonemize } from './phonemes.ts';
 import { activeRms, fadeEdges } from './pcm.ts';
@@ -163,7 +163,7 @@ export class KittenEngine implements TtsEngine {
     // Os arquivos pequenos primeiro: se faltar algum, nenhuma sessão do ORT (~60 MB de wasm) fica criada à toa.
     const [styles, config] = await Promise.all([
       fetchPackaged(this.ctx, MODELS_DIR + KITTEN_FILES.voice).then((r) => r.arrayBuffer()),
-      fetchPackaged(this.ctx, MODELS_DIR + KITTEN_FILES.config).then((r) => r.json() as Promise<unknown>),
+      fetchPackagedJson(this.ctx, MODELS_DIR + KITTEN_FILES.config),
     ]);
     if (styles.byteLength !== KITTEN_VOICE_ROWS * KITTEN_VOICE_COLS * 4) {
       throw new Error(`${KITTEN_FILES.voice}: ${styles.byteLength} bytes, esperava ${KITTEN_VOICE_ROWS * KITTEN_VOICE_COLS * 4}`);
@@ -181,7 +181,7 @@ export class KittenEngine implements TtsEngine {
     const session = this.session;
     const styles = this.styles;
     if (!session || !styles) throw new Error('Kitten: a voz não está carregada.');
-    if (!(rate > 0) || !Number.isFinite(rate)) throw new Error(`Kitten: velocidade inválida (${rate}).`);
+    const speed = clampRate('Kitten', rate);
     const aligned = await alignPhonemes(text, words, this.phonemize);
     const tokens = kittenTokens(aligned.phonemes, aligned.owners);
     if (!tokens.owners.some((o) => o >= 0)) throw new Error('Kitten: trecho sem fonema.');
@@ -190,7 +190,7 @@ export class KittenEngine implements TtsEngine {
     const feeds = {
       input_ids: new ort.Tensor('int64', BigInt64Array.from(tokens.ids, (i) => BigInt(i)), [1, tokens.ids.length]),
       style: new ort.Tensor('float32', styles.slice(row * KITTEN_VOICE_COLS, (row + 1) * KITTEN_VOICE_COLS), [1, KITTEN_VOICE_COLS]),
-      speed: new ort.Tensor('float32', Float32Array.from([rate * KITTEN_SPEED_AT_1X]), [1]),
+      speed: new ort.Tensor('float32', Float32Array.from([speed * KITTEN_SPEED_AT_1X]), [1]),
     };
     const out = await session.run(feeds);
     try {
