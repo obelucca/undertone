@@ -3,7 +3,7 @@ import { after, before, describe, test, type TestContext } from 'node:test';
 import { parseHTML } from 'linkedom';
 import { Ambience } from './ambience.ts';
 import {
-  COMPACT_DELAY_MS, JUMP_MESSAGE_MS, NO_VOICE_NOTICE, VOICE_UNSUPPORTED_HINT, POINTER_NEAR_PX, SOUND_NOTE, DRAWER_SLIDE_MS, DRAWER_WIDE_MIN_PX, canCompact, createHighlighter, formatRate,
+  COMPACT_DELAY_MS, JUMP_MESSAGE_MS, NO_VOICE_NOTICE, VOICE_UNSUPPORTED_HINT, POINTER_NEAR_PX, SOUND_NOTE, DRAWER_MIN_TEXT_PX, DRAWER_SLIDE_MS, DRAWER_WIDE_MIN_PX, DRAWER_WIDTH_PX, canCompact, createHighlighter, formatRate,
   fractionToWord, isPointerNear, islandProgress, jumpMessage, keyAction, metaMinutes, minutesLeft, mountReader, nearestRate,
   paragraphStarts, progressButtonLabel, progressLabel, soundShort, soundSummary, statusText, drawerLayout, wordFraction,
   wordInView, wordText, type KeyTarget,
@@ -175,13 +175,17 @@ describe('ilhas: textos e regras puras', () => {
     assert.equal(wordInView(0, 10, 0, 0), false);
   });
 
-  test('gaveta larga (ao lado do texto) a partir de 1000 px; estreita (por cima) abaixo e sem medida', () => {
-    assert.equal(DRAWER_WIDE_MIN_PX, 1000);
+  test('gaveta larga (ao lado do texto) enquanto sobram ~480 px de texto: a partir de 880 px; estreita (por cima) abaixo e sem medida', () => {
+    assert.equal(DRAWER_WIDE_MIN_PX, 880);
+    // gaveta + texto mínimo + as margens da área do texto (32 + 32), arredondado para baixo
+    assert.ok(Math.abs(DRAWER_WIDTH_PX + DRAWER_MIN_TEXT_PX + 64 - DRAWER_WIDE_MIN_PX) <= 4);
     assert.equal(drawerLayout(1920), 'wide');
     assert.equal(drawerLayout(1366), 'wide');
     assert.equal(drawerLayout(1000), 'wide');
-    assert.equal(drawerLayout(999), 'narrow');
-    assert.equal(drawerLayout(900), 'narrow');
+    assert.equal(drawerLayout(900), 'wide', '900 px: ao lado, com a coluna mais estreita');
+    assert.equal(drawerLayout(880), 'wide');
+    assert.equal(drawerLayout(879), 'narrow');
+    assert.equal(drawerLayout(760), 'narrow');
     assert.equal(drawerLayout(0), 'narrow', 'sem layout (largura desconhecida)');
     assert.equal(drawerLayout(Number.NaN), 'narrow');
     assert.ok(DRAWER_SLIDE_MS <= 200, 'deslize curto');
@@ -517,8 +521,10 @@ describe('mountReader no linkedom (estrutura e ARIA; sem layout)', () => {
     assert.equal(lookBtn.getAttribute('aria-expanded'), 'true');
     assert.equal((root.querySelector('[aria-labelledby=ut-look-title]') as HTMLElement).hidden, false);
     click(soundBtn);
-    assert.equal(lookBtn.getAttribute('aria-expanded'), 'false', 'na aba Som, o "Aa" troca de aba em vez de fechar');
+    assert.equal(lookBtn.getAttribute('aria-expanded'), 'true', 'aria-expanded é "gaveta aberta", nos dois botões');
     assert.equal(soundBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(lookBtn.classList.contains('ut-tab-open'), false, 'na aba Som, o "Aa" se apaga (e troca de aba em vez de fechar)');
+    assert.ok(soundBtn.classList.contains('ut-tab-open'));
     assert.equal((root.querySelector('[aria-labelledby=ut-sound-title]') as HTMLElement).hidden, false);
     assert.ok(root.classList.contains('ut-drawer-open'));
     click(soundBtn);
@@ -1219,7 +1225,7 @@ describe('ilhas no linkedom', () => {
   });
 });
 
-// ---------------------------------------------------------------- painel de ajustes (prancha P2)
+// ---------------------------------------------------------------- gaveta de ajustes ("Coluna e gaveta")
 
 describe('gaveta de ajustes no linkedom', () => {
   /** Monta com `width` como largura da janela (sem ela, sem medida: estreita) e `settings` já salvas. */
@@ -1319,8 +1325,9 @@ describe('gaveta de ajustes no linkedom', () => {
     assert.deepEqual(tabs.map((t) => t.getAttribute('tabindex')), ['-1', '0']);
     assert.equal(q('#ut-panel-look').hidden, true);
     assert.equal(q('#ut-panel-sound').hidden, false);
-    assert.equal(lookBtn.getAttribute('aria-expanded'), 'false', 'na Som, o "Aa" troca de aba');
-    assert.equal(q('.ut-soundbtn').getAttribute('aria-expanded'), 'true');
+    assert.equal(lookBtn.getAttribute('aria-expanded'), 'true', 'a gaveta segue aberta');
+    assert.equal(lookBtn.classList.contains('ut-tab-open'), false, 'na Som, o "Aa" se apaga');
+    assert.ok(q('.ut-soundbtn').classList.contains('ut-tab-open'));
 
     // Aparência, uma coluna: tema, fonte e um cartão com os ranges e o Modo foco.
     const look = [...q('#ut-panel-look').children] as HTMLElement[];
@@ -1355,24 +1362,29 @@ describe('gaveta de ajustes no linkedom', () => {
     const drawer = q('#ut-drawer');
     const soundBtn = q('.ut-soundbtn');
     const lookBtn = q('.ut-lookbtn');
+    // aria-expanded: a gaveta está aberta (nos dois); ut-tab-open: o botão da aba aberta, aceso.
     const expanded = () => [lookBtn.getAttribute('aria-expanded'), soundBtn.getAttribute('aria-expanded')];
+    const lit = () => [lookBtn.classList.contains('ut-tab-open'), soundBtn.classList.contains('ut-tab-open')];
 
     click(soundBtn);
     assert.equal(drawer.hidden, false);
     assert.equal(selectedTab(q), 'ut-sound-title');
     assert.equal(q('#ut-panel-sound').hidden, false);
-    assert.deepEqual(expanded(), ['false', 'true']);
+    assert.deepEqual(expanded(), ['true', 'true']);
+    assert.deepEqual(lit(), [false, true]);
     assert.ok(root.classList.contains('ut-drawer-open'));
     click(soundBtn);
     assert.equal(drawer.hidden, true, 'já na Som: fecha');
     assert.deepEqual(expanded(), ['false', 'false']);
+    assert.deepEqual(lit(), [false, false]);
     assert.equal(root.classList.contains('ut-drawer-open'), false);
 
     click(lookBtn);
     assert.equal(drawer.hidden, false);
     assert.equal(selectedTab(q), 'ut-look-title');
     assert.equal(q('#ut-panel-look').hidden, false);
-    assert.deepEqual(expanded(), ['true', 'false']);
+    assert.deepEqual(expanded(), ['true', 'true']);
+    assert.deepEqual(lit(), [true, false]);
     click(soundBtn);
     assert.equal(drawer.hidden, false, 'da Aparência, o som troca para a Som sem fechar');
     assert.equal(selectedTab(q), 'ut-sound-title');
@@ -1382,6 +1394,7 @@ describe('gaveta de ajustes no linkedom', () => {
     click(lookBtn);
     assert.equal(drawer.hidden, true, 'já na Aparência: fecha');
     assert.deepEqual(expanded(), ['false', 'false']);
+    assert.deepEqual(lit(), [false, false]);
     done();
   });
 
@@ -1405,14 +1418,14 @@ describe('gaveta de ajustes no linkedom', () => {
     done();
   });
 
-  test('foco: vai para a aba aberta ao abrir (pelo mouse e pelo teclado) e volta ao botão que abriu ao fechar', async () => {
+  test('foco: pelo teclado vai para a aba aberta, pelo mouse para a gaveta; ao fechar, volta ao botão que abriu', async () => {
     const f = trackFocus();
     try {
       const { q, done } = await mountTab();
       const lookBtn = q('.ut-lookbtn');
       const soundBtn = q('.ut-soundbtn');
       mouseClick(lookBtn);
-      assert.equal(f.get(), q('#ut-look-title'), 'mouse: a aba Aparência');
+      assert.equal(f.get(), q('#ut-drawer'), 'mouse: a própria gaveta (o Espaço e as setas seguem da leitura)');
       f.set(q('.ut-drawer-close')); // o clique no × deixa o foco nele
       click(q('.ut-drawer-close'));
       assert.equal(f.get(), lookBtn, '× devolve ao "Aa"');
@@ -1425,12 +1438,72 @@ describe('gaveta de ajustes no linkedom', () => {
 
       mouseClick(soundBtn);
       mouseClick(lookBtn); // troca de aba: quem pediu por último é quem recebe o foco de volta
-      assert.equal(f.get(), q('#ut-look-title'), 'trocar de aba pelo botão também leva o foco à aba');
+      assert.equal(f.get(), q('#ut-drawer'), 'trocar de aba pelo botão, com o mouse: o foco na gaveta');
+      keyClick(soundBtn);
+      assert.equal(f.get(), q('#ut-sound-title'), 'trocar de aba pelo botão, com o teclado: o foco na aba');
+      keyClick(lookBtn);
       f.set(q('.ut-font'));
       keydown('Escape');
       assert.equal(f.get(), lookBtn);
       done();
     } finally {
+      f.restore();
+    }
+  });
+
+  test('"Aa" pelo mouse: o Espaço pausa e a → avança a palavra, com a gaveta aberta', async () => {
+    const f = trackFocus();
+    const log: string[] = [];
+    const undos = [
+      spyOn(Narrator.prototype, 'forwardWord', () => void log.push('forwardWord')),
+      fakePlayPause(() => void log.push('toggle')),
+    ];
+    try {
+      const { q, done } = await mountTab();
+      click(q('.ut-play'));
+      log.length = 0;
+      mouseClick(q('.ut-lookbtn'));
+      const at = f.get() as Element;
+      assert.equal(at, q('#ut-drawer'));
+      assert.equal(keydown(' ', { target: at }).defaultPrevented, true);
+      assert.equal(keydown('ArrowRight', { target: at }).defaultPrevented, true);
+      assert.deepEqual(log, ['toggle', 'forwardWord'], 'pausou e avançou');
+      assert.equal(q('#ut-drawer').hidden, false);
+      done();
+      await flushPending();
+      saved.delete('settings');
+    } finally {
+      for (const u of undos) u();
+      f.restore();
+    }
+  });
+
+  test('fechar pelo × com as ilhas compactas: o foco vai à raiz, e o Espaço pausa (não reabre)', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const f = trackFocus();
+    const log: string[] = [];
+    const undo = fakePlayPause(() => void log.push('toggle'));
+    try {
+      const { root, q, done } = await mountTab();
+      click(q('.ut-play'));
+      keyClick(q('.ut-lookbtn')); // sem pointerdown: o ponteiro perto seguraria as ilhas inteiras
+      t.mock.timers.tick(COMPACT_DELAY_MS);
+      assert.ok(root.classList.contains('ut-compact'), 'tocando e longe: compactas');
+      const close = q('.ut-drawer-close');
+      f.set(close); // o clique no × deixa o foco nele
+      mouseClick(close);
+      assert.equal(q('#ut-drawer').hidden, true);
+      assert.equal(f.get(), root, 'nada de foco no "Aa" invisível');
+      log.length = 0;
+      assert.equal(keydown(' ', { target: root }).defaultPrevented, true);
+      assert.deepEqual(log, ['toggle'], 'o Espaço pausou');
+      assert.equal(q('#ut-drawer').hidden, true, 'e a gaveta não reabriu');
+      done();
+      t.mock.timers.reset();
+      await flushPending();
+      saved.delete('settings');
+    } finally {
+      undo();
       f.restore();
     }
   });
@@ -1615,6 +1688,21 @@ describe('gaveta de ajustes no linkedom', () => {
     saved.delete('settings');
   });
 
+  test('Settings: abrir e fechar a gaveta gravam só o campo dela, sem desfazer o que outra aba do leitor salvou', async () => {
+    const { q, done } = await mountTab({ width: 1366, settings: { theme: 'papel', soundVolume: 40 } });
+    // Outra aba do leitor muda o tema e o volume depois que esta montou.
+    saved.set('settings', { theme: 'noite', soundVolume: 12, rate: 1.2 });
+    click(q('.ut-lookbtn'));
+    await flushPending();
+    assert.deepEqual(saved.get('settings'), { theme: 'noite', soundVolume: 12, rate: 1.2, drawer: 'look' });
+    keydown('Escape');
+    await flushPending();
+    assert.deepEqual(saved.get('settings'), { theme: 'noite', soundVolume: 12, rate: 1.2, drawer: null });
+    done();
+    await flushPending();
+    saved.delete('settings');
+  });
+
   test('reabrir o leitor: em janela larga a gaveta volta como estava, sem puxar o foco nem gravar; na estreita, fechada', async () => {
     const f = trackFocus();
     try {
@@ -1631,7 +1719,7 @@ describe('gaveta de ajustes no linkedom', () => {
       assert.equal(f.get(), wide.q('.ut-soundbtn'));
       wide.done();
 
-      const narrow = await mountTab({ width: 900, settings: { drawer: 'look' } });
+      const narrow = await mountTab({ width: 760, settings: { drawer: 'look' } });
       assert.equal(narrow.q('#ut-drawer').hidden, true, 'estreita: começa fechada');
       assert.equal(narrow.q('.ut-lookbtn').getAttribute('aria-expanded'), 'false');
       assert.equal(narrow.root.classList.contains('ut-drawer-open'), false);
@@ -1650,12 +1738,15 @@ describe('gaveta de ajustes no linkedom', () => {
     }
   });
 
-  test('classe de layout: ut-wide a partir de 1000 px e ut-narrow abaixo, acompanhando o resize da janela', async () => {
+  test('classe de layout: ut-wide a partir de 880 px e ut-narrow abaixo, acompanhando o resize da janela', async () => {
     const { root, done } = await mountTab({ width: 1366 });
     const classes = () => [root.classList.contains('ut-wide'), root.classList.contains('ut-narrow')];
     const w = dom.window as unknown as { innerWidth?: number };
     assert.deepEqual(classes(), [true, false]);
     w.innerWidth = 900;
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+    assert.deepEqual(classes(), [true, false], '900 px: ainda ao lado');
+    w.innerWidth = 760;
     dom.window.dispatchEvent(new dom.window.Event('resize'));
     assert.deepEqual(classes(), [false, true]);
     w.innerWidth = DRAWER_WIDE_MIN_PX;
@@ -1715,7 +1806,7 @@ describe('gaveta de ajustes no linkedom', () => {
   });
 
   test('janela estreita: a gaveta abre por cima, sem reflow, e nada rola', async () => {
-    const { q, done } = await mountTab({ width: 900 });
+    const { q, done } = await mountTab({ width: 760 });
     await frame();
     const scroller = q('.ut-scroll') as HTMLElement & { scrollTo: (o: ScrollToOptions) => void };
     const calls: ScrollToOptions[] = [];
@@ -1749,14 +1840,17 @@ describe('gaveta de ajustes no linkedom', () => {
       click(lookBtn);
       assert.equal(anims.length, 1);
       assert.equal(anims[0].options.duration, DRAWER_SLIDE_MS);
+      assert.notEqual(anims[0].options.fill, 'forwards', 'aberta, ela fica no estilo dela, não no do último quadro');
       assert.deepEqual(anims[0].keyframes.map((k) => k.transform), ['translateX(24px)', 'none'], 'entra da direita');
       click(lookBtn);
       assert.equal(anims.length, 2);
       assert.deepEqual(anims[1].keyframes.map((k) => k.transform), ['none', 'translateX(24px)'], 'sai para a direita');
+      assert.equal(anims[1].options.fill, 'forwards', 'o último quadro segura até o hidden: sem piscar inteira');
       assert.equal(drawer.hidden, false, 'ainda deslizando');
       assert.equal(lookBtn.getAttribute('aria-expanded'), 'false', 'o estado já é de fechada');
       anims[1].onfinish?.();
       assert.equal(drawer.hidden, true);
+      assert.equal(anims[1].cancelled, true, 'escondida, o fill sai');
       assert.equal(root.classList.contains('ut-drawer-open'), false);
 
       click(lookBtn);
@@ -1861,7 +1955,9 @@ describe('CSS da gaveta de ajustes ("Coluna e gaveta")', () => {
   test('topo: abas no desenho dos botões da prancha (36 px, padding 0 12, raio 8, borda --line); a aberta em --sentence', () => {
     const t = rule('.ut-drawer .ut-tab');
     for (const part of ['height:36px', 'padding:0 12px', 'border-radius:8px', 'border:1px solid var(--line)']) assert.ok(t.includes(part), part);
-    assert.match(rule('.ut-drawer .ut-tab[aria-selected="true"]'), /background:var\(--sentence\)/);
+    const sel = rule('.ut-drawer .ut-tab[aria-selected="true"]');
+    assert.match(sel, /background:var\(--sentence\)/);
+    assert.match(sel, /border-color:var\(--accent\)/, 'a --sentence sozinha fica a 1.2:1 da --surface');
     assert.match(rule('.ut-drawer-close'), /width:36px;height:36px/);
   });
 
@@ -1886,10 +1982,12 @@ describe('CSS da gaveta de ajustes ("Coluna e gaveta")', () => {
     assert.match(rule('.ut-drawer .ut-panel'), /flex-direction:column/, 'uma coluna');
   });
 
-  test('"Aa" aceso com a Aparência aberta; cabeçalho sem borda e sem botões de gaveta', () => {
-    const on = rule('.ut-lookbtn[aria-expanded="true"],.ut-lookbtn[aria-expanded="true"]:hover');
+  test('"Aa" aceso com a Aparência aberta e o som com a Som (classe, não aria-expanded); cabeçalho sem borda e sem botões de gaveta', () => {
+    const on = rule('.ut-lookbtn.ut-tab-open,.ut-lookbtn.ut-tab-open:hover');
     assert.match(on, /background:var\(--isl-text\)/);
     assert.match(on, /color:var\(--isl-bg\)/);
+    assert.match(rule('.ut-soundbtn.ut-tab-open'), /box-shadow:inset 0 0 0 1px var\(--isl-accent\)/);
+    assert.doesNotMatch(css, /\.ut-(look|sound)btn\[aria-expanded/, 'aria-expanded é "gaveta aberta" nos dois: não diz qual acende');
     assert.doesNotMatch(rule('.ut-header'), /border-bottom/);
     assert.doesNotMatch(READER_CSS, /\.ut-hbtn/);
   });
@@ -1905,6 +2003,18 @@ describe('CSS da gaveta de ajustes ("Coluna e gaveta")', () => {
     const w = Number(/width:(\d+)px/.exec(rule('.ut-drawer'))?.[1]);
     assert.equal(744 + w - 1, 1083);
     assert.match(block(1083), /\.ut-root\.ut-wide\.ut-drawer-open \.ut-soundbtn-text\{display:none\}/);
+  });
+
+  test('gaveta ao lado em 880 a 955 px: as ilhas centralizam juntas, sem as linhas do progresso', () => {
+    const w = Number(/width:(\d+)px/.exec(rule('.ut-drawer'))?.[1]);
+    // A coluna 1fr ao lado do transporte (240) só cabe a ilha da direita sem rótulo (162) a partir de 956 px.
+    assert.equal((956 - w - 32 - 240 - 20) / 2, 162);
+    assert.ok((955 - w - 32 - 240 - 20) / 2 < 162);
+    const b = block(955);
+    assert.match(b, /\.ut-root\.ut-wide\.ut-drawer-open \.ut-dock\{grid-template-columns:auto auto auto;justify-content:center\}/);
+    assert.match(b, /\.ut-root\.ut-wide\.ut-drawer-open \.ut-isl-lines\{display:none\}/);
+    // E o conjunto cabe na coluna mais estreita em que a gaveta fica ao lado.
+    assert.ok(56 + 240 + 162 + 20 <= DRAWER_WIDE_MIN_PX - w - 32);
   });
 
   test('sem as regras do cartão que subia das ilhas (P2)', () => {

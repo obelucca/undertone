@@ -214,6 +214,34 @@ function writeSettings(): Promise<void> {
   return s ? write({ [SETTINGS_KEY]: s }) : Promise.resolve();
 }
 
+let drawerWrites: Promise<void> = Promise.resolve();
+
+/**
+ * Grava só a aba da gaveta (ou null, fechada): lê o que está salvo, troca o campo `drawer` e grava o resto
+ * como estava. Abrir ou fechar a gaveta num leitor não desfaz o tema ou o volume que outra aba do leitor
+ * acabou de mudar. Com preferências desta aba ainda no debounce, a aba vai junto com elas.
+ */
+export function saveDrawer(tab: DrawerTab | null): void {
+  if (pendingSettings) {
+    pendingSettings = { ...pendingSettings, drawer: tab };
+    return;
+  }
+  drawerWrites = drawerWrites.then(() => persistDrawer(tab));
+}
+
+/** Nunca rejeita (a fila seguiria travada). */
+async function persistDrawer(tab: DrawerTab | null): Promise<void> {
+  const st = storage();
+  if (!st) return;
+  let stored: unknown;
+  try {
+    stored = (await st.get(SETTINGS_KEY))[SETTINGS_KEY];
+  } catch {
+    return;
+  }
+  await write({ [SETTINGS_KEY]: { ...(isRecord(stored) ? stored : {}), drawer: tab } });
+}
+
 // ---------------------------------------------------------------- posição
 
 /**
@@ -345,5 +373,5 @@ export async function flushPending(): Promise<void> {
     clearTimeout(positionTimer);
     positionTimer = null;
   }
-  await Promise.all([writeSettings(), writePositions()]);
+  await Promise.all([writeSettings(), writePositions(), drawerWrites]);
 }

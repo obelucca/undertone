@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import {
   DEFAULT_SETTINGS, DEFAULT_SOUND_VOLUME, legacySoundVolume, MAX_POSITIONS, MAX_POSITION_URL_CHARS, POSITIONS_KEY, RATES, flushPending, loadPosition, loadSettings,
-  mergeSettings, nearestRate, positionKey, savePosition, saveSettings, setStorage, type StorageLike,
+  mergeSettings, nearestRate, positionKey, saveDrawer, savePosition, saveSettings, setStorage, type StorageLike,
 } from './settings.ts';
 
 type FakeStorage = StorageLike & { data: Record<string, unknown>; writes: Record<string, unknown>[]; removed: string[] };
@@ -295,6 +295,26 @@ describe('gravação com debounce', () => {
     assert.equal(s.theme, 'noite');
     assert.equal(s.sound, 'chuva', 'preferência do formato de camadas migra na leitura');
     assert.equal(s.soundVolume, DEFAULT_SOUND_VOLUME);
+  });
+
+  test('saveDrawer grava só o campo da gaveta: o resto fica como outra aba do leitor deixou', async () => {
+    st.data.settings = { theme: 'noite', soundVolume: 12 };
+    saveDrawer('sound');
+    await flushPending();
+    assert.deepEqual(st.data.settings, { theme: 'noite', soundVolume: 12, drawer: 'sound' });
+    saveDrawer(null);
+    await flushPending();
+    assert.deepEqual(st.data.settings, { theme: 'noite', soundVolume: 12, drawer: null });
+  });
+
+  test('saveDrawer com preferências desta aba no debounce: vai junto com elas, numa gravação só', async () => {
+    saveSettings({ ...DEFAULT_SETTINGS, theme: 'cinza' });
+    saveDrawer('look');
+    await flushPending();
+    assert.equal(st.writes.length, 1);
+    const saved = st.data.settings as { theme: string; drawer: unknown };
+    assert.equal(saved.theme, 'cinza');
+    assert.equal(saved.drawer, 'look');
   });
 
   test('savePosition agrupa por 1 s sem reiniciar a janela (tocando sem parar ainda grava)', async () => {

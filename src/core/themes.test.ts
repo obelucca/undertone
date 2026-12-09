@@ -73,11 +73,12 @@ describe('temas', () => {
   // Componentes de interface na gaveta (3:1): o preenchimento e a bolinha dos ranges e o Modo foco ligado
   // em --accent; o interruptor desligado em --muted; os dois contra o fundo da gaveta.
   for (const id of THEME_IDS) {
-    test(`gaveta: --accent e --muted ≥ 3:1 sobre a --surface no tema ${id}`, () => {
+    test(`gaveta: --accent e --muted ≥ 3:1 sobre a --surface (e o --accent sobre a --sentence e a --line) no tema ${id}`, () => {
       const v = THEMES[id].vars;
       assert.ok(contrast(v['--accent'], v['--surface']) >= 3, `${id} --accent/--surface`);
       assert.ok(contrast(v['--muted'], v['--surface']) >= 3, `${id} --muted/--surface`);
       assert.ok(contrast(v['--accent'], v['--sentence']) >= 3, `${id} --accent/--sentence (anel do escolhido)`);
+      assert.ok(contrast(v['--accent'], v['--line']) >= 3, `${id} --accent/--line (borda da aba aberta ao lado da borda das outras)`);
     });
   }
 

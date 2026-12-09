@@ -10,8 +10,8 @@ import { buildModel } from './model.ts';
 import { loadVoices, sortVoices } from './narrator.ts';
 import { renderArticle } from './render.ts';
 import {
-  LINE_HEIGHT_RANGE, RATES, SIZE_RANGE, WIDTH_RANGE, flushPending, loadPosition, loadSettings, nearestRate,
-  savePosition, saveSettings,
+  DRAWER_TABS, LINE_HEIGHT_RANGE, RATES, SIZE_RANGE, WIDTH_RANGE, flushPending, loadPosition, loadSettings,
+  nearestRate, saveDrawer, savePosition, saveSettings,
 } from './settings.ts';
 import { SOUNDS } from './sounds.ts';
 import type { SoundStatus } from './sounds.ts';
@@ -48,7 +48,7 @@ export const NOTICE_MS = 4000;
 export const USER_SCROLL_PAUSE_MS = 4000;
 export const NO_VOICE_NOTICE = 'Não encontrei voz em inglês neste navegador.';
 /**
- * Nota do painel de ajustes sobre o volume do fundo, fiel à conta de ambience.ts: no padrão o fundo fica 10 a 14 dB
+ * Nota da aba Som da gaveta sobre o volume do fundo, fiel à conta de ambience.ts: no padrão o fundo fica 10 a 14 dB
  * abaixo da voz; no máximo, com a voz falando (ducking), ≈ −21 dBFS, perto da voz (−20 a −16 dBFS).
  */
 export const SOUND_NOTE = 'Enquanto a voz fala, o fundo abaixa um pouco. No padrão ele fica bem abaixo da voz; no máximo, chega perto dela.';
@@ -72,8 +72,15 @@ export const COMPACT_DELAY_MS = 2500;
 export const POINTER_NEAR_PX = 160;
 /** Quanto tempo a ilha da esquerda mostra "Voltou para …" depois do duplo clique. */
 export const JUMP_MESSAGE_MS = 2000;
-/** Largura útil (px) a partir da qual a gaveta aberta fica ao lado do texto; abaixo, abre por cima dele. */
-export const DRAWER_WIDE_MIN_PX = 1000;
+/** Largura da gaveta de ajustes (px), a mesma do CSS. */
+export const DRAWER_WIDTH_PX = 340;
+/** Texto que precisa sobrar (px) ao lado da gaveta aberta para ela ficar ao lado; com menos, ela abre por cima. */
+export const DRAWER_MIN_TEXT_PX = 480;
+/**
+ * Largura útil (px) a partir da qual a gaveta aberta fica ao lado do texto: 340 da gaveta + 480 de texto + as
+ * margens da área do texto (32 + 32) dão 884; arredonda para 880. Abaixo, ela abre por cima do texto.
+ */
+export const DRAWER_WIDE_MIN_PX = 880;
 /** Duração do deslize da gaveta ao abrir e ao fechar (nenhum com prefers-reduced-motion). */
 export const DRAWER_SLIDE_MS = 180;
 
@@ -161,7 +168,7 @@ function soundName(id: SoundId): string {
 
 /**
  * Botão do som na ilha: o nome do som escolhido ("Chuva"), "Chuva indisponível" se ele não carregou, ou
- * "Sem som". Carregando conta como tocando (o bloco do painel mostra o carregando).
+ * "Sem som". Carregando conta como tocando (o botão do som na aba Som mostra o carregando).
  */
 export function soundShort(sound: SoundId | null, statuses: SoundStatuses = {}): string {
   if (!sound) return 'Sem som';
@@ -211,7 +218,8 @@ export type DrawerLayout = 'wide' | 'narrow';
 
 /**
  * Onde a gaveta aberta fica, pela largura útil da tela do leitor: larga (≥ DRAWER_WIDE_MIN_PX), ao lado do
- * texto, que se recentraliza no que sobra; estreita, por cima dele. Largura desconhecida conta como estreita.
+ * texto, que se recentraliza no que sobra (e, se preciso, fica mais estreita que a largura escolhida, sem mexer
+ * na preferência); estreita, por cima dele. Largura desconhecida conta como estreita.
  */
 export function drawerLayout(width: number): DrawerLayout {
   return Number.isFinite(width) && width >= DRAWER_WIDE_MIN_PX ? 'wide' : 'narrow';
@@ -719,7 +727,6 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
 
   // Abas no topo da gaveta, no desenho dos botões "Aparência" e "Som" da prancha (ícone e nome): a selecionada
   // é a única no Tab (tabindex itinerante); ←/→, Home e End trocam.
-  const DRAWER_TABS: readonly DrawerTab[] = ['look', 'sound'];
   const tabBtns: Record<DrawerTab, HTMLButtonElement> = {
     look: el(doc, 'button', { type: 'button', class: 'ut-tab', role: 'tab', id: 'ut-look-title', 'aria-selected': 'true', 'aria-controls': 'ut-panel-look', tabindex: '0' },
       icon(doc, 'linhas'), 'Aparência'),
@@ -1066,6 +1073,8 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
 
   /** Como o painel foi aberto: pelo teclado o foco vai a um controle; pelo mouse, ao painel. */
   type OpenedBy = 'keyboard' | 'pointer';
+  /** Clique de teclado (Enter/Espaço) chega com `detail` 0. */
+  const openedBy = (e: Event): OpenedBy => ((e as MouseEvent).detail === 0 ? 'keyboard' : 'pointer');
   const pops: Record<PopId, { panel: HTMLElement; opener: HTMLButtonElement; focusTarget: (by: OpenedBy) => HTMLElement }> = {
     progress: { panel: progressPop, opener: progressBtn, focusTarget: (by) => (by === 'keyboard' ? progress : progressPop) },
     rate: { panel: ratePop, opener: rateBtn, focusTarget: () => rateBtns.find((x) => x.r === settings.rate)?.b ?? rateBtns[0].b },
@@ -1097,10 +1106,9 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       if (typeof o.focus === 'function') o.focus();
     }
   }
-  /** Clique no botão de um painel. Clique de teclado (Enter/Espaço) chega com `detail` 0. */
+  /** Clique no botão de um painel. */
   const togglePop = (id: PopId, e?: Event): void => {
-    const keyboardClick = !!e && (e as MouseEvent).detail === 0;
-    setPop(openPop === id ? null : id, true, keyboardClick ? 'keyboard' : 'pointer');
+    setPop(openPop === id ? null : id, true, e ? openedBy(e) : 'pointer');
   };
 
   function setCompact(on: boolean): void {
@@ -1306,8 +1314,13 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   interface DrawerOptions {
     /** O botão que pediu ("Aa" ou o do som): ao fechar com o foco dentro, ele volta para lá. */
     opener?: HTMLElement | null;
-    /** Foco na aba ao abrir ou trocar (padrão). A gaveta restaurada na montagem não puxa o foco. */
+    /** Foco ao abrir ou trocar (padrão). A gaveta restaurada na montagem não puxa o foco. */
     focus?: boolean;
+    /**
+     * Quem abriu: pelo teclado (padrão) o foco vai à aba; pelo mouse, à própria gaveta (tabindex -1), e o
+     * Espaço e as setas seguem comandando a leitura.
+     */
+    by?: OpenedBy;
     /** Grava a aba (ou null) em Settings (padrão). A restauração da montagem não grava. */
     persist?: boolean;
     /** Desliza ao abrir (padrão). A restauração da montagem já entra aberta. */
@@ -1322,8 +1335,9 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
 
   /**
    * Abre a gaveta de ajustes na aba `tab` (fechando o painel de ilha que estiver aberto), troca de aba, ou
-   * fecha (null). Ao abrir ou trocar, o foco vai para a aba ativa; ao fechar com o foco dentro, volta ao
-   * botão que abriu. Não fecha com clique fora nem com o foco saindo: a pessoa mexe e olha o texto.
+   * fecha (null). Ao abrir ou trocar, o foco vai para a aba ativa (teclado) ou para a gaveta (mouse); ao
+   * fechar com o foco dentro, volta ao botão que abriu, ou à raiz se as ilhas estão compactas (o botão está
+   * invisível). Não fecha com clique fora nem com o foco saindo: a pessoa mexe e olha o texto.
    */
   function setDrawer(tab: DrawerTab | null, opts: DrawerOptions = {}): void {
     if (destroyed) return;
@@ -1341,24 +1355,33 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
         tabBtns[t].setAttribute('tabindex', t === tab ? '0' : '-1');
       }
     }
-    // Cada botão está "expandido" com a sua aba aberta: é aí que tocar nele fecha a gaveta.
-    lookBtn.setAttribute('aria-expanded', String(tab === 'look'));
-    soundBtn.setAttribute('aria-expanded', String(tab === 'sound'));
+    // aria-expanded diz "gaveta aberta" nos dois botões (os dois a controlam); qual aba está aberta é a classe
+    // ut-tab-open, que acende o botão daquela aba.
+    lookBtn.setAttribute('aria-expanded', String(tab !== null));
+    soundBtn.setAttribute('aria-expanded', String(tab !== null));
+    lookBtn.classList.toggle('ut-tab-open', tab === 'look');
+    soundBtn.classList.toggle('ut-tab-open', tab === 'sound');
     if (opts.persist !== false && settings.drawer !== tab) {
       settings.drawer = tab;
-      saveSettings(settings);
+      saveDrawer(tab); // só o campo da gaveta: o resto do que está salvo pode ser de outra aba do leitor
     }
     if (tab !== null) {
       if (prev === null) showDrawer(opts.slide !== false);
-      if (opts.focus !== false && typeof tabBtns[tab].focus === 'function') tabBtns[tab].focus();
+      const to = opts.by === 'pointer' ? drawer : tabBtns[tab];
+      if (opts.focus !== false && typeof to.focus === 'function') to.focus();
     } else if (prev !== null) {
       const back = drawerOpener ?? openerFor(prev);
       drawerOpener = null;
       hideDrawer();
       if (hadFocusInside) {
         const visible = (back as HTMLElement & { checkVisibility?: () => boolean }).checkVisibility?.() !== false;
-        const to = visible ? back : lookBtn;
-        if (typeof to.focus === 'function') to.focus();
+        // Ilhas compactas: o botão está lá, mas invisível, e o Espaço nele reabriria a gaveta.
+        if (compact) {
+          if (typeof root.focus === 'function') root.focus({ preventScroll: true });
+        } else {
+          const to = visible ? back : lookBtn;
+          if (typeof to.focus === 'function') to.focus();
+        }
       }
     }
   }
@@ -1368,7 +1391,10 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     if (reducedMotion || typeof drawer.animate !== 'function') return null;
     const out: Keyframe = { transform: 'translateX(24px)', opacity: 0 };
     const at: Keyframe = { transform: 'none', opacity: 1 };
-    return drawer.animate(open ? [out, at] : [at, out], { duration: DRAWER_SLIDE_MS, easing: open ? 'ease-out' : 'ease-in' });
+    // Ao fechar, o último quadro fica (fill) até o hidden: sem ele, a gaveta volta inteira por um quadro.
+    return drawer.animate(open ? [out, at] : [at, out], {
+      duration: DRAWER_SLIDE_MS, easing: open ? 'ease-out' : 'ease-in', fill: open ? 'none' : 'forwards',
+    });
   }
 
   function showDrawer(slide: boolean): void {
@@ -1385,13 +1411,14 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
 
   /** Some depois do deslize: na janela larga, o texto só reflui (uma vez) quando a gaveta sai do lado dele. */
   function hideDrawer(): void {
+    const anim = slideDrawer(false);
     const done = (): void => {
       drawerAnim = null;
       drawer.hidden = true;
+      anim?.cancel(); // já escondida: solta o último quadro do fill, para a próxima abertura partir do zero
       root.classList.remove('ut-drawer-open');
       if (layout === 'wide') afterColumnReflow();
     };
-    const anim = slideDrawer(false);
     if (!anim) return done();
     drawerAnim = anim;
     anim.onfinish = () => {
@@ -1415,9 +1442,11 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   const onResize = (): void => void measureLayout();
 
   /** Botão do som: fechada ou na Aparência, abre (ou troca) para a aba Som; já na Som, fecha. */
-  const onSoundBtn = (): void => setDrawer(drawerTab === 'sound' ? null : 'sound', { opener: soundBtn });
+  const onSoundBtn = (e: Event): void =>
+    setDrawer(drawerTab === 'sound' ? null : 'sound', { opener: soundBtn, by: openedBy(e) });
   /** "Aa": fechada ou na Som, abre (ou troca) para a Aparência; já na Aparência, fecha. */
-  const onLookBtn = (): void => setDrawer(drawerTab === 'look' ? null : 'look', { opener: lookBtn });
+  const onLookBtn = (e: Event): void =>
+    setDrawer(drawerTab === 'look' ? null : 'look', { opener: lookBtn, by: openedBy(e) });
 
   /** ←/→ circulam pelas abas, Home e End vão às pontas; a aba nova abre e recebe o foco. */
   function onTabKey(e: KeyboardEvent): void {

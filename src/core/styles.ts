@@ -138,12 +138,13 @@ export const READER_CSS = `
 .ut-soundbtn{height:40px;max-width:220px;min-width:0;padding:0 14px;border-radius:20px;background:var(--isl-raised);font-size:12px;display:flex;align-items:center;gap:6px}
 .ut-soundbtn .ut-ico{width:14px;height:14px;color:var(--isl-muted)}
 .ut-soundbtn.on .ut-ico{color:var(--isl-accent)}
-.ut-soundbtn[aria-expanded="true"]{box-shadow:inset 0 0 0 1px var(--isl-accent)}
+/* Aceso com a aba Som aberta (ut-tab-open). aria-expanded é "gaveta aberta", nos dois botões. */
+.ut-soundbtn.ut-tab-open{box-shadow:inset 0 0 0 1px var(--isl-accent)}
 .ut-soundbtn-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-/* "Aa": abre o painel de ajustes; aceso enquanto ele está aberto (qualquer aba). */
+/* "Aa": abre a gaveta de ajustes na aba Aparência; aceso enquanto ela está aberta (ut-tab-open). */
 .ut-lookbtn{width:40px;height:40px;border-radius:20px;flex:none;display:grid;place-items:center;text-align:center;font-family:'Undertone Literata',Georgia,serif;font-size:14px;font-weight:600;line-height:1}
 .ut-lookbtn:hover{background:var(--isl-raised)}
-.ut-lookbtn[aria-expanded="true"],.ut-lookbtn[aria-expanded="true"]:hover{background:var(--isl-text);color:var(--isl-bg)}
+.ut-lookbtn.ut-tab-open,.ut-lookbtn.ut-tab-open:hover{background:var(--isl-text);color:var(--isl-bg)}
 
 /* Painéis: abrem para cima, ancorados na ilha. */
 .ut-pop:focus{outline:none}
@@ -162,11 +163,12 @@ export const READER_CSS = `
 /* ---------------------------------------------------------------- gaveta de ajustes ("Coluna e gaveta") */
 /* Um aside irmão da área do texto, nas cores do tema: fundo --surface, borda --line, aba aberta e escolhidos
    em --sentence (o fundo da frase em leitura). 340 px, rola por dentro.
-   - Larga (.ut-wide, a partir de 1000 px): fica AO LADO do texto. A coluna se recentraliza no que sobra e
-     as ilhas acompanham o centro dela (right:340px na .ut-dock).
+   - Larga (.ut-wide, a partir de 880 px, quando sobram ~480 px de texto): fica AO LADO do texto. A coluna
+     se recentraliza no que sobra, e fica mais estreita que a largura escolhida se não couber (a preferência
+     não muda); as ilhas acompanham o centro dela (right:340px na .ut-dock).
    - Estreita (.ut-narrow): abre POR CIMA do texto, ancorada à direita, com sombra, e acaba 100 px acima da
      borda de baixo: as ilhas (24 + 64 + 12 de respiro) ficam sempre à vista, e a .ut-dock (z 3) passa por
-     cima dela com o aviso e os painéis das ilhas. */
+     cima dela com o aviso e os painéis das ilhas. Cobre o texto: abaixo de 880 px não há como evitar. */
 .ut-drawer{flex:none;width:340px;height:100%;overflow:auto;overscroll-behavior:contain;padding:20px 24px 24px;display:flex;flex-direction:column;gap:20px;border-left:1px solid var(--line);background:var(--surface);color:var(--text);text-align:left}
 .ut-drawer:focus{outline:none}
 .ut-root.ut-narrow .ut-drawer{position:absolute;top:0;right:0;bottom:100px;z-index:2;width:min(340px,calc(100% - 16px));height:auto;border-bottom:1px solid var(--line);border-bottom-left-radius:12px;box-shadow:-12px 8px 32px rgba(0,0,0,.18)}
@@ -178,7 +180,8 @@ export const READER_CSS = `
 .ut-drawer .ut-tab{height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--line);display:inline-flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap;color:var(--text)}
 .ut-drawer .ut-tab .ut-ico{width:16px;height:16px;color:var(--muted)}
 .ut-drawer .ut-tab:hover{background:var(--chip)}
-.ut-drawer .ut-tab[aria-selected="true"]{background:var(--sentence);font-weight:600}
+/* Borda --accent: a --sentence sozinha fica a 1.2:1 da --surface, pouco para dizer qual aba está aberta. */
+.ut-drawer .ut-tab[aria-selected="true"]{background:var(--sentence);border-color:var(--accent);font-weight:600}
 .ut-drawer .ut-tab[aria-selected="true"] .ut-ico{color:var(--text)}
 .ut-drawer-close{flex:none;width:36px;height:36px;border-radius:8px;display:grid;place-items:center;color:var(--muted)}
 .ut-drawer-close .ut-ico{width:18px;height:18px}
@@ -273,10 +276,19 @@ export const READER_CSS = `
 @media (max-width:743px){
   .ut-soundbtn-text{display:none}
 }
-/* A mesma conta com a gaveta ao lado: a coluna das ilhas é a janela menos 340 px, e só a partir de 1000 px
+/* A mesma conta com a gaveta ao lado: a coluna das ilhas é a janela menos 340 px, e só a partir de 880 px
    (abaixo disso a gaveta vai por cima). 744 + 340 = 1084. */
 @media (max-width:1083px){
   .ut-root.ut-wide.ut-drawer-open .ut-soundbtn-text{display:none}
+}
+/* E a conta do max-width:599px, com a gaveta ao lado: a coluna 1fr ao lado do transporte (240) é
+   (largura − 340 − 32 − 240 − 20) / 2, e a ilha da direita (já sem o texto do som) pede 162 px: só a partir
+   de 956 px. Entre 880 e 955 o conjunto todo centraliza, sem as linhas de progresso: 56 + 240 + 162 + 20 =
+   478 ≤ 508 (880 − 340 − 32). */
+@media (max-width:955px){
+  .ut-root.ut-wide.ut-drawer-open .ut-dock{grid-template-columns:auto auto auto;justify-content:center}
+  .ut-root.ut-wide.ut-drawer-open .ut-isl-lines{display:none}
+  .ut-root.ut-wide.ut-drawer-open .ut-jump{left:0;right:auto}
 }
 @media (max-width:699px){
   .ut-header{gap:10px;padding:0 12px}

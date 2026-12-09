@@ -335,13 +335,15 @@ gaveta**, como as abas dela (mesmo desenho), para não haver dois pares de botõ
   painel). O botão do som mostra o som escolhido ("Chuva" ou "Sem som", com o ícone do som; `aria-label`
   "Som de fundo: Chuva" ou "Som de fundo: Sem som de fundo") e **abre a gaveta de ajustes na aba Som** (fechada ou na
   Aparência, abre ou troca para a Som; já na Som, fecha); `aria-controls="ut-drawer"` e `aria-expanded`
-  verdadeiro com a gaveta aberta na aba Som. Carregando conta como tocando; o escolhido que não carregou
+  verdadeiro com a gaveta aberta (em qualquer aba); com a aba Som aberta, fica aceso (classe `ut-tab-open`,
+  anel 1 px no acento das ilhas). Carregando conta como tocando; o escolhido que não carregou
   vira "Vento indisponível" (e o ícone volta ao genérico, sem o acento). O rótulo só aparece a partir de
   744 px (a conta, feita para o "Floresta + 1" da F8, está em `styles.ts` e ficou com folga); abaixo, fica
   só o ícone. O **"Aa"** (40×40, raio 20, Literata 14/600,
   `aria-label="Aparência"`, `aria-controls="ut-drawer"`) é o par dele: fechada ou na Som, abre (ou troca)
-  para a Aparência; já na Aparência, fecha. Com a Aparência aberta fica aceso (fundo #E4E4E7, texto #0A0A0C,
-  `aria-expanded="true"`). Cada um dos dois está "expandido" com a sua aba aberta, que é quando tocar nele fecha.
+  para a Aparência; já na Aparência, fecha. Com a Aparência aberta fica aceso (fundo #E4E4E7, texto #0A0A0C;
+  classe `ut-tab-open`). Nos dois, `aria-expanded` diz "gaveta aberta" (os dois a controlam); qual aba está
+  aberta é a classe, que acende o botão dela, e a aba selecionada dentro da gaveta.
 - **Painéis das ilhas** (progresso e velocidade): só um aberto por vez, para cima, ancorado na sua ilha;
   `aria-expanded` e `aria-controls` nos botões. Fecham com `Esc`, com clique fora, ao abrir outro, ao
   abrir a gaveta de ajustes (ou trocar a aba dela pelos botões) e quando o foco sai do painel e do botão
@@ -370,20 +372,27 @@ abaixo do cabeçalho). 340 px de largura (a prancha pede de 320 a 360), altura t
 (`overflow: auto`, `overscroll-behavior: contain`), padding 20/24/24, `border-left: 1px solid var(--line)`
 e fundo **`--surface`** do tema. **Usa as cores do tema**, não as das ilhas: nenhuma regra da gaveta lê
 `--isl-*` (testado).
-- **Janela larga** (largura útil da tela do leitor ≥ **1000 px**, `DRAWER_WIDE_MIN_PX`; classe `ut-wide` na
-  raiz): a gaveta aberta fica **ao lado** do texto. A coluna do artigo se recentraliza no espaço que sobra e
-  as ilhas acompanham o centro dela (`right: 340px` na `.ut-dock`). Entre 1000 e 1083 px, com ela aberta, a
-  coluna das ilhas tem menos de 744 px e o rótulo do botão do som some (a mesma conta das ilhas).
-- **Janela estreita** (< 1000 px, ou sem medida; classe `ut-narrow`): a gaveta abre **por cima** do texto,
+- **Janela larga** (largura útil da tela do leitor ≥ **880 px**, `DRAWER_WIDE_MIN_PX`; classe `ut-wide` na
+  raiz): a gaveta aberta fica **ao lado** do texto sempre que sobram ~480 px para ele (340 da gaveta + 480
+  + as margens de 32 da área do texto ≈ 884). A coluna do artigo se recentraliza no espaço que sobra e, se a
+  largura escolhida não couber, **fica mais estreita** enquanto a gaveta está aberta, sem mudar a preferência
+  guardada; as ilhas acompanham o centro dela (`right: 340px` na `.ut-dock`). Entre 880 e 1083 px, com ela
+  aberta, a coluna das ilhas tem menos de 744 px e o rótulo do botão do som some (a mesma conta das ilhas);
+  entre 880 e 955 px, as três ilhas centralizam juntas e as linhas do progresso somem (a conta do corte de
+  599 px, com a gaveta ao lado).
+- **Janela estreita** (< 880 px, ou sem medida; classe `ut-narrow`): a gaveta abre **por cima** do texto,
   ancorada à direita (`position: absolute; top: 0; right: 0`), no máximo a tela menos 16 px, com sombra, e
   **acaba 100 px acima da borda de baixo**: as ilhas (24 de margem + 64 + 12 de respiro) ficam sempre à
   vista, nunca embaixo dela. A `.ut-dock` fica acima da gaveta (`z-index` 3 contra 2), com o aviso e os
-  painéis das ilhas. O texto não reflui (pode ficar parte da linha embaixo dela).
+  painéis das ilhas. O texto não reflui, e **a gaveta cobre o texto**: numa janela assim estreita não há
+  como evitar, e a rolagem automática não tenta (a palavra lida pode ficar embaixo dela). Aceito.
 - A classe se mede na montagem e a cada `resize` da janela.
 - **Topo**: as duas **abas** (`div[role=tablist]` sem `aria-label`, com dois `button[role=tab]`) no
   desenho dos botões "Aparência" e "Som" da prancha: 36 px de altura, padding 0 12, raio 8, borda 1 px
   `--line`, ícone de 16 px em `--muted` (linhas `M4 7h16M4 12h10M4 17h7` na Aparência, fone na Som) e o
-  nome; a aberta com fundo `--sentence` (o fundo da frase em leitura), peso 600 e ícone em `--text`;
+  nome; a aberta com fundo `--sentence` (o fundo da frase em leitura), **borda `--accent`** (a `--sentence`
+  sozinha fica a 1,2:1 da `--surface`; o `--accent` passa de 3:1 sobre a `--line` das outras, testado), peso
+  600 e ícone em `--text`;
   hover `--chip`. `aria-selected`, `aria-controls`, tabindex itinerante (só a selecionada no Tab); `←`/`→`
   trocam de aba (circulando), `Home`/`End` vão às pontas, e o foco acompanha. À direita, o **×**
   (`button.ut-drawer-close`, 36×36, raio 8, ícone de 18 px em `--muted`, `aria-label="Fechar ajustes"`).
@@ -465,21 +474,29 @@ e fundo **`--surface`** do tema. **Usa as cores do tema**, não as das ilhas: ne
   ilha, se houver um aberto) e o **×**. **Não fecha com clique fora nem quando o foco sai**: a pessoa mexe
   e olha o texto. Abrir a gaveta (ou trocar a aba pelos botões) fecha o painel de ilha aberto; abrir um
   painel de ilha não fecha a gaveta.
-- **Foco**: ao abrir ou trocar de aba (pelo mouse ou pelo teclado), o foco vai para a **aba aberta**. Ao
-  fechar com o foco dentro da gaveta (num controle, numa aba, no ×), ele volta ao botão que a abriu ("Aa"
-  ou som; se o do som estiver escondido, abaixo de 420 px, ao "Aa"; aberta pela restauração, ao botão da
-  aba). Fechada com o foco fora dela (no texto, numa ilha), o foco fica onde está.
+- **Foco**: aberta (ou trocada de aba) por um botão **pelo teclado**, o foco vai para a **aba aberta**;
+  **pelo mouse**, para a **própria gaveta** (`tabindex="-1"`), e o Espaço e as setas seguem comandando a
+  leitura (o mesmo dos painéis das ilhas). Clicar numa aba, ou as setas nela, leva o foco à aba. Ao fechar
+  com o foco dentro da gaveta (nela, num controle, numa aba, no ×), ele volta ao botão que a abriu ("Aa" ou
+  som; se o do som estiver escondido, abaixo de 420 px, ao "Aa"; aberta pela restauração, ao botão da aba);
+  **com as ilhas compactas, vai à raiz** (`preventScroll`): o botão está lá, mas invisível, e o Espaço nele
+  reabriria a gaveta em vez de pausar. Fechada com o foco fora dela (no texto, numa ilha), o foco fica onde
+  está.
 - **Não é modal**: o foco não fica preso nela, e a leitura e os atalhos continuam com ela aberta. Com o foco
   num controle da gaveta (tema, fonte, som, Modo foco, ranges, select, abas, ×), o Espaço e as setas são do
   controle e não tocam nem saltam palavra; no texto (e na própria gaveta, focada por um clique no fundo
   dela), são da leitura.
-- **Guardada em `Settings`** (`drawer`: a aba aberta ou `null`): abrir, trocar de aba e fechar gravam. Ao
+- **Guardada em `Settings`** (`drawer`: a aba aberta ou `null`): abrir, trocar de aba e fechar gravam
+  **só esse campo** (`saveDrawer`: lê o que está salvo, troca o `drawer` e grava o resto como estava), para
+  não desfazer o tema ou o volume que outra aba do leitor acabou de mudar; com preferências desta aba ainda
+  no debounce, vai junto com elas. Ao
   reabrir o leitor, ela volta como estava **só em janela larga**, sem deslizar, sem puxar o foco (que fica
   na tela do leitor) e sem gravar; em janela estreita começa fechada, e a preferência guardada fica como
   estava.
 - **Deslize**: ao abrir e ao fechar, 180 ms (`DRAWER_SLIDE_MS`; a prancha pede ≤ 200), 24 px na horizontal
   com opacidade, pela Web Animations API. Ao fechar, a gaveta só some (e o texto reflui, na janela larga)
-  no fim do deslize; reaberta no meio, ele é cancelado. As ilhas acompanham a coluna com uma transição de
+  no fim do deslize, que segura o último quadro (`fill: forwards`) até o `hidden` e só então é cancelado:
+  sem isso, ela voltaria inteira por um quadro; reaberta no meio, ele é cancelado. As ilhas acompanham a coluna com uma transição de
   180 ms no `right`. Com `prefers-reduced-motion`, nada anima.
 - **Karaokê e reflow**: na janela larga, abrir e fechar a gaveta mudam a largura da coluna e o texto
   reflui; trocar entre larga e estreita com ela aberta também. Depois do reflow, com a rolagem automática
