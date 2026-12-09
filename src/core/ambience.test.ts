@@ -8,6 +8,7 @@ import { DEFAULT_SOUND_VOLUME, LEGACY_AMBIENT_VOLUME, LEGACY_LAYER_VOLUME } from
 import { soundVolumeGain } from './sounds.ts';
 import type { SoundStatus } from './sounds.ts';
 import type { SoundId } from './types.ts';
+import { FakeOut, type FakeNode as OutNode } from './audio-test-helpers.ts';
 
 const db = (x: number): number => 20 * Math.log10(x);
 
@@ -452,4 +453,29 @@ test('Ambience: ordem qualquer de trocar, start e cargas — no fim, o escolhido
     }
     a.destroy();
   }
+});
+
+test('Ambience com a saída compartilhada (AudioOut): usa o contexto dela, liga o teto em ambientIn e não o fecha', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const out = new FakeOut();
+  const io = fakeIo();
+  const a = new Ambience({ ...io.opts, out });
+  a.setVolume(100);
+  a.setSound('chuva');
+  await a.start();
+  assert.equal(created, 0, 'nenhum AudioContext próprio');
+  assert.equal(out.ensured, 1, 'o contexto vem do ensure() da saída, dentro do start');
+  const bus = out.ctx.gains[0];
+  const limiter = bus.outputs[0] as OutNode;
+  const shaper = limiter.outputs[0] as OutNode;
+  assert.equal(limiter.kind, 'compressor');
+  assert.equal(shaper.kind, 'shaper');
+  assert.deepEqual(shaper.outputs, [out.ambient], 'o teto do fundo entra na mistura, não na saída direto');
+  assert.equal(bus.gain.value, busGain(100, false), 'os níveis do fundo não mudam');
+  assert.equal(limiter.threshold.value, LIMITER.threshold);
+  await flush();
+  assert.equal(out.ctx.sources.length, 1, 'o som toca no contexto da saída');
+  a.destroy();
+  assert.equal(out.ctx.closed, 0, 'o contexto é da saída: o Ambience não fecha');
+  assert.ok(shaper.disconnected && bus.disconnected);
 });

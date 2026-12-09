@@ -60,6 +60,8 @@ function setup(over: { [K in keyof DispatcherDeps]?: DispatcherDeps[K] } = {}) {
     isolated: () => true,
     cores: () => 8,
     now: () => (clock += 10),
+    // padrão dos testes: a volta ao laço é só uma microtarefa (o flush cobre); o teste da volta injeta a dele
+    yieldTask: () => Promise.resolve(),
     ...over,
   });
   return { d, posted, engines, created, msgs: () => posted.map((p) => p.msg) };
@@ -182,7 +184,7 @@ describe('TtsDispatcher', () => {
     assert.deepEqual(p.transfer, [a1.pcm.buffer]);
   });
 
-  test('drop tira da fila os synth abaixo do limite e descarta o que estava rodando', async () => {
+  test('drop tira da fila os synth abaixo do limite; o que estava rodando ainda responde (para o cache da página)', async () => {
     const { d, engines, msgs } = setup();
     d.handle({ type: 'load', voice: 'kitten-bella', base: BASE, threads: 0 });
     for (const id of [1, 2, 3, 4]) d.handle({ type: 'synth', id, text: `t${id}`, words, rate: 1 });
@@ -195,7 +197,52 @@ describe('TtsDispatcher', () => {
     e.pending[1].resolve(audio());
     await flush();
     const audios = msgs().filter((m) => m.type === 'audio').map((m) => (m.type === 'audio' ? m.id : -1));
-    assert.deepEqual(audios, [4]);
+    assert.deepEqual(audios, [1, 4]);
+  });
+
+  test('cada job começa depois de uma volta ao laço: o drop que chega junto (ou durante o run) vale antes', async () => {
+    const yields: Array<() => void> = [];
+    const { d, engines, msgs } = setup({ yieldTask: () => new Promise<void>((r) => { yields.push(r); }) });
+    const turn = async () => {
+      while (yields.length) {
+        yields.shift()!();
+        await flush();
+      }
+    };
+    d.handle({ type: 'load', voice: 'kitten-bella', base: BASE, threads: 0 });
+    d.handle({ type: 'synth', id: 1, text: 't1', words, rate: 1 });
+    d.handle({ type: 'synth', id: 2, text: 't2', words, rate: 1 });
+    assert.equal(engines.length, 0, 'nada começa dentro do handle');
+    await turn();
+    const e = engines[0];
+    assert.deepEqual(e.calls.map((c) => c.text), ['t1']);
+    e.pending[0].resolve(audio()); // o run 1 acaba; o 2 espera a volta
+    await flush();
+    assert.deepEqual(e.calls.map((c) => c.text), ['t1'], 'o 2 não começou antes da volta');
+    d.handle({ type: 'drop', below: 3 }); // as mensagens que esperavam o run
+    d.handle({ type: 'synth', id: 3, text: 't3', words, rate: 1 });
+    await turn();
+    assert.deepEqual(e.calls.map((c) => c.text), ['t1', 't3'], 'o 2 saiu da fila');
+    e.pending[1].resolve(audio());
+    await flush();
+    // parado: o synth e o drop que chegam juntos (o Worker estava preso no run) — o velho não começa
+    d.handle({ type: 'synth', id: 4, text: 'velho', words, rate: 1 });
+    d.handle({ type: 'drop', below: 5 });
+    d.handle({ type: 'synth', id: 5, text: 'salto', words, rate: 1 });
+    await turn();
+    assert.deepEqual(e.calls.map((c) => c.text), ['t1', 't3', 'salto']);
+    assert.deepEqual(msgs().filter((m) => m.type === 'audio').map((m) => (m.type === 'audio' ? m.id : -1)), [1, 3]);
+  });
+
+  test('a volta ao laço padrão é um setTimeout 0 (macrotarefa)', async () => {
+    const { d, engines } = setup({ yieldTask: undefined });
+    d.handle({ type: 'load', voice: 'kitten-bella', base: BASE, threads: 0 });
+    d.handle({ type: 'synth', id: 1, text: 'a', words, rate: 1 });
+    await Promise.resolve();
+    assert.equal(engines.length, 0, 'microtarefa não basta');
+    // duas voltas (antes do load e antes do synth); com a máquina carregada um timer fixo chega antes delas
+    for (let i = 0; i < 200 && !engines[0]?.calls.length; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(engines[0].calls.map((c) => c.text), ['a']);
   });
 
   test('erro de synth descartado por drop não é avisado; o não descartado é', async () => {

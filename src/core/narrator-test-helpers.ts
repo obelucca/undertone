@@ -4,9 +4,11 @@ import type { Block, ReadingModel, Sentence, Word } from './types.ts';
 
 /**
  * Cada item é um bloco: lista de frases (bloco falado, parágrafo) ou `{ code }` (não falado).
- * As frases de um bloco se juntam com um espaço; palavras são sequências de letras/dígitos/apóstrofo.
+ * As frases de um bloco se juntam com um espaço; palavras são sequências de letras/dígitos/apóstrofo
+ * (com `glued`, corridas sem espaço: a pontuação fica colada, como no modelo de verdade).
  */
-export function buildTestModel(spec: Array<string[] | { code: string }>, lang = 'en'): ReadingModel {
+export function buildTestModel(spec: Array<string[] | { code: string }>, lang = 'en', glued = false): ReadingModel {
+  const wordRe = glued ? /\S+/g : /[\p{L}\p{N}']+/gu;
   const blocks: Block[] = [];
   const sentences: Sentence[] = [];
   const words: Word[] = [];
@@ -25,7 +27,7 @@ export function buildTestModel(spec: Array<string[] | { code: string }>, lang = 
     for (const s of item) {
       const sIndex = sentences.length;
       const sFirst = words.length;
-      for (const m of s.matchAll(/[\p{L}\p{N}']+/gu)) {
+      for (const m of s.matchAll(wordRe)) {
         const start = offset + (m.index ?? 0);
         words.push({ block: b, sentence: sIndex, start, end: start + m[0].length });
       }
