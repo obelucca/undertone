@@ -10,6 +10,11 @@ export type Phonemize = (text: string) => Promise<string>;
 /** O espeak-ng en-us do pacote. A primeira chamada inicializa o espeak (~0,3 s no Node). */
 export const phonemizeEnUs: Phonemize = async (text) => (await phonemize(text, 'en-us')).join(' ');
 
+/** O espeak-ng numa voz qualquer (o Piper usa a do `espeak.voice` do .onnx.json dele). */
+export function phonemizerFor(voice: string): Phonemize {
+  return async (text) => (await phonemize(text, voice)).join(' ');
+}
+
 /** A pontuação onde o texto é partido, com o espaço em volta (a mesma do phon() do E0). */
 export const PUNCTUATION_RUN = /\s*[;:,.!?—…"()]+\s*/g;
 
