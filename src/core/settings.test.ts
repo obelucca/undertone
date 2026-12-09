@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import {
   DEFAULT_SETTINGS, DEFAULT_SOUND_VOLUME, legacySoundVolume, MAX_POSITIONS, MAX_POSITION_URL_CHARS, POSITIONS_KEY, RATES, flushPending, loadPosition, loadSettings,
-  mergeSettings, nearestRate, positionKey, savePosition, saveSettings, setStorage, type StorageLike,
+  mergeSettings, nearestRate, positionKey, saveDrawer, savePosition, saveSettings, setStorage, type StorageLike,
 } from './settings.ts';
 
 type FakeStorage = StorageLike & { data: Record<string, unknown>; writes: Record<string, unknown>[]; removed: string[] };
@@ -45,7 +45,7 @@ describe('mergeSettings', () => {
     const s = mergeSettings(undefined);
     assert.deepEqual(s, {
       theme: 'sepia', font: 'literata', size: 22, lineHeight: 1.7, width: 720, focus: true, rate: 0.9,
-      voice: 'kitten-bella', browserVoiceURI: null, voiceVolume: 100, sound: null, soundVolume: 57,
+      voice: 'kitten-bella', browserVoiceURI: null, voiceVolume: 100, sound: null, soundVolume: 57, drawer: null,
     });
     assert.deepEqual(mergeSettings(null), s);
     assert.deepEqual(mergeSettings('lixo'), s);
@@ -203,6 +203,16 @@ describe('mergeSettings', () => {
     assert.deepEqual(mergeSettings(s), s);
   });
 
+  test('gaveta: a aba salva volta; fechada, ausente ou lixo ficam fechadas', () => {
+    assert.equal(mergeSettings({ drawer: 'look' }).drawer, 'look');
+    assert.equal(mergeSettings({ drawer: 'sound' }).drawer, 'sound');
+    assert.equal(mergeSettings({ drawer: null }).drawer, null);
+    assert.equal(mergeSettings({ theme: 'noite' }).drawer, null, 'preferência de antes da gaveta: fechada');
+    for (const v of ['music', 'Look', '', 1, true, {}, ['look']]) assert.equal(mergeSettings({ drawer: v }).drawer, null, String(v));
+    const s = mergeSettings({ drawer: 'sound', theme: 'cinza' });
+    assert.deepEqual(mergeSettings(s), s, 'mesclar de novo não muda nada');
+  });
+
   test('não compartilha objeto com os padrões', () => {
     const s = mergeSettings(undefined);
     s.sound = 'chuva';
@@ -285,6 +295,26 @@ describe('gravação com debounce', () => {
     assert.equal(s.theme, 'noite');
     assert.equal(s.sound, 'chuva', 'preferência do formato de camadas migra na leitura');
     assert.equal(s.soundVolume, DEFAULT_SOUND_VOLUME);
+  });
+
+  test('saveDrawer grava só o campo da gaveta: o resto fica como outra aba do leitor deixou', async () => {
+    st.data.settings = { theme: 'noite', soundVolume: 12 };
+    saveDrawer('sound');
+    await flushPending();
+    assert.deepEqual(st.data.settings, { theme: 'noite', soundVolume: 12, drawer: 'sound' });
+    saveDrawer(null);
+    await flushPending();
+    assert.deepEqual(st.data.settings, { theme: 'noite', soundVolume: 12, drawer: null });
+  });
+
+  test('saveDrawer com preferências desta aba no debounce: vai junto com elas, numa gravação só', async () => {
+    saveSettings({ ...DEFAULT_SETTINGS, theme: 'cinza' });
+    saveDrawer('look');
+    await flushPending();
+    assert.equal(st.writes.length, 1);
+    const saved = st.data.settings as { theme: string; drawer: unknown };
+    assert.equal(saved.theme, 'cinza');
+    assert.equal(saved.drawer, 'look');
   });
 
   test('savePosition agrupa por 1 s sem reiniciar a janela (tocando sem parar ainda grava)', async () => {

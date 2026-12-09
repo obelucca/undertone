@@ -24,8 +24,8 @@ describe('temas', () => {
     assert.deepEqual(THEME_IDS.map((id) => THEMES[id].name), ['Papel', 'Sépia', 'Cinza', 'Noite']);
   });
 
-  test('todo tema tem as 11 variáveis (13 até a F6: --surface e --on-accent saíram com a gaveta), e só elas', () => {
-    assert.equal(THEME_VARS.length, 11);
+  test('todo tema tem as 12 variáveis (13 até a F6; --on-accent saiu e --surface voltou com a gaveta lateral), e só elas', () => {
+    assert.equal(THEME_VARS.length, 12);
     for (const id of THEME_IDS) {
       const keys = Object.keys(THEMES[id].vars).sort();
       assert.deepEqual(keys, [...THEME_VARS].sort(), id);
@@ -42,10 +42,12 @@ describe('temas', () => {
     assert.equal(THEMES.cinza.vars['--word'], '#9EC1E8');
     assert.equal(THEMES.noite.vars['--word-line'], '#8FA8E0');
     assert.equal(THEMES.noite.scheme, 'dark');
+    // fundo da gaveta (prancha "Coluna e gaveta")
+    assert.deepEqual(THEME_IDS.map((id) => THEMES[id].vars['--surface']), ['#FFFFFF', '#FBF6EA', '#F4F4F2', '#26262A']);
   });
 
   // L20: --muted e --text contra --bg, a palavra atual e o texto sobre --chip (aviso e código), ≥ 4,5:1.
-  // Desde a F7 o painel de ajustes usa só os tokens das ilhas: --surface e --on-accent saíram do tema.
+  // A gaveta de ajustes (fundo --surface, aba aberta e escolhidos em --sentence) também entra.
   // --upcoming é exceção registrada (só aparece grande, no bloco atual do modo foco).
   for (const id of THEME_IDS) {
     test(`contraste 4,5:1 no tema ${id}`, () => {
@@ -56,11 +58,27 @@ describe('temas', () => {
         ['--word-text/--word', v['--word-text'], v['--word']],
         // aviso (L10, 13 px) e bloco de código: --text sobre --chip
         ['--text/--chip', v['--text'], v['--chip']],
+        // gaveta: rótulos de seção, valores, notas e dica (12 px) em --muted; texto dos controles; escolhido
+        ['--muted/--surface', v['--muted'], v['--surface']],
+        ['--text/--surface', v['--text'], v['--surface']],
+        ['--text/--sentence', v['--text'], v['--sentence']],
       ];
       for (const [name, fg, bg] of pairs) {
         const c = contrast(fg, bg);
         assert.ok(c >= 4.5, `${id} ${name}: ${c.toFixed(2)}:1`);
       }
+    });
+  }
+
+  // Componentes de interface na gaveta (3:1): o preenchimento e a bolinha dos ranges e o Modo foco ligado
+  // em --accent; o interruptor desligado em --muted; os dois contra o fundo da gaveta.
+  for (const id of THEME_IDS) {
+    test(`gaveta: --accent e --muted ≥ 3:1 sobre a --surface (e o --accent sobre a --sentence e a --line) no tema ${id}`, () => {
+      const v = THEMES[id].vars;
+      assert.ok(contrast(v['--accent'], v['--surface']) >= 3, `${id} --accent/--surface`);
+      assert.ok(contrast(v['--muted'], v['--surface']) >= 3, `${id} --muted/--surface`);
+      assert.ok(contrast(v['--accent'], v['--sentence']) >= 3, `${id} --accent/--sentence (anel do escolhido)`);
+      assert.ok(contrast(v['--accent'], v['--line']) >= 3, `${id} --accent/--line (borda da aba aberta ao lado da borda das outras)`);
     });
   }
 
