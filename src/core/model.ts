@@ -15,13 +15,7 @@ export function normalizeSpace(s: string): string {
 
 // ---------------------------------------------------------------- varredura do HTML
 
-interface RawBlock {
-  kind: BlockKind;
-  level: number;
-  text: string;
-  src: string | null;
-  alt: string;
-}
+type RawBlock = BlockInput;
 
 const IGNORED = new Set([
   'script', 'style', 'noscript', 'svg', 'button', 'form', 'iframe',
@@ -290,10 +284,6 @@ const SPOKEN_KINDS = new Set<BlockKind>(['title', 'heading', 'paragraph', 'item'
 
 /** Usa o DOMParser global (nos testes, o do linkedom). */
 export function buildModel(article: Article): ReadingModel {
-  const lang = pickLang(article.lang);
-  const sentenceSeg = new Intl.Segmenter(lang, { granularity: 'sentence' });
-  const wordSeg = new Intl.Segmenter(lang, { granularity: 'word' });
-
   const raw = scanHtml(article.contentHtml ?? '', article.url ?? '');
   const title = normalizeSpace(article.title ?? '');
   if (title) {
@@ -302,6 +292,26 @@ export function buildModel(article: Article): ReadingModel {
     if (dup >= 0) raw.splice(dup, 1);
     raw.unshift({ kind: 'title', level: 1, text: title, src: null, alt: '' });
   }
+  return segmentBlocks(article.lang, raw);
+}
+
+/** Um bloco já com o texto pronto (espaços normalizados), antes da segmentação em frases e palavras. */
+export interface BlockInput {
+  kind: BlockKind;
+  level: number;
+  text: string;
+  src: string | null;
+  alt: string;
+}
+
+/**
+ * Frases e palavras dos blocos, com os offsets que a voz e a tela usam. É a segunda metade do buildModel, e
+ * também a do PDF (pdf-model.ts), que monta os blocos a partir das linhas da página e não do HTML.
+ */
+export function segmentBlocks(langTag: string | null, raw: readonly BlockInput[]): ReadingModel {
+  const lang = pickLang(langTag);
+  const sentenceSeg = new Intl.Segmenter(lang, { granularity: 'sentence' });
+  const wordSeg = new Intl.Segmenter(lang, { granularity: 'word' });
 
   const blocks: Block[] = [];
   const sentences: Sentence[] = [];

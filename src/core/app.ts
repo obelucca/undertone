@@ -147,19 +147,27 @@ export function metaMinutes(wordCount: number): number {
   return Math.max(1, Math.ceil(wordCount / WORDS_PER_MINUTE));
 }
 
-/** Texto da esquerda do rodapé. */
-export function statusText(model: ReadingModel, wordIndex: number, rate: number, ended = false): string {
-  const label = progressLabel(model, wordIndex, ended);
-  if (label === 'Fim do artigo') return label;
+/**
+ * Texto da esquerda do rodapé. `label` é o rótulo do progresso (padrão: o do artigo, por parágrafo; o PDF passa o
+ * dele, por página).
+ */
+export function statusText(model: ReadingModel, wordIndex: number, rate: number, ended = false, label = progressLabel(model, wordIndex, ended)): string {
+  if (ended || !model.words[wordIndex]) return label;
   const m = minutesLeft(model, wordIndex, rate);
   return `${label} · ${m} min ${m === 1 ? 'restante' : 'restantes'}`;
 }
 
-/** Linhas da ilha da esquerda: "¶ 2 de 38" e "11 min"; no título, "Título"; no fim, "Fim" sem minutos. */
-export function islandProgress(model: ReadingModel, wordIndex: number, rate: number, ended = false): { top: string; bottom: string } {
-  const label = progressLabel(model, wordIndex, ended);
-  if (label === 'Fim do artigo') return { top: 'Fim', bottom: '' };
-  const top = label.startsWith('Parágrafo ') ? `¶ ${label.slice('Parágrafo '.length)}` : label;
+/**
+ * Linhas da ilha da esquerda: "¶ 2 de 38" e "11 min"; no título, "Título"; no fim, "Fim" sem minutos. No PDF,
+ * "Pág. 3 de 24" (o rótulo dele é "Página 3 de 24").
+ */
+export function islandProgress(
+  model: ReadingModel, wordIndex: number, rate: number, ended = false, label = progressLabel(model, wordIndex, ended),
+): { top: string; bottom: string } {
+  if (ended || !model.words[wordIndex]) return { top: 'Fim', bottom: '' };
+  const top = label.startsWith('Parágrafo ') ? `¶ ${label.slice('Parágrafo '.length)}`
+    : label.startsWith('Página ') ? `Pág. ${label.slice('Página '.length)}`
+    : label;
   return { top, bottom: `${minutesLeft(model, wordIndex, rate)} min` };
 }
 
@@ -482,6 +490,100 @@ export function createHighlighter(
   };
 }
 
+// ---------------------------------------------------------------- superfície (artigo ou PDF)
+
+/**
+ * O que a tela mostra na área de rolagem. O artigo (o padrão, `articleSurface`) é o texto do render; o PDF
+ * (pdf-view.ts) são as páginas desenhadas com a camada de texto por cima. As ilhas, o cartão de ajustes, a voz, o
+ * som e a música são os mesmos para os dois.
+ */
+export interface ReaderSurface {
+  /** Chave da posição guardada: a URL do artigo ou do PDF. */
+  key: string;
+  model: ReadingModel;
+  /** Classe a mais na .ut-root (o PDF usa 'ut-pdf'). */
+  rootClass?: string;
+  /** O que vem depois da marca no cabeçalho (o título do artigo; a barra do PDF). */
+  header(doc: Document): Node[];
+  /** Monta o conteúdo da área de rolagem (que já existe, ainda fora do documento). */
+  mount(ctx: SurfaceContext): SurfaceView;
+  /** Rótulo do progresso (padrão: "Parágrafo 2 de 38" / "Título" / "Fim do artigo"). */
+  progressLabel?(wordIndex: number, ended: boolean): string;
+  /** Primeira palavra de cada trecho marcado na barra e pulado no PageUp/PageDown (padrão: os parágrafos). */
+  marks?: readonly number[];
+  /**
+   * Rolagem à mão: 'pause' (padrão) para de seguir a leitura por USER_SCROLL_PAUSE_MS; 'detach' para de seguir até
+   * a pessoa pedir ("Voltar para a leitura", ou um salto dela).
+   */
+  manualScroll?: 'pause' | 'detach';
+}
+
+export interface SurfaceContext {
+  doc: Document;
+  scroller: HTMLElement;
+  /** O tamanho do conteúdo mudou (zoom do PDF): recentraliza na palavra, se a tela está seguindo a leitura. */
+  relayout(): void;
+  /** A pessoa foi para outro lugar (página do PDF pelo cabeçalho): a tela para de seguir a leitura. */
+  detach(): void;
+}
+
+export interface SurfaceView {
+  content: HTMLElement;
+  highlight: Highlighter;
+  /** Retângulo da palavra i na tela, ou null (não desenhada). */
+  wordRect(i: number): DOMRect | null;
+  /** Retângulo do bloco b, para centralizar o bloco inteiro quando ele cabe; null centraliza só a palavra. */
+  blockRect(b: number): DOMRect | null;
+  /** A palavra do duplo clique, ou null. */
+  wordAt(e: MouseEvent): number | null;
+  /** As preferências mudaram (o tema, para o fundo do PDF). */
+  applySettings?(settings: Settings): void;
+  destroy?(): void;
+}
+
+/** O artigo do Readability: o texto do render (opção B), com o destaque por classes. */
+export function articleSurface(article: Article): ReaderSurface {
+  const model = buildModel(article);
+  const total = model.words.length;
+  return {
+    key: article.url,
+    model,
+    header: (doc) => [el(doc, 'div', { class: 'ut-doc-title', title: article.title }, article.title)],
+    mount({ doc }) {
+      const articleEl = el(doc, 'article', { class: 'ut-text', lang: model.lang });
+      const rendered = renderArticle(doc, model, articleEl, {
+        byline: article.byline,
+        siteName: article.siteName,
+        minutes: metaMinutes(total),
+      });
+      const blockEls = rendered.blockEls;
+      const wordEls: (HTMLElement | undefined)[] = new Array(total);
+      for (const w of rendered.wordEls) {
+        const i = Number(w.dataset.w);
+        if (Number.isInteger(i) && i >= 0 && i < total) wordEls[i] = w;
+      }
+      const sentenceEls: (HTMLElement | undefined)[] = new Array(model.sentences.length);
+      for (const s of rendered.sentenceEls) {
+        const i = Number(s.dataset.s);
+        if (Number.isInteger(i) && i >= 0 && i < sentenceEls.length && !sentenceEls[i]) sentenceEls[i] = s;
+      }
+      return {
+        content: articleEl,
+        highlight: createHighlighter(model, blockEls, sentenceEls, wordEls),
+        wordRect: (i) => wordEls[i]?.getBoundingClientRect() ?? null,
+        blockRect: (b) => blockEls[b]?.getBoundingClientRect() ?? null,
+        wordAt(e) {
+          const t = e.target as Element | null;
+          const w = t && typeof t.closest === 'function' ? (t.closest('.ut-w') as HTMLElement | null) : null;
+          if (!w) return null;
+          const i = Number(w.dataset.w);
+          return Number.isInteger(i) && i >= 0 && i < total ? i : null;
+        },
+      };
+    },
+  };
+}
+
 // ---------------------------------------------------------------- montagem
 
 type PopId = 'progress' | 'rate';
@@ -516,14 +618,22 @@ function installStyles(doc: Document): () => void {
 }
 
 export async function mountReader(host: HTMLElement, article: Article, deps: ReaderDeps = {}): Promise<ReaderHandle> {
+  return mountSurface(host, articleSurface(article), deps);
+}
+
+/** Monta a tela do leitor sobre uma superfície (o artigo, ou o PDF). */
+export async function mountSurface(host: HTMLElement, surface: ReaderSurface, deps: ReaderDeps = {}): Promise<ReaderHandle> {
   const doc: Document = host.ownerDocument ?? document;
   const win = (doc.defaultView ?? globalThis) as Window & typeof globalThis;
 
-  const [loaded, savedPos] = await Promise.all([loadSettings(), loadPosition(article.url)]);
+  const [loaded, savedPos] = await Promise.all([loadSettings(), loadPosition(surface.key)]);
   const settings: Settings = loaded;
-  const model = buildModel(article);
+  const model = surface.model;
   const total = model.words.length;
-  const paragraphs = paragraphIndex(model);
+  const marks = surface.marks ?? paragraphIndex(model).starts;
+  const detachOnScroll = surface.manualScroll === 'detach';
+  const labelAt = (i: number, end: boolean): string =>
+    surface.progressLabel ? surface.progressLabel(i, end) : progressLabel(model, i, end);
 
   // ---------------------------------------------------------------- estado
   let current = 0;
@@ -563,6 +673,8 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   let scrollScheduled = false;
   let scrollBlock = false;
   let scrollSmooth = true;
+  /** Rolou à mão numa superfície 'detach': a tela não segue a leitura até "Voltar para a leitura" ou um salto. */
+  let detached = false;
   const reducedMotion = typeof win.matchMedia === 'function' && win.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const raf: (cb: () => void) => void =
     typeof win.requestAnimationFrame === 'function' ? (cb) => void win.requestAnimationFrame(cb) : (cb) => void setTimeout(cb, 16);
@@ -571,32 +683,25 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   const uninstallStyles = installStyles(doc);
 
   const root = el(doc, 'div', { class: 'ut-root', lang: 'pt-BR', tabindex: '-1' });
+  if (surface.rootClass) root.classList.add(surface.rootClass);
 
   const header = el(doc, 'header', { class: 'ut-header' },
     el(doc, 'div', { class: 'ut-brand' }, icon(doc, 'logo'), 'Undertone'),
-    el(doc, 'div', { class: 'ut-doc-title', title: article.title }, article.title));
+    ...surface.header(doc));
 
-  // Texto
-  const articleEl = el(doc, 'article', { class: 'ut-text', lang: model.lang });
-  const scroller = el(doc, 'main', { class: 'ut-scroll' }, articleEl);
-  const rendered = renderArticle(doc, model, articleEl, {
-    byline: article.byline,
-    siteName: article.siteName,
-    minutes: metaMinutes(total),
+  // Texto (ou as páginas do PDF): a superfície monta o conteúdo dentro da área de rolagem.
+  const scroller = el(doc, 'main', { class: 'ut-scroll' });
+  const view = surface.mount({
+    doc,
+    scroller,
+    relayout: () => {
+      if (!destroyed && !detached) scheduleScroll(true, false);
+    },
+    detach: () => setDetached(true),
   });
-  const blockEls = rendered.blockEls;
-  const wordEls: (HTMLElement | undefined)[] = new Array(total);
-  for (const w of rendered.wordEls) {
-    const i = Number(w.dataset.w);
-    if (Number.isInteger(i) && i >= 0 && i < total) wordEls[i] = w;
-  }
-  const sentenceEls: (HTMLElement | undefined)[] = new Array(model.sentences.length);
-  for (const s of rendered.sentenceEls) {
-    const i = Number(s.dataset.s);
-    if (Number.isInteger(i) && i >= 0 && i < sentenceEls.length && !sentenceEls[i]) sentenceEls[i] = s;
-  }
-
-  const highlight = createHighlighter(model, blockEls, sentenceEls, wordEls);
+  const content = view.content;
+  scroller.appendChild(content);
+  const highlight = view.highlight;
 
   // Cartão de ajustes (P1): aba Aparência
   // O tile é a própria amostra (F9): fundo e texto do tema, "Aa" em Literata e o nome embaixo. A prancha P1
@@ -868,7 +973,11 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   const drawer = el(doc, 'aside', { class: 'ut-drawer', id: 'ut-drawer', 'aria-label': 'Ajustes', tabindex: '-1', hidden: true },
     el(doc, 'div', { class: 'ut-drawer-head' }, tablist, closeBtn),
     el(doc, 'div', { class: 'ut-drawer-scroll' }, lookPanel, soundPanel));
-  const body = el(doc, 'div', { class: 'ut-body' }, scroller, drawer);
+  // "Voltar para a leitura" (só na superfície 'detach'): aparece quando a pessoa rola à mão e a tela para de seguir.
+  const returnBtn = detachOnScroll
+    ? el(doc, 'button', { type: 'button', class: 'ut-return', hidden: true }, icon(doc, 'voltou'), 'Voltar para a leitura')
+    : null;
+  const body = el(doc, 'div', { class: 'ut-body' }, scroller, drawer, returnBtn);
 
   // ---------------------------------------------------------------- ilhas (opção C)
   // Três ilhas pretas no centro de baixo da coluna do texto: progresso, controles, e velocidade, som e "Aa".
@@ -904,7 +1013,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     'aria-valuemin': '0', 'aria-valuemax': String(Math.max(0, total - 1)), 'aria-valuenow': '0',
   }, fill);
   if (total > 0) {
-    for (const start of paragraphs.starts) {
+    for (const start of marks) {
       const mark = el(doc, 'span', { class: 'ut-mark', 'aria-hidden': 'true' });
       // Mesma escala do preenchimento e do clique (wordFraction / fractionToWord).
       mark.style.setProperty('left', `${(wordFraction(start, total) * 100).toFixed(3)}%`);
@@ -984,7 +1093,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       const blockChanged = showWord(i);
       updateProgress();
       followScroll(blockChanged, true);
-      savePosition(article.url, i);
+      savePosition(surface.key, i);
     },
     onPlayState(isPlaying) {
       if (destroyed) return;
@@ -1004,7 +1113,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       ended = true;
       updateProgress();
       // Terminou: a próxima abertura começa do início.
-      savePosition(article.url, 0);
+      savePosition(surface.key, 0);
     },
     onNotice(message) {
       if (!destroyed) notice(message);
@@ -1332,6 +1441,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     widthRange.show(settings.width);
     renderSounds();
     updateProgress();
+    view.applySettings?.(settings);
   }
 
   function showWord(i: number): boolean {
@@ -1348,13 +1458,13 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   }
 
   function updateProgress(): void {
-    const text = statusText(model, current, settings.rate, ended);
+    const text = statusText(model, current, settings.rate, ended, labelAt(current, ended));
     statusEl.textContent = text;
     const frac = ended ? 1 : wordFraction(current, total);
     fill.style.setProperty('width', `${(frac * 100).toFixed(3)}%`);
     // O valor do slider só anda com o painel aberto: fechado, o leitor de tela não o ouve a cada palavra.
     if (openPop === 'progress') updateSliderValue(text);
-    const lines = islandProgress(model, current, settings.rate, ended);
+    const lines = islandProgress(model, current, settings.rate, ended, labelAt(current, ended));
     islandTop.textContent = lines.top;
     islandBottom.textContent = lines.bottom;
     progressBtn.setAttribute('aria-label', progressButtonLabel(lines, text));
@@ -1362,7 +1472,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     setRing(bigRing.fill, frac);
   }
 
-  function updateSliderValue(text = statusText(model, current, settings.rate, ended)): void {
+  function updateSliderValue(text = statusText(model, current, settings.rate, ended, labelAt(current, ended))): void {
     progress.setAttribute('aria-valuenow', String(ended ? Math.max(0, total - 1) : current));
     progress.setAttribute('aria-valuetext', text);
   }
@@ -1532,12 +1642,23 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   function explicitJump(): void {
     userScrollUntil = 0;
     forceNextScroll = true;
+    setDetached(false);
+  }
+
+  /** A tela para (ou volta a) seguir a leitura na superfície 'detach'; o botão de voltar aparece junto. */
+  function setDetached(on: boolean): void {
+    if (!detachOnScroll || detached === on || destroyed) return;
+    detached = on;
+    if (!returnBtn) return;
+    // O botão some com o foco nele (voltou): o foco vai para a raiz, e o Espaço continua sendo da leitura.
+    if (!on && activeElement() === returnBtn && typeof root.focus === 'function') root.focus({ preventScroll: true });
+    returnBtn.hidden = !on;
   }
 
   function followScroll(blockChanged: boolean, smooth: boolean): void {
     const force = forceNextScroll;
     forceNextScroll = false;
-    if (!force && Date.now() < userScrollUntil) return;
+    if (!force && (detached || Date.now() < userScrollUntil)) return;
     scheduleScroll(blockChanged || force, smooth);
   }
 
@@ -1567,14 +1688,10 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       const top = scroller.scrollTop + (r.top - cr.top) - (h - r.height) / 2;
       scroller.scrollTo({ top: Math.max(0, top), behavior });
     };
-    const blockEl = highlight.block >= 0 ? blockEls[highlight.block] : undefined;
-    if (block && blockEl) {
-      const br = blockEl.getBoundingClientRect();
-      if (br.height <= 0.6 * h) return center(br);
-    }
-    const wordEl = wordEls[current];
-    if (!wordEl) return;
-    const wr = wordEl.getBoundingClientRect();
+    const br = block && highlight.block >= 0 ? view.blockRect(highlight.block) : null;
+    if (br && br.height <= 0.6 * h) return center(br);
+    const wr = view.wordRect(current);
+    if (!wr) return;
     if (!block && wordInView(wr.top - cr.top, wr.bottom - cr.top, h, coveredByIslands(cr))) return;
     center(wr);
   }
@@ -1587,10 +1704,21 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   }
 
   const suspendAutoScroll = (): void => {
-    userScrollUntil = Date.now() + USER_SCROLL_PAUSE_MS;
+    if (detachOnScroll) setDetached(true);
+    else userScrollUntil = Date.now() + USER_SCROLL_PAUSE_MS;
   };
   scroller.addEventListener('wheel', suspendAutoScroll, { passive: true });
   scroller.addEventListener('touchmove', suspendAutoScroll, { passive: true });
+  // Na superfície 'detach', arrastar a barra de rolagem também é rolar à mão (o clique cai na própria área).
+  if (detachOnScroll) {
+    scroller.addEventListener('pointerdown', (e) => {
+      if (e.target === scroller) suspendAutoScroll();
+    });
+  }
+  returnBtn?.addEventListener('click', () => {
+    explicitJump();
+    scheduleScroll(true, true);
+  });
 
   // ---------------------------------------------------------------- ações
 
@@ -1821,7 +1949,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
 
   const onPageHide = (): void => {
     if (destroyed) return;
-    savePosition(article.url, ended ? 0 : current);
+    savePosition(surface.key, ended ? 0 : current);
     void flushPending();
   };
   const onVisibility = (): void => {
@@ -1876,9 +2004,9 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     let target: number | null = null;
     if (e.key === 'Home') target = 0;
     else if (e.key === 'End') target = total - 1;
-    else if (e.key === 'PageDown') target = paragraphs.starts.find((s) => s > current) ?? total - 1;
+    else if (e.key === 'PageDown') target = marks.find((s) => s > current) ?? total - 1;
     else if (e.key === 'PageUp') {
-      const before = paragraphs.starts.filter((s) => s < current);
+      const before = marks.filter((s) => s < current);
       target = before.length ? before[before.length - 1] : 0;
     }
     if (target === null) return;
@@ -1889,15 +2017,12 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
   });
 
   // Duplo clique numa palavra: vai para ela e toca. O mousedown repetido não seleciona texto.
-  articleEl.addEventListener('mousedown', (e) => {
+  content.addEventListener('mousedown', (e) => {
     if (e.detail > 1) e.preventDefault();
   });
-  articleEl.addEventListener('dblclick', (e) => {
-    const t = e.target as Element | null;
-    const w = t && typeof t.closest === 'function' ? (t.closest('.ut-w') as HTMLElement | null) : null;
-    if (!w) return;
-    const i = Number(w.dataset.w);
-    if (!Number.isInteger(i) || i < 0 || i >= total) return;
+  content.addEventListener('dblclick', (e) => {
+    const i = view.wordAt(e);
+    if (i === null || !Number.isInteger(i) || i < 0 || i >= total) return;
     e.preventDefault();
     const from = current;
     jump(() => narrator.jumpTo(i, true)); // a voz primeiro, como no play
@@ -1914,7 +2039,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     destroy() {
       if (destroyed) return;
       destroyed = true;
-      savePosition(article.url, ended ? 0 : current);
+      savePosition(surface.key, ended ? 0 : current);
       void flushPending();
       if (noticeTimer !== null) clearTimeout(noticeTimer);
       noticeTimer = null;
@@ -1930,6 +2055,7 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
       clearMusicGone();
       offMusic?.(); // a captura é do reader-page (ele a encerra no pagehide); a tela só para de ouvir
       offNowPlaying?.();
+      view.destroy?.();
       narrator.destroy(); // encerra o Worker da voz neural e para o som já agendado
       ambience.destroy();
       out.destroy(); // fecha o AudioContext (o do fundo e o da voz são o mesmo)
