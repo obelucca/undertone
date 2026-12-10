@@ -14,7 +14,14 @@ import {
   MUSIC_BUSY_LABEL,
   MUSIC_NO_READER_HINT,
   MUSIC_USE_LABEL,
+  OPEN_PDF_LABEL,
+  PDF_BUSY_HINT,
+  PDF_CHIP_LABEL,
+  PDF_FILE_ACCESS,
+  PDF_NOTE,
+  PDF_NOTE_ASK,
   applyMusic,
+  applyPdf,
   applyState,
   hintFor,
   type MusicView,
@@ -41,9 +48,9 @@ const hidden = (doc: Document, sel: string): boolean => q(doc, sel).hasAttribute
 const text = (doc: Document, sel: string): string => (q(doc, sel).textContent ?? '').trim();
 
 describe('popup: marcação', () => {
-  test('"Abrir no Undertone" com autofocus é o principal; além dele, só os dois da música; o "ouvir nesta página" saiu', () => {
+  test('"Abrir no Undertone" com autofocus é o principal; além dele, o da página da extensão (PDF) e os dois da música', () => {
     const doc = popup();
-    assert.deepEqual(Array.from(doc.querySelectorAll('button')).map((b) => b.id), ['open', 'music-off', 'music-use']);
+    assert.deepEqual(Array.from(doc.querySelectorAll('button')).map((b) => b.id), ['open', 'pdf-ext', 'music-off', 'music-use']);
     assert.equal(doc.getElementById('here'), null);
     assert.ok(q(doc, 'button#open').hasAttribute('autofocus'));
     assert.equal(text(doc, '#open .label'), OPEN_LABEL);
@@ -396,5 +403,62 @@ describe('popup: link de apoio no rodapé', () => {
     assert.match(rule, /font-size\s*:\s*12px/);
     assert.match(rule, /align-self\s*:\s*center/);
     assert.match(rule, /color\s*:\s*#A0A0A8/i);
+  });
+});
+
+describe('popup: PDF', () => {
+  const web = { name: 'On Rain.pdf', where: 'example.com', needsFileAccess: false, asksPermission: false };
+
+  test('PDF da web: cartão "Nesta aba · PDF" com ícone, nome e site; "Ler este PDF" e a nota embaixo', () => {
+    const doc = popup();
+    applyState(doc, { kind: 'idle' });
+    applyPdf(doc, web);
+    assert.equal(q(doc, 'main').getAttribute('data-kind'), 'pdf');
+    assert.equal(text(doc, '#chip-label'), PDF_CHIP_LABEL);
+    assert.equal(hidden(doc, '#chip .pdf-ico'), false);
+    assert.equal(text(doc, '#tab-title'), 'On Rain.pdf');
+    assert.equal(text(doc, '#tab-where'), 'example.com');
+    assert.equal(hidden(doc, '#chip'), false);
+    assert.equal(text(doc, '#open .label'), OPEN_PDF_LABEL);
+    assert.equal(text(doc, '#pdf-note'), PDF_NOTE);
+    assert.equal(hidden(doc, '#pdf-file'), true);
+    applyState(doc, { kind: 'busy' });
+    assert.equal(text(doc, '#hint'), PDF_BUSY_HINT);
+    applyState(doc, { kind: 'idle' });
+    assert.equal(text(doc, '#open .label'), OPEN_PDF_LABEL, 'volta ao rótulo do PDF depois do ocupado');
+  });
+
+  test('PDF do computador sem acesso a arquivos: no lugar do botão, como ligar e "Abrir a página da extensão"', () => {
+    const doc = popup();
+    applyState(doc, { kind: 'idle' });
+    applyPdf(doc, { name: 'notes.pdf', where: 'No seu computador', needsFileAccess: true, asksPermission: true });
+    assert.equal(hidden(doc, '#open'), true);
+    assert.equal(hidden(doc, '#pdf-note'), true);
+    assert.equal(hidden(doc, '#pdf-file'), false);
+    assert.equal(text(doc, '#pdf-file-text'), PDF_FILE_ACCESS);
+    assert.equal(text(doc, '#pdf-ext'), 'Abrir a página da extensão');
+    assert.match(text(doc, '#pdf-file .after'), /Depois, volte aqui e clique em “Ler este PDF”/);
+    assert.equal(text(doc, '#tab-where'), 'No seu computador');
+  });
+
+  test('PDF do computador com acesso, antes da permissão: a nota avisa que o Chrome vai perguntar', () => {
+    const doc = popup();
+    applyState(doc, { kind: 'idle' });
+    applyPdf(doc, { name: 'notes.pdf', where: 'No seu computador', needsFileAccess: false, asksPermission: true });
+    assert.equal(hidden(doc, '#open'), false);
+    assert.equal(text(doc, '#pdf-note'), PDF_NOTE_ASK);
+  });
+
+  test('sem PDF (null) volta ao cartão e ao botão do artigo', () => {
+    const doc = popup();
+    applyState(doc, { kind: 'idle' });
+    applyPdf(doc, web);
+    applyPdf(doc, null);
+    assert.equal(q(doc, 'main').hasAttribute('data-kind'), false);
+    assert.equal(text(doc, '#chip-label'), 'Nesta aba');
+    assert.equal(hidden(doc, '#chip .pdf-ico'), true);
+    assert.equal(hidden(doc, '#tab-where'), true);
+    assert.equal(text(doc, '#open .label'), OPEN_LABEL);
+    assert.equal(hidden(doc, '#pdf-note'), true);
   });
 });

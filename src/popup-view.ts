@@ -3,6 +3,7 @@
 import { NO_ARTICLE } from './core/library.ts';
 import { isHttpsUrl } from './core/links.ts';
 import { MUSIC_NO_READER } from './core/music-protocol.ts';
+import { PDF_FILE_ACCESS } from './core/pdf-source.ts';
 
 export type PopupState = { kind: 'idle' } | { kind: 'busy' } | { kind: 'error'; message: string };
 
@@ -11,6 +12,13 @@ export const BUSY_LABEL = 'Abrindo…';
 export const RETRY_LABEL = 'Tentar de novo';
 export const BUSY_HINT = 'Separando o texto do resto do site';
 export const NO_ARTICLE_HINT = 'Funciona em páginas de texto longo: notícias, blogs, artigos';
+export const OPEN_PDF_LABEL = 'Ler este PDF';
+export const PDF_BUSY_HINT = 'Abrindo o PDF';
+
+/** Num PDF o principal diz "Ler este PDF" e a dica de ocupado fala do PDF. */
+function isPdf(doc: Document): boolean {
+  return doc.querySelector('main')?.getAttribute('data-kind') === 'pdf';
+}
 
 /** Aplica um dos três estados: normal, abrindo (ocupado) e erro. */
 export function applyState(doc: Document, state: PopupState): void {
@@ -27,7 +35,7 @@ export function applyState(doc: Document, state: PopupState): void {
     setHidden(button.querySelector('.play'), state.kind !== 'idle');
     setHidden(button.querySelector('.spin'), !busy);
     const label = button.querySelector('.label');
-    if (label) label.textContent = busy ? BUSY_LABEL : state.kind === 'error' ? RETRY_LABEL : OPEN_LABEL;
+    if (label) label.textContent = busy ? BUSY_LABEL : state.kind === 'error' ? RETRY_LABEL : isPdf(doc) ? OPEN_PDF_LABEL : OPEN_LABEL;
   }
 
   if (error) {
@@ -36,7 +44,7 @@ export function applyState(doc: Document, state: PopupState): void {
   }
   syncChip(doc);
 
-  if (busy) showTextHint(doc, BUSY_HINT);
+  if (busy) showTextHint(doc, isPdf(doc) ? PDF_BUSY_HINT : BUSY_HINT);
   else if (state.kind === 'error') {
     const fixed = hintFor(state.message);
     if (fixed === null) showShortcutHint(doc);
@@ -111,6 +119,65 @@ function syncChip(doc: Document): void {
   const hasTitle = (byId(doc, 'tab-title')?.textContent ?? '') !== '';
   const inError = doc.querySelector('main')?.getAttribute('data-state') === 'error';
   setHidden(chip, !hasTitle || inError);
+}
+
+// ---------------------------------------------------------------- PDF
+
+export const CHIP_LABEL = 'Nesta aba';
+export const PDF_CHIP_LABEL = 'Nesta aba · PDF';
+/** Embaixo do "Ler este PDF". */
+export const PDF_NOTE = 'O PDF fica só no seu computador.';
+/** Embaixo do "Ler este PDF", num PDF do computador antes da permissão: o clique faz o Chrome perguntar. */
+export const PDF_NOTE_ASK = 'Na primeira vez, o Chrome pergunta se o Undertone pode ler arquivos do seu computador. O PDF fica só no seu computador.';
+/** A pessoa recusou a permissão de ler arquivos. */
+export const PDF_PERMISSION_DENIED = 'Sem essa permissão, o Undertone não consegue ler o arquivo.';
+export { PDF_FILE_ACCESS };
+
+/** O PDF da aba ativa, para o popup. */
+export interface PdfView {
+  /** Nome do arquivo (do endereço; texto do site, só por textContent). */
+  name: string;
+  /** O site, ou "No seu computador". */
+  where: string;
+  /** PDF do computador sem o acesso a arquivos ligado: no lugar do botão, como ligar. */
+  needsFileAccess: boolean;
+  /** PDF do computador sem a permissão ainda: o clique faz o Chrome perguntar. */
+  asksPermission: boolean;
+}
+
+/**
+ * A aba ativa é um PDF (ou deixou de ser, com null): o cartão vira "Nesta aba · PDF" com o ícone de arquivo, o nome
+ * e onde ele está; o principal vira "Ler este PDF", com a nota embaixo. Sem acesso a arquivos, o botão dá lugar ao
+ * texto de como ligar e ao "Abrir a página da extensão".
+ */
+export function applyPdf(doc: Document, view: PdfView | null): void {
+  const main = doc.querySelector('main');
+  if (view) main?.setAttribute('data-kind', 'pdf');
+  else main?.removeAttribute('data-kind');
+  const label = byId(doc, 'chip-label');
+  if (label) label.textContent = view ? PDF_CHIP_LABEL : CHIP_LABEL;
+  setHidden(doc.querySelector('#chip .pdf-ico'), !view);
+  if (view) setTabTitle(doc, view.name);
+  const where = byId(doc, 'tab-where');
+  if (where) {
+    where.textContent = view?.where ?? '';
+    setHidden(where, !view?.where);
+  }
+  const blocked = !!view?.needsFileAccess;
+  setHidden(byId(doc, 'open'), blocked);
+  const note = byId(doc, 'pdf-note');
+  if (note) {
+    note.textContent = view ? (view.asksPermission ? PDF_NOTE_ASK : PDF_NOTE) : '';
+    setHidden(note, !view || blocked);
+  }
+  const file = byId(doc, 'pdf-file');
+  setHidden(file, !blocked);
+  const fileText = byId(doc, 'pdf-file-text');
+  if (fileText) fileText.textContent = blocked ? PDF_FILE_ACCESS : '';
+  const open = byId(doc, 'open');
+  const openLabel = open?.querySelector('.label');
+  const state = main?.getAttribute('data-state');
+  if (openLabel && state === 'idle') openLabel.textContent = view ? OPEN_PDF_LABEL : OPEN_LABEL;
 }
 
 // ---------------------------------------------------------------- música (M1)

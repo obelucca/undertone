@@ -7,14 +7,15 @@ dependência abaixo, está em **https://github.com/obelucca/undertone**.
 Este arquivo lista tudo o que vai dentro do pacote (`dist/` e o `.zip` da Chrome Web Store) e não é código do
 Undertone, com a licença de cada parte. Os modelos da voz neural são baixados **no build** (`npm run models`), de
 commits fixos, e conferidos por SHA-256 (lista em `src/build/models.ts`). A extensão não acessa a rede em tempo
-de execução.
+de execução: o PDF que o leitor de PDF abre vem da própria aba dele (ou do disco, no PDF do computador).
 
 ## O que vai no pacote
 
 | no `dist/` | o que é | licença | texto da licença no pacote |
 |---|---|---|---|
-| `background.js`, `popup.js`, `reader.js`, `extract.js`, `voice-worker.js`, `*.html`, `fonts.css`, `icons/` | código e ícones do Undertone | GPL-3.0-or-later | `LICENSE` |
+| `background.js`, `popup.js`, `reader.js`, `pdf.js`, `extract.js`, `voice-worker.js`, `*.html`, `fonts.css`, `icons/` | código e ícones do Undertone | GPL-3.0-or-later | `LICENSE` |
 | dentro do `extract.js` | `@mozilla/readability` 0.6 | Apache-2.0 | `licenses/Apache-2.0.txt` |
+| dentro do `pdf.js` e em `pdfjs/pdf.worker.min.mjs` | PDF.js 6.5.438 (`pdfjs-dist`, build legacy) | Apache-2.0 | `licenses/Apache-2.0.txt`, e o aviso no começo do `pdfjs/pdf.worker.min.mjs` |
 | dentro do `voice-worker.js` | phonemizer.js 1.2.1, com o **espeak-ng** compilado para JavaScript | Apache-2.0 (wrapper) e **GPL-3.0-or-later** (espeak-ng) | `licenses/Apache-2.0.txt` e `LICENSE` |
 | dentro do `voice-worker.js` e em `ort/` | onnxruntime-web 1.31.1 | MIT | abaixo, e no aviso no fim do `voice-worker.js` |
 | `models/kitten_tts_nano_v0_8.onnx`, `models/config.json`, `models/bella.f32` | Kitten TTS nano 0.8 | Apache-2.0 | `licenses/Apache-2.0.txt` |
@@ -51,6 +52,33 @@ you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
 
    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
+
+## PDF.js 6.5.438 (pdfjs-dist)
+
+- Abre e desenha os PDFs no leitor de PDF (`pdf.html`). Vai minificado dentro do `pdf.js` (a biblioteca da página;
+  o nome do arquivo é do Undertone, não do projeto) e, como vem do npm, em `pdfjs/pdf.worker.min.mjs` (o worker,
+  com o aviso de licença no começo do arquivo). É o build `legacy`, que roda no Chrome 116 do manifesto.
+- Só a biblioteca e o worker: as fontes padrão (`standard_fonts/`), os CMaps e os decodificadores em WASM do pacote
+  npm não vão para o pacote.
+- O CSS da camada de texto em `src/core/pdf-styles.ts` é uma redução do `web/pdf_viewer.css` do mesmo pacote
+  (Apache-2.0).
+- https://github.com/mozilla/pdf.js
+
+```
+Copyright 2024 Mozilla Foundation
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
 
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,
