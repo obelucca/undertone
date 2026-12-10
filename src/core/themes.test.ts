@@ -226,9 +226,12 @@ describe('contraste do painel de vidro (pior caso: uma imagem branca atrás; e o
         }
         // Contornos e destaques ≥ 3:1: o acento no vidro e a bolinha do interruptor no trilho desligado.
         assert.ok(ratio(rgb(ISLAND_VARS['--isl-accent']), g.card) >= 3, `${id}/${where} acento/vidro (ícones, anel, preenchimento)`);
-        // Exceção registrada (o acento não muda no vidro, decisão da prancha): sobre os cartões de dentro, com um
-        // fundo claro atrás, a bolinha dos volumes e o Modo foco ligado ficam em ~2,7:1, abaixo dos 3:1 do sólido.
-        assert.ok(ratio(rgb(ISLAND_VARS['--isl-accent']), g.raised) >= 2.6, `${id}/${where} acento/cartão de dentro`);
+        // Indicadores do cartão (bolinha e preenchimento dos ranges, Modo foco ligado) no --isl-accent-ui, nos
+        // cartões de dentro e no fundo do cartão; a bolinha do interruptor (#0A0A0C) por cima dele.
+        const ui = rgb(g.v['--isl-accent-ui']);
+        assert.ok(ratio(ui, g.raised) >= 3, `${id}/${where} indicador/cartão de dentro: ${ratio(ui, g.raised).toFixed(2)}:1`);
+        assert.ok(ratio(ui, g.card) >= 3, `${id}/${where} indicador/vidro`);
+        assert.ok(ratio(rgb(ISLAND_VARS['--isl-ink']), ui) >= 3, `${id}/${where} bolinha do interruptor/ligado`);
         assert.ok(ratio(rgb(ISLAND_VARS['--isl-ink']), muted) >= 3, `${id}/${where} bolinha/trilho desligado`);
       });
     }
@@ -243,6 +246,7 @@ describe('contraste do painel de vidro (pior caso: uma imagem branca atrás; e o
     const d6 = glass(WHITE, { ...GLASS_VARS, '--isl-muted': '#D6D6DC' });
     assert.ok(ratio(rgb('#D6D6DC'), d6.raised) < 4.5, 'o secundário #D6D6DC da prancha, com .42, ainda não fecha nos cartões de dentro');
     assert.ok(ratio(rgb(ISLAND_VARS['--isl-accent']), glass(WHITE).card) < 4.5, 'o acento puro como texto também não: daí o --isl-accent-text');
+    assert.ok(ratio(rgb(ISLAND_VARS['--isl-accent']), glass(WHITE).raised) < 3, 'nem como indicador nos cartões de dentro: daí o --isl-accent-ui');
   });
 });
 

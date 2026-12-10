@@ -39,6 +39,11 @@ export const ISLAND_VARS = {
   '--isl-accent': '#8FA8E0',
   /** O acento como TEXTO pequeno (a palavra da confirmação do salto): o próprio acento no sólido. */
   '--isl-accent-text': '#8FA8E0',
+  /**
+   * O acento como indicador não-texto do cartão de ajustes (bolinha e preenchimento dos ranges, interruptor do
+   * Modo foco ligado): o próprio acento no sólido.
+   */
+  '--isl-accent-ui': '#8FA8E0',
   '--isl-on-accent': '#14181F',
   /** Escolhido no cartão de ajustes (fonte, som que toca): fundo e texto, com o anel 1 px --isl-accent. */
   '--isl-on': '#2E3B5E',
@@ -71,6 +76,11 @@ export const GLASS_VARS = {
    * do texto pequeno. Fica um tom mais claro do mesmo azul; o acento de ícone, anel e preenchimento (≥ 3:1) não muda.
    */
   '--isl-accent-text': '#B4C6EE',
+  /**
+   * Os indicadores do cartão no mesmo tom claro: o #8FA8E0 nos cartões de dentro, com uma imagem branca atrás,
+   * dá 2,7:1, abaixo dos 3:1 de não-texto (testado). Sobre ele, a bolinha do interruptor (#0A0A0C) segue escura.
+   */
+  '--isl-accent-ui': '#B4C6EE',
   '--isl-shadow': '0 12px 32px rgba(0,0,0,.22),0 0 0 1px rgba(255,255,255,.20),inset 0 1px 0 rgba(255,255,255,.16)',
   '--isl-card-shadow': '0 12px 32px rgba(0,0,0,.22),0 0 0 1px rgba(255,255,255,.20),inset 0 1px 0 rgba(255,255,255,.16)',
   /** Cinzas escuros perto do tom médio do vidro (o cartão sobre o branco fica em ~#494A4B; o de dentro, ~#5F5F60). */
@@ -347,8 +357,8 @@ export const READER_CSS = `
    anel da cor de baixo (--ut-under). O preenchimento acaba no centro da bolinha: 9 px + (largura − 18 px) ×
    fill. A caixa tem 24 px de altura (área de toque). */
 .ut-drawer input[type=range]{--fill:0;-webkit-appearance:none;appearance:none;display:block;width:100%;height:24px;margin:0;padding:0;background:transparent;cursor:pointer}
-.ut-drawer input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(to right,var(--isl-accent) 0 calc(9px + (100% - 18px) * var(--fill)),var(--isl-line) 0)}
-.ut-drawer input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:18px;height:18px;margin-top:-6px;border:0;border-radius:50%;background:var(--isl-accent);box-shadow:0 0 0 2px var(--ut-under),0 1px 3px 2px rgba(0,0,0,.25)}
+.ut-drawer input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(to right,var(--isl-accent-ui) 0 calc(9px + (100% - 18px) * var(--fill)),var(--isl-line) 0)}
+.ut-drawer input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:18px;height:18px;margin-top:-6px;border:0;border-radius:50%;background:var(--isl-accent-ui);box-shadow:0 0 0 2px var(--ut-under),0 1px 3px 2px rgba(0,0,0,.25)}
 .ut-drawer input[type=range]:focus-visible{outline:none}
 .ut-drawer input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px var(--ut-under),0 0 0 4px var(--isl-text)}
 /* Modo foco: cartão #1E1F24, raio 20, padding 10/12/10/16; título (13/600) e dica (11, --isl-muted) à
@@ -359,7 +369,7 @@ export const READER_CSS = `
 .ut-drawer .ut-switch-hint{display:block;font-size:11px;line-height:1.3;color:var(--isl-muted)}
 .ut-drawer .ut-track{width:44px;height:26px;border-radius:13px;background:var(--isl-muted);position:relative;flex:none}
 .ut-drawer .ut-knob{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:10px;background:var(--isl-ink)}
-.ut-drawer .ut-switch[aria-checked="true"] .ut-track{background:var(--isl-accent)}
+.ut-drawer .ut-switch[aria-checked="true"] .ut-track{background:var(--isl-accent-ui)}
 .ut-drawer .ut-switch[aria-checked="true"] .ut-knob{left:21px}
 /* VOZ: o select é uma pílula #1E1F24 de 40 px, o texto centralizado. */
 .ut-drawer .ut-select{width:100%;height:40px;padding:0 14px;border-radius:20px;border:0;background:var(--isl-raised);color:var(--isl-text);font-size:13px;text-align:center;text-align-last:center}

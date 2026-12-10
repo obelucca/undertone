@@ -2081,7 +2081,7 @@ describe('CSS do cartão de ajustes (prancha P1)', () => {
     has(rule('.ut-drawer .ut-switch-title'), ['font-size:13px', 'font-weight:600']);
     has(rule('.ut-drawer .ut-switch-hint'), ['font-size:11px', 'color:var(--isl-muted)']);
     has(rule('.ut-drawer .ut-track'), ['width:44px', 'height:26px', 'background:var(--isl-muted)']);
-    assert.match(rule('.ut-drawer .ut-switch[aria-checked="true"] .ut-track'), /background:var\(--isl-accent\)/);
+    assert.match(rule('.ut-drawer .ut-switch[aria-checked="true"] .ut-track'), /background:var\(--isl-accent-ui\)/);
     // a bolinha (20) anda de 3 a 44 − 20 − 3
     assert.match(rule('.ut-drawer .ut-switch[aria-checked="true"] .ut-knob'), /left:21px/);
   });
@@ -2274,6 +2274,7 @@ describe('painel de vidro (CSS)', () => {
       '--isl-muted': '#DCDCE2',
       '--isl-on': 'rgba(46,59,94,.72)',
       '--isl-accent-text': '#B4C6EE',
+      '--isl-accent-ui': '#B4C6EE',
       '--isl-shadow': '0 12px 32px rgba(0,0,0,.22),0 0 0 1px rgba(255,255,255,.20),inset 0 1px 0 rgba(255,255,255,.16)',
       '--isl-card-shadow': '0 12px 32px rgba(0,0,0,.22),0 0 0 1px rgba(255,255,255,.20),inset 0 1px 0 rgba(255,255,255,.16)',
       '--isl-under': '#46464A',
@@ -2459,7 +2460,7 @@ describe('ranges no estilo da ilha (F9)', () => {
     const track = rule(`${R}::-webkit-slider-runnable-track`);
     assert.match(track, /height:6px/);
     assert.match(track, /border-radius:3px/);
-    assert.match(track, /linear-gradient\(to right,var\(--isl-accent\) 0 calc\(9px \+ \(100% - 18px\) \* var\(--fill\)\),var\(--isl-line\) 0\)/);
+    assert.match(track, /linear-gradient\(to right,var\(--isl-accent-ui\) 0 calc\(9px \+ \(100% - 18px\) \* var\(--fill\)\),var\(--isl-line\) 0\)/);
   });
 
   test('bolinha de 18 px --isl-accent com anel da cor de baixo (--ut-under), centrada no trilho; anel --isl-text no :focus-visible', () => {
@@ -2469,7 +2470,8 @@ describe('ranges no estilo da ilha (F9)', () => {
     assert.match(thumb, /height:18px/);
     assert.match(thumb, /margin-top:-6px/, '(6 − 18) / 2');
     assert.match(thumb, /border-radius:50%/);
-    assert.match(thumb, /background:var\(--isl-accent\)/);
+    assert.match(thumb, /background:var\(--isl-accent-ui\)/);
+    assert.equal(ISLAND_VARS['--isl-accent-ui'], ISLAND_VARS['--isl-accent'], 'no sólido, o próprio acento');
     assert.match(thumb, /box-shadow:0 0 0 2px var\(--ut-under\)/);
     // a cor de baixo: o preto do cartão, ou o #1E1F24 dos cartões de dentro
     assert.match(rule('.ut-drawer'), /--ut-under:var\(--isl-under\)/);

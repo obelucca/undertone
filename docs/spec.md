@@ -504,6 +504,7 @@ leitura). Os ajustes abrem pelo "Aa" e pelo som da ilha da direita. A prancha P1
   | `--isl-muted` | #DCDCE2 |
   | `--isl-on` | `rgba(46,59,94,.72)` (com o anel 1 px #8FA8E0 de sempre) |
   | `--isl-accent-text` | #B4C6EE (a palavra do salto; no sólido, #8FA8E0) |
+  | `--isl-accent-ui` | #B4C6EE (bolinha e preenchimento dos ranges, Modo foco ligado; no sólido, #8FA8E0) |
   | `--isl-shadow`, `--isl-card-shadow` | `0 12px 32px rgba(0,0,0,.22)` + anel 1 px `rgba(255,255,255,.20)` + `inset 0 1px 0 rgba(255,255,255,.16)` |
   | `--isl-under`, `--isl-under-raised` (o `--ut-under` dos ranges) | #46464A e #5C5C60, sólidos (no sólido, #0A0A0C e #1E1F24) |
 
@@ -516,9 +517,11 @@ leitura). Os ajustes abrem pelo "Aa" e pelo som da ilha da direita. A prancha P1
   sobre o branco e sobre o `--bg` de cada tema (o mais justo, o secundário nos cartões de dentro com o branco
   atrás, 4,67:1). A conta está em `themes.test.ts`: saturate e brightness em sRGB sobre o fundo liso, a tinta
   por cima, e o `--isl-raised`, o hover e o escolhido por cima dela. Pelo mesmo motivo a palavra da confirmação
-  do salto, texto de 13 px, usa `--isl-accent-text` (o #8FA8E0 puro dá 3,8:1 com o branco atrás). Exceção
-  registrada: o acento como não-texto nos cartões de dentro, com fundo claro atrás (bolinha dos volumes na aba
-  Som, Modo foco ligado), fica em ~2,7:1, abaixo dos 3:1 do sólido. Medida no navegador pendente.
+  do salto, texto de 13 px, usa `--isl-accent-text` (o #8FA8E0 puro dá 3,8:1 com o branco atrás), e os
+  indicadores não-texto do cartão (bolinha e preenchimento dos ranges, fundo do interruptor do Modo foco ligado)
+  usam `--isl-accent-ui`, no mesmo tom claro: o #8FA8E0 nos cartões de dentro dava 2,7:1 com o branco atrás; o
+  #B4C6EE dá 3,7:1 (≥ 3:1, testado), e a bolinha #0A0A0C do interruptor sobre ele, 11,5:1. Medida no navegador
+  pendente.
   - Vale para as três ilhas, a da música, os painéis que sobem delas (`.ut-pop`), a confirmação do salto
     (`.ut-jump`) e o cartão de ajustes. O **popup continua sólido** (não tem `.ut-root`).
   - **Sem `backdrop-filter` aninhado**: um elemento com o filtro vira "backdrop root" dos filhos, e um filho com
