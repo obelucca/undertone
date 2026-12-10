@@ -89,24 +89,150 @@ interface Line {
   /** Por caractere: o offset no str do item, ou -1. */
   off: number[];
   closed: boolean;
+  /** Coluna da página: 0 sem coluna (ou acima e abaixo delas), 1 a da esquerda, 2 a da direita. */
+  col: number;
+}
+
+// ---------------------------------------------------------------- colunas
+
+/** Duas colunas numa página: a calha (x) e a faixa de altura onde elas estão (top > bottom, em pontos). */
+export interface PageColumns {
+  gutter: number;
+  top: number;
+  bottom: number;
+}
+
+/** A calha atravessa pelo menos esta fração da altura do texto da página. */
+const GUTTER_HEIGHT_FRACTION = 0.5;
+/** Cada coluna tem pelo menos tantas linhas, e ocupa pelo menos esta fração da altura da calha. */
+const COLUMN_MIN_LINES = 3;
+const COLUMN_HEIGHT_FRACTION = 0.3;
+/** A calha tem pelo menos esta largura, em alturas de fonte do corpo (o espaço entre palavras é ~0,25). */
+const GUTTER_MIN_WIDTH = 0.8;
+
+/** Altura que o item ocupa: da linha de base, ~0,25 da fonte para baixo e a fonte inteira para cima. */
+function extent(it: PdfTextItem): [number, number] {
+  const h = it.h > 0 ? it.h : 10;
+  return [it.y - 0.25 * h, it.y + h];
+}
+
+/** O maior trecho de [lo, hi] que nenhum dos intervalos cobre. */
+function longestFree(spans: [number, number][], lo: number, hi: number): [number, number] {
+  const sorted = [...spans].sort((a, b) => a[0] - b[0]);
+  let best: [number, number] = [lo, lo];
+  let at = lo;
+  for (const [a, b] of sorted) {
+    if (a > at && a - at > best[1] - best[0]) best = [at, Math.min(a, hi)];
+    at = Math.max(at, b);
+  }
+  if (hi - at > best[1] - best[0]) best = [at, hi];
+  return best;
+}
+
+/** Linhas distintas (pela linha de base) e a altura que elas ocupam. */
+function linesAndSpan(items: PdfTextItem[]): { lines: number; span: number } {
+  if (!items.length) return { lines: 0, span: 0 };
+  const ys = items.map((it) => it.y).sort((a, b) => b - a);
+  let lines = 1;
+  for (let i = 1; i < ys.length; i++) if (ys[i - 1] - ys[i] > 0.4 * (items[0].h || 10)) lines++;
+  return { lines, span: ys[0] - ys[ys.length - 1] };
+}
+
+/**
+ * Duas colunas na página? Uma calha: uma faixa vertical sem texto que atravessa a maior parte da altura do texto, com
+ * texto dos dois lados nessa altura. Um título largo em cima (ou uma nota larga embaixo) corta a calha só nas pontas;
+ * o recuo do parágrafo e o vão entre palavras não atravessam a altura; uma tabela curta também não.
+ */
+export function detectColumns(src: PdfPageText): PageColumns | null {
+  const items = src.items.filter((it) => /\S/.test(it.str ?? '') && it.w > 0);
+  if (items.length < 2 * COLUMN_MIN_LINES) return null;
+  const body = median(items.map((it) => it.h).filter((h) => h > 0)) || 10;
+  const x0 = Math.min(...items.map((it) => it.x));
+  const x1 = Math.max(...items.map((it) => it.x + it.w));
+  const ext = items.map(extent);
+  const lo = Math.min(...ext.map((e) => e[0]));
+  const hi = Math.max(...ext.map((e) => e[1]));
+  const need = GUTTER_HEIGHT_FRACTION * (hi - lo);
+  const minWidth = Math.max(GUTTER_MIN_WIDTH * body, 4);
+  const width = x1 - x0;
+  // Cada x candidato (de ponto em ponto, longe das bordas do texto): a maior faixa livre de altura nele.
+  const ok: { x: number; free: [number, number] }[] = [];
+  for (let x = x0 + 0.15 * width; x <= x1 - 0.15 * width; x += 1) {
+    const crossing = items.map((it, i) => (it.x < x && it.x + it.w > x ? ext[i] : null)).filter((e): e is [number, number] => e !== null);
+    const free = longestFree(crossing, lo, hi);
+    if (free[1] - free[0] >= need) ok.push({ x, free });
+  }
+  // Os x válidos em sequência formam calhas; fica a mais alta (e, empatando, a mais larga).
+  let best: { x: number; free: [number, number]; run: number } | null = null;
+  for (let i = 0; i < ok.length; ) {
+    let j = i;
+    while (j + 1 < ok.length && ok[j + 1].x - ok[j].x <= 1.01) j++;
+    const run = ok[j].x - ok[i].x + 1;
+    const mid = ok[(i + j) >> 1];
+    const h = mid.free[1] - mid.free[0];
+    if (run >= minWidth && (!best || h > best.free[1] - best.free[0] + 0.5 || (Math.abs(h - (best.free[1] - best.free[0])) <= 0.5 && run > best.run))) {
+      best = { x: mid.x, free: mid.free, run };
+    }
+    i = j + 1;
+  }
+  if (!best) return null;
+  const [bottom, top] = best.free;
+  const inside = items.filter((it) => it.y >= bottom && it.y <= top);
+  const left = linesAndSpan(inside.filter((it) => it.x + it.w <= best.x));
+  const right = linesAndSpan(inside.filter((it) => it.x >= best.x));
+  const enough = (side: { lines: number; span: number }): boolean => side.lines >= COLUMN_MIN_LINES && side.span >= COLUMN_HEIGHT_FRACTION * (top - bottom);
+  if (!enough(left) || !enough(right)) return null;
+  return { gutter: best.x, top, bottom };
+}
+
+/**
+ * A ordem de leitura dos itens da página, com a coluna de cada um. Sem colunas, a ordem do fluxo do PDF. Com duas:
+ * o que está acima delas, a coluna da esquerda inteira, a da direita, e o que está abaixo; em cada parte, por linha
+ * (de cima para baixo) e, na linha, da esquerda para a direita.
+ */
+function readingOrder(src: PdfPageText): { k: number; col: number }[] {
+  const cols = detectColumns(src);
+  if (!cols) return src.items.map((_, k) => ({ k, col: 0 }));
+  const parts: { k: number; col: number }[][] = [[], [], [], []];
+  src.items.forEach((it, k) => {
+    if (it.y > cols.top) parts[0].push({ k, col: 0 });
+    else if (it.y < cols.bottom) parts[3].push({ k, col: 0 });
+    else if (it.x + Math.max(0, it.w) / 2 < cols.gutter) parts[1].push({ k, col: 1 });
+    else parts[2].push({ k, col: 2 });
+  });
+  const byLine = (part: { k: number; col: number }[]): { k: number; col: number }[] => {
+    const sorted = [...part].sort((a, b) => src.items[b.k].y - src.items[a.k].y || a.k - b.k);
+    const out: { k: number; col: number }[] = [];
+    for (let i = 0; i < sorted.length; ) {
+      const y = src.items[sorted[i].k].y;
+      const tol = 0.4 * (src.items[sorted[i].k].h || 10);
+      let j = i;
+      while (j + 1 < sorted.length && y - src.items[sorted[j + 1].k].y <= tol) j++;
+      out.push(...sorted.slice(i, j + 1).sort((a, b) => src.items[a.k].x - src.items[b.k].x || a.k - b.k));
+      i = j + 1;
+    }
+    return out;
+  };
+  return parts.flatMap(byLine);
 }
 
 function pageLines(page: number, src: PdfPageText): Line[] {
   const lines: Line[] = [];
   let line: Line | null = null;
-  src.items.forEach((it, k) => {
+  for (const { k, col } of readingOrder(src)) {
+    const it = src.items[k];
     const str = it.str ?? '';
     if (!str) {
       if (it.eol && line) line.closed = true;
-      return;
+      continue;
     }
     const blank = !/\S/.test(str);
-    const h = it.h > 0 ? it.h : line?.h ?? 10;
+    const h: number = it.h > 0 ? it.h : line?.h ?? 10;
     const size = Math.max(h, line?.h ?? h);
-    const same = line !== null && !line.closed && Math.abs(it.y - line.y) <= 0.4 * size && it.x >= line.x1 - 0.6 * size;
+    const same = line !== null && !line.closed && line.col === col && Math.abs(it.y - line.y) <= 0.4 * size && it.x >= line.x1 - 0.6 * size;
     if (!same) {
-      if (blank) return; // espaço solto no começo de uma linha não diz nada
-      line = { page, y: it.y, h, x0: it.x, x1: it.x, text: '', item: [], off: [], closed: false };
+      if (blank) continue; // espaço solto no começo de uma linha não diz nada
+      line = { page, y: it.y, h, x0: it.x, x1: it.x, text: '', item: [], off: [], closed: false, col };
       lines.push(line);
     } else if (!blank && line) {
       const gap = it.x - line.x1;
@@ -117,7 +243,7 @@ function pageLines(page: number, src: PdfPageText): Line[] {
     cur.x1 = Math.max(cur.x1, it.x + Math.max(0, it.w));
     if (!blank) cur.h = Math.max(cur.h, h);
     if (it.eol) cur.closed = true;
-  });
+  }
   return lines.filter((l) => /\S/.test(l.text));
 }
 
@@ -195,9 +321,13 @@ interface Metrics {
   body: number;
   /** Entrelinha do corpo. */
   leading: number;
-  /** Margem direita e esquerda do texto, por página (a do documento quando a página tem poucas linhas). */
-  right: number[];
-  left: number[];
+  /** Margem direita e esquerda do texto, por página e coluna (marginKey); a do documento quando há poucas linhas. */
+  right: Map<string, number>;
+  left: Map<string, number>;
+}
+
+function marginKey(l: Pick<Line, 'page' | 'col'>): string {
+  return `${l.page}|${l.col}`;
 }
 
 /** Página com menos linhas de corpo que isto usa as margens do documento. */
@@ -225,13 +355,19 @@ function measure(pages: Line[][]): Metrics {
   const bodyLines = all.filter(isBody);
   const docRight = quantile(bodyLines.map((l) => l.x1), 0.9);
   const docLeft = quantile(bodyLines.map((l) => l.x0), 0.1);
-  const right: number[] = [];
-  const left: number[] = [];
+  const right = new Map<string, number>();
+  const left = new Map<string, number>();
   for (const lines of pages) {
-    const own = lines.filter(isBody);
-    const enough = own.length >= MIN_LINES_FOR_PAGE_MARGINS;
-    right.push(enough ? quantile(own.map((l) => l.x1), 0.9) : docRight);
-    left.push(enough ? quantile(own.map((l) => l.x0), 0.1) : docLeft);
+    const groups = new Map<string, Line[]>();
+    for (const l of lines) groups.set(marginKey(l), [...(groups.get(marginKey(l)) ?? []), l]);
+    for (const [key, group] of groups) {
+      const own = group.filter(isBody);
+      const enough = own.length >= MIN_LINES_FOR_PAGE_MARGINS;
+      // Coluna com poucas linhas: as bordas dela mesma (as do documento seriam as da página inteira).
+      const column = group[0].col !== 0 && own.length > 0;
+      right.set(key, enough ? quantile(own.map((l) => l.x1), 0.9) : column ? Math.max(...own.map((l) => l.x1)) : docRight);
+      left.set(key, enough ? quantile(own.map((l) => l.x0), 0.1) : column ? Math.min(...own.map((l) => l.x0)) : docLeft);
+    }
   }
   return { body, leading, right, left };
 }
@@ -244,13 +380,13 @@ function endsSentence(l: Line): boolean {
 
 /** A linha `a` termina antes da margem direita (sobra mais de duas letras e meia de espaço). */
 function isShort(a: Line, m: Metrics): boolean {
-  return a.x1 < (m.right[a.page] ?? a.x1) - 2.5 * m.body;
+  return a.x1 < (m.right.get(marginKey(a)) ?? a.x1) - 2.5 * m.body;
 }
 
 /** `b` é a primeira linha recuada de um parágrafo: entra mais que `a` e a seguinte volta para a esquerda. */
 function isIndented(a: Line, b: Line, next: Line | undefined, m: Metrics): boolean {
   const step = 0.7 * m.body;
-  const ref = a.page === b.page && a.y > b.y ? a.x0 : next && next.page === b.page && next.y < b.y ? next.x0 : m.left[b.page] ?? b.x0;
+  const ref = a.page === b.page && a.y > b.y ? a.x0 : next && next.page === b.page && next.y < b.y ? next.x0 : m.left.get(marginKey(b)) ?? b.x0;
   if (b.x0 - ref <= step) return false;
   // Recuo deslocado (lista, citação): a linha seguinte continua no mesmo recuo.
   return !next || next.page !== b.page || next.y > b.y || b.x0 - next.x0 > step;

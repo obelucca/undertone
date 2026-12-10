@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildPdfModel, lacksText, pageLabel, pageStarts, wordAtItem, type PdfModel, type PdfPageText, type PdfTextItem } from './pdf-model.ts';
+import { buildPdfModel, detectColumns, lacksText, pageLabel, pageStarts, wordAtItem, type PdfModel, type PdfPageText, type PdfTextItem } from './pdf-model.ts';
 
 // Página sintética em pontos (Carta, 612 × 792), corpo de 10 pt com entrelinha de 12 pt, margens de 72 pt: a
 // linha cheia vai até 540. A largura de cada item é a conta simples de 5 pt por caractere, a não ser que o teste
@@ -270,4 +270,103 @@ test('pageLabel, pageStarts e wordAtItem', () => {
   assert.equal(wordAtItem(pdf, 0, 0, 3), 0); // o espaço depois de "One": a mais perto
   assert.equal(wordAtItem(pdf, 2, 1, 0), 5); // "six"
   assert.equal(wordAtItem(pdf, 1, 0, 0), null);
+});
+
+// ---------------------------------------------------------------- duas colunas
+
+// Colunas de 216 pt: a da esquerda de 72 a 288, a da direita de 324 a 540 (calha de 36 pt).
+const COL = 216;
+const LEFT_COL = [
+  ['Left one begins here and', 'continues on this line and', 'ends on this short line.'],
+  ['Left two begins again and', 'it keeps going for a while', 'and it ends right here.'],
+];
+const RIGHT_COL = [
+  ['Right one starts at the top', 'of the second column and', 'stops here for good.'],
+  ['Right two is the last one', 'on this page and it is', 'over now.'],
+];
+const joined = (paras: string[][]): string[] => paras.map((p) => p.join(' '));
+
+/** Itens de uma coluna: primeira linha do parágrafo recuada 14 pt, a última na largura do texto. */
+function columnItems(x: number, paras: string[][], top = H - LEFT - LEAD): PdfTextItem[] {
+  const out: PdfTextItem[] = [];
+  let y = top;
+  for (const para of paras) {
+    para.forEach((text, i) => {
+      const indent = i === 0 ? 14 : 0;
+      const last = i === para.length - 1;
+      out.push({ str: text, x: x + indent, y, w: last ? text.length * 5 : COL - indent, h: BODY, eol: true });
+      y -= LEAD;
+    });
+  }
+  return out;
+}
+
+function interleave(a: PdfTextItem[], b: PdfTextItem[]): PdfTextItem[] {
+  const out: PdfTextItem[] = [];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if (a[i]) out.push(a[i]);
+    if (b[i]) out.push(b[i]);
+  }
+  return out;
+}
+
+test('duas colunas desenhadas linha a linha, alternando: a da esquerda inteira, depois a da direita, sem juntar linhas', () => {
+  const pages: PdfPageText[] = [{ width: W, height: H, items: interleave(columnItems(72, LEFT_COL), columnItems(324, RIGHT_COL)) }];
+  const cols = detectColumns(pages[0]);
+  assert.ok(cols && cols.gutter > 288 && cols.gutter < 324, `calha entre as colunas: ${JSON.stringify(cols)}`);
+  const pdf = buildPdfModel(pages);
+  assert.deepEqual(blockTexts(pdf), [...joined(LEFT_COL), ...joined(RIGHT_COL)]);
+  for (let w = 0; w < pdf.wordSpans.length; w++) {
+    const word = pdf.model.blocks[pdf.model.words[w].block].text.slice(pdf.model.words[w].start, pdf.model.words[w].end);
+    assert.equal(fromSpans(pages, pdf, w), word, 'cada palavra aponta para o próprio item');
+  }
+});
+
+test('duas colunas já na ordem do fluxo continuam certas', () => {
+  const pages: PdfPageText[] = [{ width: W, height: H, items: [...columnItems(72, LEFT_COL), ...columnItems(324, RIGHT_COL)] }];
+  assert.deepEqual(blockTexts(buildPdfModel(pages)), [...joined(LEFT_COL), ...joined(RIGHT_COL)]);
+});
+
+test('título largo em cima das duas colunas: lido primeiro, e as colunas depois', () => {
+  const title: PdfTextItem = { str: 'A Title That Crosses Both Columns', x: 72, y: H - 60, w: 400, h: 18, eol: true };
+  const items = interleave(columnItems(72, LEFT_COL, H - 100), columnItems(324, RIGHT_COL, H - 100));
+  const pages: PdfPageText[] = [{ width: W, height: H, items: [...items, title] }];
+  const pdf = buildPdfModel(pages);
+  assert.deepEqual(blockTexts(pdf), ['A Title That Crosses Both Columns', ...joined(LEFT_COL), ...joined(RIGHT_COL)]);
+  assert.equal(pdf.model.blocks[0].kind, 'heading');
+});
+
+test('uma coluna com recuo e linhas curtas não vira duas colunas', () => {
+  const pages = [page([
+    { text: 'The first paragraph starts with an indent and goes on,', indent: 18 },
+    { text: 'and the second line is full, and the third is short.', full: false },
+    { text: 'Then another paragraph starts with an indent as well,', indent: 18 },
+    { text: 'with a full line under it that runs to the margin,' },
+    { text: 'and one more that is full and ends at the margin too,' },
+    { text: 'and the last line is short.', full: false },
+  ])];
+  assert.equal(detectColumns(pages[0]), null);
+  assert.deepEqual(blockTexts(buildPdfModel(pages)), [
+    'The first paragraph starts with an indent and goes on, and the second line is full, and the third is short.',
+    'Then another paragraph starts with an indent as well, with a full line under it that runs to the margin, and one more that is full and ends at the margin too, and the last line is short.',
+  ]);
+});
+
+test('tabela curta com os números à direita não vira coluna: não atravessa a altura do texto', () => {
+  const body = page([
+    { text: 'A short report on the harvest of the year, written in', indent: 18 },
+    { text: 'one column with full lines from the left margin to the' },
+    { text: 'right margin, followed by a small table of what was' },
+    { text: 'picked in the orchard during the autumn months.', full: false },
+  ]);
+  const rows = ['Apples', 'Pears', 'Plums'].map((label, i): PdfTextItem[] => [
+    { str: label, x: 72, y: 600 - i * LEAD, w: label.length * 5, h: BODY },
+    { str: String(12 + i), x: 500, y: 600 - i * LEAD, w: 10, h: BODY, eol: true },
+  ]).flat();
+  const pages: PdfPageText[] = [{ ...body, items: [...body.items, ...rows] }];
+  assert.equal(detectColumns(pages[0]), null);
+  const text = blockTexts(buildPdfModel(pages)).join(' | ');
+  assert.match(text, /Apples 12/);
+  assert.match(text, /Pears 13/);
+  assert.match(text, /picked in the orchard during the autumn months\./);
 });
