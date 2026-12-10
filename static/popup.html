@@ -13,7 +13,16 @@ p{margin:0}
 .brand{display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:600;color:#E4E4E7}
 #chip{background:#1E1F24;border-radius:16px;padding:10px 14px;text-align:center}
 #chip .label{display:block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#A0A0A8}
+#chip .label{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+#chip .label svg{flex:none}
 #tab-title{margin-top:4px;font-size:13px;line-height:1.35;color:#E4E4E7;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+/* Leitor de PDF: o cartão diz onde o arquivo está; a nota e o pedido de acesso a arquivos ficam embaixo do botão. */
+#tab-where{display:block;margin-top:2px;font-size:11px;color:#A0A0A8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pdf-note{text-align:center;font-size:11px;line-height:1.5;color:#A0A0A8}
+#pdf-file{display:flex;flex-direction:column;gap:10px;text-align:center;font-size:13px;line-height:1.45;color:#E4E4E7}
+#pdf-ext{font:inherit;font-size:14px;font-weight:600;height:44px;border:0;border-radius:22px;background:#8FA8E0;color:#14181F;cursor:pointer}
+#pdf-ext:hover{filter:brightness(1.06)}
+#pdf-file .after{font-size:11px;line-height:1.5;color:#A0A0A8}
 #error{background:#2A1A1C;box-shadow:inset 0 0 0 1px #5C2B30;border-radius:16px;padding:12px 14px;text-align:center;font-size:13px;line-height:1.4;color:#F4C7C3}
 #open{font:inherit;font-size:15px;font-weight:600;height:52px;border:0;border-radius:26px;background:#8FA8E0;color:#14181F;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px}
 #open:not(:disabled):hover{filter:brightness(1.06)}
@@ -53,8 +62,9 @@ kbd{font:11px ui-monospace,Consolas,monospace;background:#1E1F24;border-radius:6
     Undertone
   </div>
   <div id="chip" hidden>
-    <span class="label">Nesta aba</span>
+    <span class="label"><svg class="pdf-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg><span id="chip-label">Nesta aba</span></span>
     <span id="tab-title"></span>
+    <span id="tab-where" hidden></span>
   </div>
   <p id="error" role="alert" hidden></p>
   <button id="open" type="button" autofocus>
@@ -62,6 +72,12 @@ kbd{font:11px ui-monospace,Consolas,monospace;background:#1E1F24;border-radius:6
     <svg class="spin" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8FA8E0" stroke-width="2.4" stroke-linecap="round" aria-hidden="true" hidden><path d="M12 3a9 9 0 1 1-9 9"/></svg>
     <span class="label">Abrir no Undertone</span>
   </button>
+  <p id="pdf-note" hidden></p>
+  <div id="pdf-file" hidden>
+    <p id="pdf-file-text"></p>
+    <button id="pdf-ext" type="button">Abrir a página da extensão</button>
+    <p class="after">Depois, volte aqui e clique em “Ler este PDF”.</p>
+  </div>
   <p id="hint" aria-live="polite" hidden></p>
   <section id="music" aria-labelledby="music-label" hidden>
     <span id="music-label" class="label">Música</span>

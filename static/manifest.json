@@ -13,7 +13,7 @@
   },
   "background": { "service_worker": "background.js" },
   "permissions": ["activeTab", "scripting", "storage", "tabCapture"],
-  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*", "file:///*"],
   "commands": {
     "open-reader": {
       "suggested_key": { "default": "Alt+Shift+U" },
@@ -23,6 +23,6 @@
   "cross_origin_opener_policy": { "value": "same-origin" },
   "cross_origin_embedder_policy": { "value": "credentialless" },
   "content_security_policy": {
-    "extension_pages": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'none'; img-src 'self' http: https: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+    "extension_pages": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'none'; img-src 'self' http: https: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' file:; base-uri 'none'; frame-ancestors 'none'"
   }
 }

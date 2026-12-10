@@ -1,4 +1,4 @@
-// Popup: um botão, "Abrir no Undertone", que pede ao background para abrir o artigo da aba numa aba
+// Popup: um botão, "Abrir no Undertone" (num PDF, "Ler este PDF"), que pede ao background para abrir o artigo da aba numa aba
 // própria. Mostra o título da aba (o activeTab o libera depois do clique no ícone) e o atalho real
 // do comando, lido do Chrome (a pessoa pode ter trocado, ou ele pode ter ficado sem atalho).
 //
@@ -7,12 +7,19 @@
 // (activeTab), e o clique no botão é o gesto que libera o pedido da permissão daquele site, usada só para
 // pausar e retomar a mídia junto com a leitura.
 //
+// Num PDF (o endereço termina em .pdf, ou o documento da aba é application/pdf), o cartão diz "Nesta aba · PDF" e o
+// background abre o leitor de PDF. O PDF do computador precisa do acesso a arquivos (ligado pela pessoa na página da
+// extensão) e da permissão file:///*, pedida aqui no clique, que é o gesto que o Chrome exige.
+//
 // No rodapé, "Apoie o Undertone" abre a página do Buy Me a Coffee numa aba nova e fecha o popup. É só um link:
 // a extensão não manda nada para lá.
 import { SUPPORT_URL } from './core/links.ts';
 import { MUSIC_FAILED, MUSIC_NO_READER, originOf, originPattern, parseMusicStatus, siteName } from './core/music-protocol.ts';
+import { FILE_ORIGIN_PATTERN, isFileUrl, isPdfSource, pdfFileName, pdfWhere, tabShowsPdf } from './core/pdf-source.ts';
 import type { Message, MessageResult, MusicPopupMessage, MusicSource } from './core/types.ts';
-import { applyMusic, applyState, setShortcut, setSupportLink, setTabTitle, type MusicView } from './popup-view.ts';
+import {
+  PDF_PERMISSION_DENIED, applyMusic, applyPdf, applyState, setShortcut, setSupportLink, setTabTitle, type MusicView,
+} from './popup-view.ts';
 
 const NO_TAB = 'Não encontrei a aba atual.';
 const FAILED = 'Não consegui falar com o Undertone. Tente de novo.';
@@ -24,8 +31,37 @@ let sending = false;
 applyState(document, { kind: 'idle' });
 void loadTabTitle();
 void loadShortcut();
-// O mesmo clique serve para o "Abrir no Undertone" e para o "Tentar de novo".
-openBtn?.addEventListener('click', () => void open());
+// O mesmo clique serve para o "Abrir no Undertone", o "Ler este PDF" e o "Tentar de novo".
+openBtn?.addEventListener('click', onOpen);
+document.getElementById('pdf-ext')?.addEventListener('click', () => {
+  chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` }).then(() => window.close(), () => {});
+});
+
+/** O PDF da aba ativa: o endereço, se é do computador e se a permissão de ler arquivos já está dada. */
+let pdfTab: { src: string; file: boolean; granted: boolean } | null = null;
+
+/**
+ * SÍNCRONO até o pedido da permissão (o Chrome só pergunta dentro do gesto): no PDF do computador sem ela, pede e só
+ * abre se a pessoa deixar.
+ */
+function onOpen(): void {
+  const pdf = pdfTab;
+  if (sending || !pdf || !pdf.file || pdf.granted) {
+    void open();
+    return;
+  }
+  chrome.permissions
+    .request({ origins: [FILE_ORIGIN_PATTERN] })
+    .then((granted) => {
+      if (!granted) {
+        applyState(document, { kind: 'error', message: PDF_PERMISSION_DENIED });
+        return;
+      }
+      pdf.granted = true;
+      void open();
+    })
+    .catch(() => applyState(document, { kind: 'error', message: PDF_PERMISSION_DENIED }));
+}
 
 // ---------------------------------------------------------------- apoio
 
@@ -143,8 +179,26 @@ async function loadTabTitle(): Promise<void> {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     setTabTitle(document, tab?.title);
+    const url = tab?.url;
+    if (tab?.id === undefined || !isPdfSource(url)) return;
+    if (!tabShowsPdf(url, await documentType(tab.id))) return;
+    const file = isFileUrl(url);
+    const access = file ? await chrome.extension.isAllowedFileSchemeAccess().catch(() => false) : true;
+    const granted = file ? await chrome.permissions.contains({ origins: [FILE_ORIGIN_PATTERN] }).catch(() => false) : true;
+    pdfTab = { src: url, file, granted };
+    applyPdf(document, { name: pdfFileName(url), where: pdfWhere(url), needsFileAccess: file && !access, asksPermission: !granted });
   } catch {
     setTabTitle(document);
+  }
+}
+
+/** O tipo do documento da aba (o leitor do Chrome mostra o PDF em application/pdf), ou null se o script não roda. */
+async function documentType(tabId: number): Promise<string | null> {
+  try {
+    const [first] = await chrome.scripting.executeScript({ target: { tabId }, func: () => document.contentType });
+    return typeof first?.result === 'string' ? first.result : null;
+  } catch {
+    return null;
   }
 }
 

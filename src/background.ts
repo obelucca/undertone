@@ -17,9 +17,14 @@ import {
 } from './core/library.ts';
 import { MusicHost, type HostTab } from './core/music-host.ts';
 import { MUSIC_FAILED, isReaderSender, parseMusicRequest, requestFrom } from './core/music-protocol.ts';
+import {
+  FILE_ORIGIN_PATTERN, PDF_ALREADY_OPEN, PDF_FILE_ACCESS, PDF_FILE_PERMISSION, isFileUrl, isPdfSource, pdfPageUrl, tabShowsPdf,
+} from './core/pdf-source.ts';
 import type { Article, Message, MessageResult } from './core/types.ts';
 
 const EXTRACT_GLOBAL = '__undertoneExtract';
+/** As páginas de leitor numa aba: a do artigo e a do PDF (as duas recebem música). */
+const readerUrls = (): string[] => [chrome.runtime.getURL('reader.html'), chrome.runtime.getURL('pdf.html')];
 const BADGE_MS = 4_000;
 
 const music = new MusicHost({
@@ -36,7 +41,7 @@ const music = new MusicHost({
       return null; // aba fechada
     }
   },
-  isReader: (tab: HostTab) => isReaderPage(tab.url, chrome.runtime.getURL('reader.html')),
+  isReader: (tab: HostTab) => readerUrls().some((u) => isReaderPage(tab.url, u)),
   getMediaStreamId: (opts) => chrome.tabCapture.getMediaStreamId(opts),
   // Difusão: todo leitor aberto recebe, e só o da aba `readerTabId` responde (music-bridge.ts).
   sendToReader: (cmd) => chrome.runtime.sendMessage(cmd),
@@ -65,9 +70,8 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
   const req = parseMusicRequest(raw);
   if (req) {
     // Cada pedido da música tem um remetente certo: o popup (sem aba) ou o leitor (reader.html numa aba).
-    const readerUrl = chrome.runtime.getURL('reader.html');
     const fromPopup = requestFrom(req) === 'popup' && isTrustedSender(sender, chrome.runtime.id);
-    const fromReader = requestFrom(req) === 'reader' && isReaderSender(sender, chrome.runtime.id, readerUrl);
+    const fromReader = requestFrom(req) === 'reader' && readerUrls().some((u) => isReaderSender(sender, chrome.runtime.id, u));
     if (!fromPopup && !fromReader) {
       sendResponse({ ok: false, error: REJECTED });
       return false;
@@ -120,7 +124,10 @@ async function handle(msg: Message): Promise<MessageResult> {
 }
 
 async function openReader(tabId: number): Promise<MessageResult> {
-  if (await isReaderTab(tabId)) return { ok: false, error: ALREADY_OPEN };
+  const reader = await readerTab(tabId);
+  if (reader) return { ok: false, error: reader === 'pdf' ? PDF_ALREADY_OPEN : ALREADY_OPEN };
+  const pdf = await pdfOfTab(tabId);
+  if (pdf) return openPdf(tabId, pdf);
   let value: unknown;
   try {
     value = await injectAndRead(tabId, 'extract.js', EXTRACT_GLOBAL);
@@ -178,14 +185,53 @@ async function injectAndRead(tabId: number, file: string, globalName: string): P
   return first?.result ?? null;
 }
 
-/** L15: popup ou atalho na própria reader.html. */
-async function isReaderTab(tabId: number): Promise<boolean> {
+/** L15: popup ou atalho na própria reader.html (ou na pdf.html). */
+async function readerTab(tabId: number): Promise<'article' | 'pdf' | null> {
   try {
     const tab = await chrome.tabs.get(tabId);
-    return isReaderPage(tab.url ?? tab.pendingUrl, chrome.runtime.getURL('reader.html'));
+    const url = tab.url ?? tab.pendingUrl;
+    if (isReaderPage(url, chrome.runtime.getURL('reader.html'))) return 'article';
+    return isReaderPage(url, chrome.runtime.getURL('pdf.html')) ? 'pdf' : null;
   } catch {
-    return false; // aba sumiu: o executeScript seguinte dá a mensagem
+    return null; // aba sumiu: o executeScript seguinte dá a mensagem
   }
+}
+
+/**
+ * O endereço do PDF que a aba mostra, ou null. Pelo tipo do documento (o leitor do Chrome mostra o PDF com
+ * document.contentType 'application/pdf'), perguntado à aba com o activeTab; o endereço terminar em .pdf só vale
+ * quando o script não pode rodar (core/pdf-source.ts, tabShowsPdf).
+ */
+async function pdfOfTab(tabId: number): Promise<string | null> {
+  let url: string | undefined;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    url = tab.url ?? tab.pendingUrl;
+  } catch {
+    return null;
+  }
+  if (!isPdfSource(url)) return null;
+  let type: string | null = null;
+  try {
+    const [first] = await chrome.scripting.executeScript({ target: { tabId }, func: () => document.contentType });
+    type = typeof first?.result === 'string' ? first.result : null;
+  } catch {
+    type = null; // sem acesso à aba (file:// sem o acesso a arquivos, por exemplo): vale o endereço
+  }
+  return tabShowsPdf(url, type) ? url : null;
+}
+
+/**
+ * Abre o leitor de PDF numa aba nova; ele pega os bytes da aba do PDF (core/pdf-source.ts). O PDF do computador
+ * precisa do acesso a arquivos ligado e da permissão file:///* (que o popup pede no clique; pelo atalho não dá).
+ */
+async function openPdf(tabId: number, src: string): Promise<MessageResult> {
+  if (isFileUrl(src)) {
+    if (!(await chrome.extension.isAllowedFileSchemeAccess())) return { ok: false, error: PDF_FILE_ACCESS };
+    if (!(await chrome.permissions.contains({ origins: [FILE_ORIGIN_PATTERN] }))) return { ok: false, error: PDF_FILE_PERMISSION };
+  }
+  await chrome.tabs.create({ url: pdfPageUrl(chrome.runtime.getURL('pdf.html'), src, tabId) });
+  return { ok: true };
 }
 
 async function activeTabId(): Promise<number | undefined> {

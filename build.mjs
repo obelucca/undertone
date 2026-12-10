@@ -86,6 +86,11 @@ for (const pkg of fontPackages) {
 for (const f of ORT_FILES) cpSync(require.resolve(`onnxruntime-web/${f}`), `${out}/${ORT_DIR}${f}`);
 for (const f of PACKAGED_MODEL_FILES) cpSync(`${modelsDir}/${f}`, `${out}/${MODELS_DIR}${f}`);
 for (const f of FONT_FILES) cpSync(require.resolve(f.source), `${out}/fonts/${f.file}`);
+// Leitor de PDF: o worker do pdf.js (build legacy, que roda no Chrome 116 do manifesto), do próprio pacote. Só o
+// worker: sem fontes padrão, CMaps nem WASM (o pdf.js usa as fontes do sistema). O aviso da licença vai no
+// THIRD_PARTY.md; o texto da Apache-2.0 já está em licenses/.
+mkdirSync(`${out}/pdfjs`, { recursive: true });
+cpSync(require.resolve('pdfjs-dist/legacy/build/pdf.worker.min.mjs'), `${out}/pdfjs/pdf.worker.min.mjs`);
 writeFileSync(`${out}/fonts.css`, fontFaceCss('fonts/') + '\n');
 // Sons de fundo (F6): os .opus e os créditos (SOUNDS.md) vão juntos; o make_loops.py fica de fora.
 for (const f of readdirSync('assets/sounds')) {
@@ -100,6 +105,7 @@ const options = {
     extract: 'src/extract-entry.ts',
     reader: 'src/reader-page.ts',
     popup: 'src/popup.ts',
+    pdf: 'src/pdf-page.ts',
   },
   outdir: out,
   bundle: true,
