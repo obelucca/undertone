@@ -215,6 +215,8 @@ export type ThemeId = 'papel' | 'sepia' | 'cinza' | 'noite';
 export type FontId = 'literata' | 'atkinson' | 'georgia';
 /** As abas da gaveta de ajustes. */
 export type DrawerTab = 'look' | 'sound';
+/** O fundo das ilhas e do cartão de ajustes: o preto sólido ou o vidro escuro (blur do que está atrás). */
+export type PanelStyle = 'solid' | 'glass';
 
 export interface Settings {
   theme: ThemeId;
@@ -244,6 +246,8 @@ export interface Settings {
    * volta assim só em janela larga; em janela estreita começa fechada.
    */
   drawer: DrawerTab | null;
+  /** Painel: ilhas e cartão de ajustes em preto sólido (padrão) ou em vidro. O popup é sempre sólido. */
+  panel: PanelStyle;
 }
 
 // ---------------------------------------------------------------- mensagens (popup/página → background)
