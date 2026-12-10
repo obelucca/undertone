@@ -9,20 +9,68 @@ import { UI_FONT } from './themes.ts';
  * Tokens das ilhas do controlador (opção C), também os do cartão de ajustes (prancha P1) e dos controles dele
  * no cabeçalho. Pretos como a ilha do iPhone em QUALQUER tema: não vêm do tema. Moram na .ut-root (são
  * constantes; o tema mexe em outras variáveis). Exportados para o teste de contraste.
+ * É o painel sólido, o padrão. O vidro (GLASS_VARS) troca parte deles pela classe ut-glass na .ut-root.
  */
 export const ISLAND_VARS = {
+  /** Fundo das superfícies: ilhas, painéis das ilhas, confirmação do salto e cartão de ajustes. */
   '--isl-bg': '#0A0A0C',
+  /** backdrop-filter das mesmas superfícies: nada no sólido. */
+  '--isl-filter': 'none',
+  /**
+   * O preto como COR de frente (texto do "Aa" aceso e da aba selecionada, bolinha do interruptor, marcas de
+   * parágrafo na barra): sólido nos dois painéis, para não virar transparente no vidro.
+   */
+  '--isl-ink': '#0A0A0C',
+  /** Fundo claro do "Aa" aceso e da aba selecionada do segmentado: #E4E4E7 nos dois painéis. */
+  '--isl-pale': '#E4E4E7',
+  /** Fundo das opções do select da voz (a lista nativa não sabe ser transparente). */
+  '--isl-menu': '#1E1F24',
   '--isl-text': '#E4E4E7',
   '--isl-muted': '#A0A0A8',
   '--isl-line': '#2A2B30',
   /** Botão de dentro da ilha (o do som) e hover. */
   '--isl-raised': '#1E1F24',
   '--isl-accent': '#8FA8E0',
+  /** O acento como TEXTO pequeno (a palavra da confirmação do salto): o próprio acento no sólido. */
+  '--isl-accent-text': '#8FA8E0',
   '--isl-on-accent': '#14181F',
   /** Escolhido no cartão de ajustes (fonte, som que toca): fundo e texto, com o anel 1 px --isl-accent. */
   '--isl-on': '#2E3B5E',
   '--isl-on-text': '#FFFFFF',
   '--isl-shadow': '0 10px 30px rgba(0,0,0,.55),0 0 0 1px #2A2B30',
+  /** Sombra do cartão de ajustes (a da prancha P1, maior que a das ilhas). */
+  '--isl-card-shadow': '0 14px 40px rgba(0,0,0,.55),0 0 0 1px #2A2B30',
+} as const;
+
+/**
+ * Painel de vidro (aprovado na prancha do Claude Design, 10/12/2026): escuro em todos os temas, com o que está
+ * atrás borrado. O brightness do filtro escurece o fundo para o texto branco seguir legível com pouca
+ * opacidade. A prancha tem brightness(.6) nos temas claros; aqui é .42, o maior que deixa o secundário a 4,5:1
+ * nos cartões de dentro (--isl-raised) no pior caso, o vidro sobre o fundo liso do Papel (com .6, 3,1:1; ver
+ * themes.test.ts). Os temas claros (papel, sépia, cinza) usam estes; o noite troca fundo e filtro (GLASS_DARK_VARS).
+ * O acento, o texto sobre ele, o "Aa" aceso e a aba selecionada (--isl-pale, --isl-ink) não mudam.
+ */
+export const GLASS_VARS = {
+  '--isl-bg': 'rgba(18,18,22,.38)',
+  '--isl-filter': 'blur(28px) saturate(170%) brightness(.42)',
+  '--isl-raised': 'rgba(255,255,255,.12)',
+  '--isl-line': 'rgba(255,255,255,.22)',
+  '--isl-text': '#FFFFFF',
+  '--isl-muted': '#D6D6DC',
+  '--isl-on': 'rgba(46,59,94,.72)',
+  /**
+   * O acento como texto: sobre o vidro do Papel o #8FA8E0 dá 3,9:1 (pior caso, testado), abaixo dos 4,5 do texto
+   * pequeno. Fica um tom mais claro do mesmo azul; o acento de ícone, anel e preenchimento (≥ 3:1) não muda.
+   */
+  '--isl-accent-text': '#B4C6EE',
+  '--isl-shadow': '0 12px 32px rgba(0,0,0,.22),0 0 0 1px rgba(255,255,255,.20),inset 0 1px 0 rgba(255,255,255,.16)',
+  '--isl-card-shadow': '0 12px 32px rgba(0,0,0,.22),0 0 0 1px rgba(255,255,255,.20),inset 0 1px 0 rgba(255,255,255,.16)',
+} as const;
+
+/** Vidro no tema noite (scheme dark, classe ut-dark): o fundo já é escuro, então menos tinta e quase sem escurecer. */
+export const GLASS_DARK_VARS = {
+  '--isl-bg': 'rgba(18,18,22,.28)',
+  '--isl-filter': 'blur(28px) saturate(170%) brightness(.95)',
 } as const;
 
 /**
@@ -42,7 +90,8 @@ export const MUSIC_ISLAND_SIDE_MIN_PX = 1320;
 /** Quanto a linha da ilha da música soma embaixo, quando ela fica abaixo das outras (44 + 8 de vão). */
 export const MUSIC_ROW_PX = 52;
 
-const ISLAND_CSS_VARS = Object.entries(ISLAND_VARS).map(([k, v]) => `${k}:${v};`).join('');
+const cssVars = (vars: Record<string, string>): string => Object.entries(vars).map(([k, v]) => `${k}:${v};`).join('');
+const ISLAND_CSS_VARS = cssVars(ISLAND_VARS);
 
 export const READER_CSS = `
 .ut-root{
@@ -57,6 +106,13 @@ export const READER_CSS = `
   -webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;
 }
 .ut-root:focus{outline:none}
+/* Painel de vidro: a classe ut-glass troca os tokens (ut-dark junto, no tema noite). Com
+   prefers-reduced-transparency, volta ao sólido. O popup não tem .ut-root: segue sólido. */
+.ut-root.ut-glass{${cssVars(GLASS_VARS)}}
+.ut-root.ut-glass.ut-dark{${cssVars(GLASS_DARK_VARS)}}
+@media (prefers-reduced-transparency:reduce){
+  .ut-root.ut-glass,.ut-root.ut-glass.ut-dark{${ISLAND_CSS_VARS}}
+}
 .ut-root *,.ut-root *::before,.ut-root *::after{box-sizing:border-box}
 .ut-root [hidden]{display:none !important}
 :where(.ut-root) button,:where(.ut-root) select,:where(.ut-root) input{font:inherit;color:inherit;margin:0;letter-spacing:inherit}
@@ -114,17 +170,25 @@ export const READER_CSS = `
 .ut-dock :focus-visible{outline-color:var(--isl-accent)}
 /* max-width: sem ele a ilha teria ao menos o min-content (o texto inteiro do som, que não quebra) e vazaria
    da tela; com ele, a ilha encolhe com a coluna e o texto do som ganha reticências. */
-.ut-isl-wrap{position:relative;min-width:0;max-width:100%;display:flex;transition:opacity .2s ease,transform .2s ease}
+.ut-isl-wrap{position:relative;min-width:0;max-width:100%;display:flex;transition:transform .2s ease}
+.ut-isl-wrap>*{transition:opacity .2s ease}
 .ut-isl-wrap-left{justify-self:end;transform-origin:right center}
 .ut-isl-wrap-right{justify-self:start;transform-origin:left center}
 .ut-island{background:var(--isl-bg);color:var(--isl-text);box-shadow:var(--isl-shadow);display:flex;align-items:center}
+/* As superfícies que mostram o --isl-bg levam o filtro do painel (none no sólido). Nenhuma fica dentro de outra:
+   um backdrop-filter faz do elemento a "backdrop root" dos filhos, e um filho com vidro só enxergaria o pai.
+   Os painéis (.ut-pop) e a confirmação do salto são IRMÃOS da ilha dentro da .ut-isl-wrap, e o cartão de
+   ajustes mora fora da .ut-dock. Pelo mesmo motivo, a opacidade do compacto vai nos filhos da .ut-isl-wrap e não
+   nela: uma opacidade < 1 no ancestral também corta o que o vidro enxerga, e o vidro sumia durante o esmaecer. */
+.ut-island,.ut-pop,.ut-jump,.ut-drawer{backdrop-filter:var(--isl-filter)}
 .ut-ring,.ut-ring-big{display:block;flex:none}
 .ut-ring{width:36px;height:36px}
 .ut-ring-track{stroke:var(--isl-line)}
 .ut-ring-fill{stroke:var(--isl-accent)}
 
 .ut-isl-progress{height:56px;border-radius:28px;gap:10px;padding:0 18px 0 10px;max-width:100%;text-align:left}
-.ut-isl-progress:hover,.ut-isl-progress[aria-expanded="true"]{background:var(--isl-raised)}
+/* O hover vem em camada sobre o --isl-bg: no vidro, o --isl-raised sozinho perderia a tinta escura do fundo. */
+.ut-isl-progress:hover,.ut-isl-progress[aria-expanded="true"]{background:linear-gradient(var(--isl-raised),var(--isl-raised)) var(--isl-bg)}
 .ut-isl-lines{display:flex;flex-direction:column;line-height:1.2;min-width:0;white-space:nowrap}
 .ut-isl-top{font-size:12px;font-weight:600}
 .ut-isl-bottom{font-size:11px;color:var(--isl-muted)}
@@ -132,8 +196,10 @@ export const READER_CSS = `
 .ut-jump{position:absolute;right:0;top:0;height:56px;min-width:100%;border-radius:28px;display:flex;align-items:center;gap:10px;padding:0 18px 0 14px;background:var(--isl-bg);color:var(--isl-text);box-shadow:var(--isl-shadow);font-size:13px;white-space:nowrap;pointer-events:none}
 .ut-jump:empty{display:none}
 .ut-jump .ut-ico{width:16px;height:16px;color:var(--isl-accent)}
-.ut-jump-word{color:var(--isl-accent)}
+.ut-jump-word{color:var(--isl-accent-text)}
 .ut-isl-wrap-left.ut-jumping .ut-isl-progress>*{opacity:0}
+/* A confirmação cobre a ilha: no vidro, as duas tintas se somariam (e a da ilha seria borrada duas vezes). */
+.ut-isl-wrap-left.ut-jumping .ut-isl-progress{background:transparent;box-shadow:none;backdrop-filter:none}
 
 .ut-isl-transport{position:relative;height:64px;border-radius:32px;gap:6px;padding:0 9px}
 .ut-tbtn{width:38px;height:38px;border-radius:19px;display:grid;place-items:center;color:var(--isl-text);flex:none;overflow:hidden;transition:width .2s ease,opacity .2s ease}
@@ -159,7 +225,7 @@ export const READER_CSS = `
 /* "Aa": abre o cartão de ajustes na aba Aparência; aceso enquanto ela está aberta (ut-tab-open). */
 .ut-lookbtn{width:40px;height:40px;border-radius:20px;flex:none;display:grid;place-items:center;text-align:center;font-family:'Undertone Literata',Georgia,serif;font-size:14px;font-weight:600;line-height:1}
 .ut-lookbtn:hover{background:var(--isl-raised)}
-.ut-lookbtn.ut-tab-open,.ut-lookbtn.ut-tab-open:hover{background:var(--isl-text);color:var(--isl-bg)}
+.ut-lookbtn.ut-tab-open,.ut-lookbtn.ut-tab-open:hover{background:var(--isl-pale);color:var(--isl-ink)}
 
 /* Painéis: abrem para cima, ancorados na ilha. */
 .ut-pop:focus{outline:none}
@@ -169,7 +235,7 @@ export const READER_CSS = `
 .ut-progress{position:relative;height:6px;border-radius:6px;background:var(--isl-line);cursor:pointer;touch-action:none}
 .ut-progress::before{content:'';position:absolute;left:0;right:0;top:-10px;bottom:-10px}
 .ut-progress-fill{position:absolute;left:0;top:0;height:6px;border-radius:6px;background:var(--isl-accent);width:0}
-.ut-mark{position:absolute;top:0;width:2px;height:6px;background:var(--isl-bg);pointer-events:none}
+.ut-mark{position:absolute;top:0;width:2px;height:6px;background:var(--isl-ink);pointer-events:none}
 .ut-pop-rate{left:0;display:flex;flex-direction:column;gap:2px;padding:6px;border-radius:24px}
 .ut-rate{height:36px;min-width:72px;padding:0 12px;border-radius:18px;font-size:13px;font-weight:600;text-align:center}
 .ut-rate:hover{background:var(--isl-raised)}
@@ -214,7 +280,7 @@ export const READER_CSS = `
    ilhas.
    --ut-under é a cor de baixo de um controle (o anel da bolinha do range): o preto do cartão, ou o #1E1F24
    dos cartões de dentro. */
-.ut-drawer{position:absolute;top:16px;right:16px;z-index:2;width:360px;max-width:calc(100vw - 32px);max-height:calc(100% - 116px);display:flex;flex-direction:column;gap:24px;padding:16px 20px 20px;border-radius:28px;overflow:hidden;background:var(--isl-bg);color:var(--isl-text);box-shadow:0 14px 40px rgba(0,0,0,.55),0 0 0 1px var(--isl-line);text-align:center;color-scheme:dark;--ut-under:var(--isl-bg)}
+.ut-drawer{position:absolute;top:16px;right:16px;z-index:2;width:360px;max-width:calc(100vw - 32px);max-height:calc(100% - 116px);display:flex;flex-direction:column;gap:24px;padding:16px 20px 20px;border-radius:28px;overflow:hidden;background:var(--isl-bg);color:var(--isl-text);box-shadow:var(--isl-card-shadow);text-align:center;color-scheme:dark;--ut-under:var(--isl-bg)}
 .ut-drawer:focus{outline:none}
 .ut-drawer :focus-visible{outline-color:var(--isl-accent)}
 /* A rolagem de dentro sobra 6 px em cima e embaixo e 12 dos lados, para o anel do escolhido e o contorno do
@@ -233,7 +299,7 @@ export const READER_CSS = `
 .ut-drawer .ut-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;border-radius:20px;background:var(--isl-raised)}
 .ut-drawer .ut-tab{height:32px;border-radius:16px;font-size:13px;color:var(--isl-text);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 8px}
 .ut-drawer .ut-tab:hover{background:var(--isl-line)}
-.ut-drawer .ut-tab[aria-selected="true"],.ut-drawer .ut-tab[aria-selected="true"]:hover{background:var(--isl-text);color:var(--isl-bg);font-weight:600}
+.ut-drawer .ut-tab[aria-selected="true"],.ut-drawer .ut-tab[aria-selected="true"]:hover{background:var(--isl-pale);color:var(--isl-ink);font-weight:600}
 /* Uma coluna de seções, gap 18. Rótulo de seção: 11 px, .08em, caixa alta, --isl-muted, centralizado. */
 .ut-drawer .ut-panel{display:flex;flex-direction:column;gap:18px}
 .ut-drawer .ut-group{display:flex;flex-direction:column;gap:8px;min-width:0}
@@ -256,6 +322,14 @@ export const READER_CSS = `
 /* Fonte: 3 pílulas de 40 px, raio 20, 14 px na própria família. */
 .ut-drawer .ut-fonts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .ut-drawer .ut-font{height:40px;border-radius:20px;background:var(--isl-raised);color:var(--isl-text);font-size:14px;text-align:center;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Painel (vidro, 10/12/2026): 2 pílulas como as de fonte (40 px, raio 20, 14 px), cada uma com um quadradinho de
+   14 px antes do nome, a amostra do painel: o preto sólido com anel branco a 35%, ou o vidro (branco a 28%, anel
+   branco a 55% e um brilho no topo). As amostras são constantes: mostram o painel, não o que está escolhido. */
+.ut-drawer .ut-surfaces{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.ut-drawer .ut-surface{height:40px;border-radius:20px;background:var(--isl-raised);color:var(--isl-text);font-size:14px;display:flex;align-items:center;justify-content:center;gap:8px;padding:0 10px;white-space:nowrap;overflow:hidden}
+.ut-drawer .ut-sample{flex:none;width:14px;height:14px;border-radius:4px}
+.ut-drawer .ut-sample-solid{background:#0A0A0C;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
+.ut-drawer .ut-sample-glass{background:linear-gradient(rgba(255,255,255,.5),rgba(255,255,255,0) 55%),rgba(255,255,255,.28);box-shadow:inset 0 0 0 1px rgba(255,255,255,.55)}
 /* Ranges: o rótulo centralizado em cima ("Tamanho do texto · 22 px", 12 px; o "·" é daqui), 12 px entre eles. */
 .ut-drawer .ut-ranges{display:flex;flex-direction:column;gap:12px}
 .ut-drawer .ut-range{display:flex;flex-direction:column;gap:4px;font-size:12px;text-align:center}
@@ -280,13 +354,13 @@ export const READER_CSS = `
 .ut-drawer .ut-switch-title{display:block;font-size:13px;font-weight:600}
 .ut-drawer .ut-switch-hint{display:block;font-size:11px;line-height:1.3;color:var(--isl-muted)}
 .ut-drawer .ut-track{width:44px;height:26px;border-radius:13px;background:var(--isl-muted);position:relative;flex:none}
-.ut-drawer .ut-knob{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:10px;background:var(--isl-bg)}
+.ut-drawer .ut-knob{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:10px;background:var(--isl-ink)}
 .ut-drawer .ut-switch[aria-checked="true"] .ut-track{background:var(--isl-accent)}
 .ut-drawer .ut-switch[aria-checked="true"] .ut-knob{left:21px}
 /* VOZ: o select é uma pílula #1E1F24 de 40 px, o texto centralizado. */
 .ut-drawer .ut-select{width:100%;height:40px;padding:0 14px;border-radius:20px;border:0;background:var(--isl-raised);color:var(--isl-text);font-size:13px;text-align:center;text-align-last:center}
-.ut-drawer .ut-select optgroup{color:var(--isl-muted);font-style:normal}
-.ut-drawer .ut-select option{color:var(--isl-text)}
+.ut-drawer .ut-select optgroup{color:var(--isl-muted);font-style:normal;background:var(--isl-menu)}
+.ut-drawer .ut-select option{color:var(--isl-text);background:var(--isl-menu)}
 .ut-drawer .ut-voice-hint{font-size:12px;line-height:1.45;color:var(--isl-muted);margin:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 10px}
 .ut-drawer .ut-voice-hint-text:empty{display:none}
 /* "Tentar de novo" e "Desconectar": pílulas pequenas (28 e 32 px; o toque passa de 24 px), anel --isl-line. */
@@ -321,17 +395,18 @@ export const READER_CSS = `
 .ut-drawer .ut-music-btn.ut-m-toggle{width:40px;height:40px;border-radius:20px;background:var(--isl-accent);color:var(--isl-on-accent);box-shadow:none}
 .ut-drawer .ut-music-btn.ut-m-toggle .ut-ico{width:16px;height:16px}
 .ut-drawer .ut-music-off{height:32px;padding:0 16px;border-radius:16px;background:var(--isl-bg);color:var(--isl-text);font-size:12px;font-weight:600;white-space:nowrap;box-shadow:inset 0 0 0 1px var(--isl-line)}
-/* Hover antes do escolhido: o escolhido vale por cima. Escolhido (fonte, som que toca): fundo #2E3B5E (--isl-on),
+/* Hover antes do escolhido: o escolhido vale por cima. Escolhido (fonte, painel, som que toca): fundo #2E3B5E (--isl-on),
    texto branco e anel 1 px --isl-accent por dentro. O tema tem regra própria. */
-.ut-drawer .ut-font:hover,.ut-drawer .ut-sound-toggle:hover,.ut-drawer .ut-switch:hover{background:var(--isl-line)}
+.ut-drawer .ut-font:hover,.ut-drawer .ut-surface:hover,.ut-drawer .ut-sound-toggle:hover,.ut-drawer .ut-switch:hover{background:var(--isl-line)}
 .ut-drawer .ut-voice-retry:hover,.ut-drawer .ut-music-off:hover{box-shadow:inset 0 0 0 1px var(--isl-accent)}
-.ut-drawer .ut-font[aria-pressed="true"],.ut-drawer .ut-sound-toggle[aria-pressed="true"]{background:var(--isl-on);color:var(--isl-on-text);box-shadow:inset 0 0 0 1px var(--isl-accent)}
+.ut-drawer .ut-font[aria-pressed="true"],.ut-drawer .ut-surface[aria-pressed="true"],.ut-drawer .ut-sound-toggle[aria-pressed="true"]{background:var(--isl-on);color:var(--isl-on-text);box-shadow:inset 0 0 0 1px var(--isl-accent)}
 .ut-drawer .ut-sound-toggle[aria-busy="true"]::after{content:'';display:inline-block;width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.7;animation:ut-busy 1s ease-in-out infinite alternate}
 @keyframes ut-busy{from{opacity:.25}to{opacity:.9}}
 
 /* Compacto: tocando e longe. As laterais somem e o centro vira só o play com o anel em volta.
    Nada sai da ordem do Tab: um foco de teclado nas ilhas desfaz o compacto. */
-.ut-root.ut-compact .ut-isl-wrap-left,.ut-root.ut-compact .ut-isl-wrap-right,.ut-root.ut-compact .ut-isl-wrap-music{opacity:0;transform:scale(.92);pointer-events:none}
+.ut-root.ut-compact .ut-isl-wrap-left,.ut-root.ut-compact .ut-isl-wrap-right,.ut-root.ut-compact .ut-isl-wrap-music{transform:scale(.92);pointer-events:none}
+.ut-root.ut-compact .ut-isl-wrap-left>*,.ut-root.ut-compact .ut-isl-wrap-right>*,.ut-root.ut-compact .ut-isl-wrap-music>*{opacity:0}
 .ut-root.ut-compact .ut-isl-transport{gap:0}
 .ut-root.ut-compact .ut-tbtn{width:0;opacity:0;pointer-events:none}
 .ut-root.ut-compact .ut-ring-big{opacity:1}
@@ -399,7 +474,7 @@ export const READER_CSS = `
 }
 @media (prefers-reduced-motion:reduce){
   .ut-text .ut-b,.ut-text .ut-meta{transition:none}
-  .ut-isl-wrap,.ut-tbtn,.ut-ring-big{transition:none}
+  .ut-isl-wrap,.ut-isl-wrap>*,.ut-tbtn,.ut-ring-big{transition:none}
   .ut-drawer .ut-sound-toggle[aria-busy="true"]::after{animation:none}
   .ut-play[aria-busy="true"]::before{animation:none;opacity:.8}
 }

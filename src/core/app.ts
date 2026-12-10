@@ -17,7 +17,7 @@ import {
 import { SOUNDS } from './sounds.ts';
 import type { SoundStatus } from './sounds.ts';
 import { ISLAND_CLEARANCE_PX, READER_CSS } from './styles.ts';
-import { FONTS, FONT_IDS, THEMES, THEME_IDS, THEME_VARS } from './themes.ts';
+import { FONTS, FONT_IDS, PANEL_NAMES, PANEL_STYLES, THEMES, THEME_IDS, THEME_VARS } from './themes.ts';
 import type {
   Article, AudioOutApi, DrawerTab, MusicApi, MusicControlAction, MusicControlResult, MusicNowPlaying, MusicState, NarratorApi, NarratorEvents, NeuralVoiceId, ReadingModel, Settings,
   SoundId, VoiceChoice, VoiceSelection, VoiceStatus,
@@ -610,6 +610,14 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     b.addEventListener('click', () => update({ theme: id }));
     return b;
   });
+  // Painel (vidro, 10/12/2026): pílulas como as de fonte, com a amostra de 14 px antes do nome. A troca é
+  // imediata: a classe ut-glass na .ut-root troca os tokens das ilhas e do cartão.
+  const panelBtns = PANEL_STYLES.map((id) => {
+    const b = el(doc, 'button', { type: 'button', class: 'ut-surface', 'aria-pressed': 'false', 'data-id': id },
+      el(doc, 'span', { class: `ut-sample ut-sample-${id}`, 'aria-hidden': 'true' }), PANEL_NAMES[id]);
+    b.addEventListener('click', () => update({ panel: id }));
+    return b;
+  });
   const fontBtns = FONT_IDS.map((id) => {
     const b = el(doc, 'button', { type: 'button', class: 'ut-font', 'aria-pressed': 'false', 'data-id': id }, FONTS[id].name);
     b.style.setProperty('font-family', FONTS[id].stack);
@@ -685,11 +693,14 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     el(doc, 'span', { class: 'ut-track', 'aria-hidden': 'true' }, el(doc, 'span', { class: 'ut-knob' })));
   focusSwitch.addEventListener('click', () => update({ focus: !settings.focus }, true));
 
-  // Uma coluna centralizada, de cima para baixo (prancha P1): tema, fonte, os ranges e o cartão do modo foco.
+  // Uma coluna centralizada, de cima para baixo (prancha P1): tema, painel, fonte, os ranges e o cartão do modo foco.
   const lookPanel = el(doc, 'section', { class: 'ut-panel', id: 'ut-panel-look', role: 'tabpanel', 'aria-labelledby': 'ut-look-title', hidden: true },
     el(doc, 'div', { class: 'ut-group' },
       el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-theme' }, 'Tema'),
       el(doc, 'div', { class: 'ut-themes', role: 'group', 'aria-labelledby': 'ut-sec-theme' }, ...themeBtns)),
+    el(doc, 'div', { class: 'ut-group' },
+      el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-panel' }, 'Painel'),
+      el(doc, 'div', { class: 'ut-surfaces', role: 'group', 'aria-labelledby': 'ut-sec-panel' }, ...panelBtns)),
     el(doc, 'div', { class: 'ut-group' },
       el(doc, 'div', { class: 'ut-sec', id: 'ut-sec-font' }, 'Fonte'),
       el(doc, 'div', { class: 'ut-fonts', role: 'group', 'aria-labelledby': 'ut-sec-font' }, ...fontBtns)),
@@ -1316,8 +1327,11 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     root.style.setProperty('--lh', String(settings.lineHeight));
     root.style.setProperty('--width', `${settings.width}px`);
     root.classList.toggle('ut-focus', settings.focus);
+    root.classList.toggle('ut-glass', settings.panel === 'glass');
+    root.classList.toggle('ut-dark', theme.scheme === 'dark');
 
     for (const b of themeBtns) b.setAttribute('aria-pressed', String(b.dataset.id === settings.theme));
+    for (const b of panelBtns) b.setAttribute('aria-pressed', String(b.dataset.id === settings.panel));
     for (const b of fontBtns) b.setAttribute('aria-pressed', String(b.dataset.id === settings.font));
     focusSwitch.setAttribute('aria-checked', String(settings.focus));
     for (const { r, b } of rateBtns) b.setAttribute('aria-pressed', String(r === settings.rate));

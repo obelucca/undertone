@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import {
   DEFAULT_MUSIC_VOLUME, DEFAULT_SETTINGS, DEFAULT_SOUND_VOLUME, legacySoundVolume, MAX_POSITIONS, MAX_POSITION_URL_CHARS, POSITIONS_KEY, RATES, flushPending, loadPosition, loadSettings,
-  mergeSettings, nearestRate, positionKey, saveDrawer, savePosition, saveSettings, setStorage, type StorageLike,
+  mergeSettings, nearestRate, positionKey, saveDrawer, savePosition, saveSettings, setStorage, SETTINGS_DEBOUNCE_MS, type StorageLike,
 } from './settings.ts';
+import { PANEL_STYLES } from './themes.ts';
 
 type FakeStorage = StorageLike & { data: Record<string, unknown>; writes: Record<string, unknown>[]; removed: string[] };
 
@@ -46,6 +47,7 @@ describe('mergeSettings', () => {
     assert.deepEqual(s, {
       theme: 'sepia', font: 'literata', size: 22, lineHeight: 1.7, width: 720, focus: true, rate: 0.9,
       voice: 'kitten-bella', browserVoiceURI: null, voiceVolume: 100, sound: null, soundVolume: 57, musicVolume: 57, drawer: null,
+      panel: 'solid',
     });
     assert.deepEqual(mergeSettings(null), s);
     assert.deepEqual(mergeSettings('lixo'), s);
@@ -234,6 +236,15 @@ describe('mergeSettings', () => {
     assert.deepEqual(mergeSettings(s), s, 'mesclar de novo não muda nada');
   });
 
+  test('painel: sólido ou vidro; ausente (preferência de antes do vidro) ou lixo ficam sólidos', () => {
+    assert.equal(mergeSettings({ panel: 'glass' }).panel, 'glass');
+    assert.equal(mergeSettings({ panel: 'solid' }).panel, 'solid');
+    assert.equal(mergeSettings({ theme: 'noite', drawer: 'look' }).panel, 'solid', 'quem já usa não vê mudança');
+    for (const v of ['vidro', 'Glass', '', null, 1, true, {}, ['glass']]) assert.equal(mergeSettings({ panel: v }).panel, 'solid', String(v));
+    const s = mergeSettings({ panel: 'glass', theme: 'papel' });
+    assert.deepEqual(mergeSettings(s), s, 'mesclar de novo não muda nada');
+  });
+
   test('não compartilha objeto com os padrões', () => {
     const s = mergeSettings(undefined);
     s.sound = 'chuva';
@@ -297,6 +308,17 @@ describe('gravação com debounce', () => {
   test('loadSettings enxerga a preferência ainda pendente', async () => {
     saveSettings({ ...DEFAULT_SETTINGS, theme: 'cinza' });
     assert.equal((await loadSettings()).theme, 'cinza');
+  });
+
+  test('painel: segue o debounce das outras preferências e volta como foi gravado', async () => {
+    assert.deepEqual([...PANEL_STYLES], ['solid', 'glass']);
+    saveSettings({ ...DEFAULT_SETTINGS, panel: 'glass' });
+    assert.equal((await loadSettings()).panel, 'glass', 'pendente');
+    mock.timers.tick(SETTINGS_DEBOUNCE_MS);
+    await Promise.resolve();
+    assert.equal(st.writes.length, 1);
+    assert.equal((st.data.settings as { panel: string }).panel, 'glass');
+    assert.equal((await loadSettings()).panel, 'glass', 'gravado');
   });
 
   test('preferência velha com voiceURI: a gravação seguinte já sai no formato novo, sem a chave velha', async () => {

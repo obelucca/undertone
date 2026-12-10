@@ -1,8 +1,8 @@
 // Preferências e posição de leitura em chrome.storage.local.
 // O storage se lê na chamada (nunca no import); os testes trocam por um falso com setStorage().
 import { SOUNDS, soundVolumeForGain } from './sounds.ts';
-import { FONT_IDS, THEME_IDS } from './themes.ts';
-import type { DrawerTab, FontId, Settings, SoundId, ThemeId, VoiceChoice } from './types.ts';
+import { FONT_IDS, PANEL_STYLES, THEME_IDS } from './themes.ts';
+import type { DrawerTab, FontId, PanelStyle, Settings, SoundId, ThemeId, VoiceChoice } from './types.ts';
 
 export const RATES: readonly number[] = [0.7, 0.8, 0.9, 1, 1.2];
 
@@ -53,6 +53,7 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   soundVolume: DEFAULT_SOUND_VOLUME,
   musicVolume: DEFAULT_MUSIC_VOLUME,
   drawer: null,
+  panel: 'solid',
 }) as Settings;
 
 /** A velocidade de RATES mais próxima (empate: a menor). Valor não finito → padrão. */
@@ -124,6 +125,9 @@ function mergeSound(s: Record<string, unknown>): { sound: SoundId | null; soundV
  * do som ambiente; não herda o `soundVolume` salvo, que é de outro controle.
  *
  * Gaveta: `drawer` é 'look', 'sound' ou null (fechada); qualquer outra coisa, ou nada salvo, é fechada.
+ *
+ * Painel: `panel` é 'solid' ou 'glass'; qualquer outra coisa, ou nada salvo (preferência de antes do vidro),
+ * é 'solid': quem já usa não vê mudança.
  */
 export function mergeSettings(saved: unknown): Settings {
   const d = DEFAULT_SETTINGS;
@@ -142,6 +146,7 @@ export function mergeSettings(saved: unknown): Settings {
     ...mergeSound(s),
     musicVolume: Math.round(num(s.musicVolume, d.musicVolume, 0, 100)),
     drawer: DRAWER_TABS.includes(s.drawer as DrawerTab) ? (s.drawer as DrawerTab) : d.drawer,
+    panel: PANEL_STYLES.includes(s.panel as PanelStyle) ? (s.panel as PanelStyle) : d.panel,
   };
 }
 

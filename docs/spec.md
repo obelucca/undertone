@@ -420,7 +420,8 @@ entrelinha 1,7, largura 720 px, foco ligado, velocidade 0,9, voz `kitten-bella` 
 (`voiceVolume`), **sem som** (`sound: null`), **som ambiente 57** (`soundVolume`), **gaveta fechada**
 (`drawer: null`; aberta, a aba: `'look'` ou `'sound'`; qualquer outro valor lê como fechada) e, desde a M1,
 **música 57** (`musicVolume`, o mesmo padrão e a mesma curva do som ambiente; preferência de antes ganha o
-padrão, sem herdar o `soundVolume`). `loadSettings()` mescla o
+padrão, sem herdar o `soundVolume`) e, desde o vidro (10/12/2026), **painel sólido** (`panel: 'solid'`; o
+outro valor é `'glass'`, e qualquer outro, ou nada salvo, lê como sólido: quem já usa não vê mudança). `loadSettings()` mescla o
 salvo com os padrões (campo novo não quebra preferência velha; número fora da faixa entra nela, os volumes
 inteiros de 0 a 100); `saveSettings(s)` com debounce de 300 ms.
 
@@ -485,7 +486,45 @@ leitura). Os ajustes abrem pelo "Aa" e pelo som da ilha da direita. A prancha P1
   dentro #1E1F24, acento #8FA8E0 com texto #14181F sobre ele, e o escolhido do cartão de ajustes #2E3B5E com
   texto #FFFFFF (`--isl-on`, `--isl-on-text`; saíram na M2 e voltaram com a P1); sombra `0 10px 30px
   rgba(0,0,0,.55)` + anel 1 px #2A2B30. Os tokens moram na `.ut-root` (são constantes): valem nas ilhas, no
-  cartão de ajustes. Todos os pares de texto ≥ 4,5:1 (testado).
+  cartão de ajustes. Todos os pares de texto ≥ 4,5:1 (testado). Onde o preto é cor de FRENTE ou precisa
+  continuar sólido, há tokens próprios, iguais nos dois painéis: `--isl-ink` #0A0A0C (texto do "Aa" aceso e da
+  aba selecionada, bolinha do interruptor, marcas de parágrafo na barra), `--isl-pale` #E4E4E7 (fundo do "Aa"
+  aceso e da aba selecionada) e `--isl-menu` #1E1F24 (fundo das opções do select da voz, a lista nativa).
+- **Painel de vidro** (preferência `panel`, prancha do Claude Design aprovada em 10/12/2026): a classe
+  `ut-glass` na `.ut-root` troca os tokens (`GLASS_VARS`), e a troca é imediata no clique. **Escuro em todos os
+  temas**, com o que está atrás borrado por `backdrop-filter` (`--isl-filter`, `none` no sólido):
+
+  | token | vidro, temas claros (papel, sépia, cinza) | vidro, noite (classe `ut-dark` junto) |
+  |---|---|---|
+  | `--isl-bg` (fundo das superfícies) | `rgba(18,18,22,.38)` | `rgba(18,18,22,.28)` |
+  | `--isl-filter` | `blur(28px) saturate(170%) brightness(.42)` | `blur(28px) saturate(170%) brightness(.95)` |
+  | `--isl-raised` | `rgba(255,255,255,.12)` | igual |
+  | `--isl-line` | `rgba(255,255,255,.22)` | igual |
+  | `--isl-text` | #FFFFFF | igual |
+  | `--isl-muted` | #D6D6DC | igual |
+  | `--isl-on` | `rgba(46,59,94,.72)` (com o anel 1 px #8FA8E0 de sempre) | igual |
+  | `--isl-accent-text` | #B4C6EE (a palavra do salto; no sólido, #8FA8E0) | igual |
+  | `--isl-shadow`, `--isl-card-shadow` | `0 12px 32px rgba(0,0,0,.22)` + anel 1 px `rgba(255,255,255,.20)` + `inset 0 1px 0 rgba(255,255,255,.16)` | igual |
+
+  O acento #8FA8E0, o texto sobre ele e a aba selecionada (#E4E4E7 com texto #0A0A0C) não mudam. O `brightness`
+  escurece o que está atrás para o texto branco seguir legível com pouca opacidade. A prancha tem
+  `brightness(.6)` nos temas claros; ficou **.42**, o maior que deixa o secundário a 4,5:1 nos cartões de dentro
+  no pior caso (o vidro sobre o fundo liso do Papel; com .6, 3,1:1 ali e 4,1:1 no fundo do cartão). A conta está
+  em `themes.test.ts`: saturate e brightness em sRGB sobre o `--bg` de cada tema, a tinta por cima, e o
+  `--isl-raised`, o hover e o escolhido por cima dela. Pelo mesmo motivo a palavra da confirmação do salto, texto
+  de 13 px, usa `--isl-accent-text` (o #8FA8E0 puro dá 3,9:1 no vidro do Papel). Exceção registrada: o acento
+  como não-texto nos cartões de dentro dos temas claros (bolinha dos volumes na aba Som, Modo foco ligado) fica
+  em ~2,8:1, abaixo dos 3:1 do sólido. Medida no navegador pendente.
+  - Vale para as três ilhas, a da música, os painéis que sobem delas (`.ut-pop`), a confirmação do salto
+    (`.ut-jump`) e o cartão de ajustes. O **popup continua sólido** (não tem `.ut-root`).
+  - **Sem `backdrop-filter` aninhado**: um elemento com o filtro vira "backdrop root" dos filhos, e um filho com
+    vidro só enxergaria o pai. As superfícies nunca ficam uma dentro da outra (testado): os painéis e a
+    confirmação do salto são irmãos da ilha na `.ut-isl-wrap`, e o cartão mora fora da `.ut-dock`. Opacidade
+    < 1 num ancestral também corta o que o vidro enxerga: o esmaecer do compacto vai nos filhos da
+    `.ut-isl-wrap`, e não nela.
+  - Durante o salto, a ilha da esquerda fica sem fundo, sombra e filtro (só a confirmação pinta: as duas
+    tintas se somariam). O hover dela é o `--isl-raised` em camada sobre o `--isl-bg`, não no lugar dele.
+  - Com `prefers-reduced-transparency: reduce`, o vidro volta ao sólido (os tokens do sólido por cima).
 - **Esquerda** (56 px, raio 28): anel de progresso (SVG 36 px, traço 3) + "¶ X de N" (12 px, 600) e
   "Y min" (11 px, secundário); no título, "Título"; no fim, "Fim". É um **botão** ("Progresso: …") que
   abre, para cima, o painel com o status completo ("Parágrafo X de N · Y min restantes") e a **barra de
@@ -578,13 +617,18 @@ destaque #8FA8E0, escolhido #2E3B5E com anel 1 px #8FA8E0 por dentro e texto bra
 - Cada aba controla um `section[role=tabpanel]`, **uma coluna** de seções com 18 px entre elas. Rótulos de
   seção (TEMA, FONTE, SOM DE FUNDO, VOZ, MÚSICA): 11 px, `letter-spacing .08em`, caixa alta por CSS, #A0A0A8,
   centralizados. **Cartão de dentro** (`.ut-card`): #1E1F24, raio 20, padding 12/16.
-- **Aparência**, de cima para baixo: TEMA em grade de 4 (gap 6); FONTE em 3 pílulas de 40 px (raio 20,
+- **Aparência**, de cima para baixo: TEMA em grade de 4 (gap 6); PAINEL (vidro, 10/12/2026) em 2 pílulas
+  lado a lado, "Sólido" e "Vidro", no estilo das de fonte (40 px, raio 20, 14 px, `--isl-raised`; a escolhida
+  com o fundo `--isl-on` e o anel 1 px do acento), cada uma com uma amostra de 14 px (raio 4, `aria-hidden`)
+  antes do nome: sólido #0A0A0C com anel branco a 35%; vidro branco a 28% com anel branco a 55% e um brilho no
+  topo. `button[aria-pressed]` num `role=group` com `aria-labelledby` no rótulo, na ordem de Tab como as de
+  fonte (as setas nelas não andam a palavra); FONTE em 3 pílulas de 40 px (raio 20,
   #1E1F24, 14 px na própria família: Literata, Atkinson, Georgia); os ranges Tamanho do texto (16–34 px),
   Entrelinha (1,4–2,1) e Largura da coluna (520–960 px), 12 px entre eles; e o cartão **Modo foco** (#1E1F24,
   raio 20, padding 10/12/10/16; o `role="switch"` é o cartão inteiro): à esquerda o título (13/600) e a dica
   "Apaga os parágrafos fora da leitura" (11 px, #A0A0A8, que é também o `aria-describedby`), à direita o
   interruptor de 44×26 (desligado #A0A0A8, ligado #8FA8E0, bolinha de 20 px #0A0A0C).
-- **Escolhido** (fonte, som que toca): fundo #2E3B5E, texto #FFFFFF e anel 1 px #8FA8E0 por dentro; hover
+- **Escolhido** (fonte, painel, som que toca): fundo #2E3B5E, texto #FFFFFF e anel 1 px #8FA8E0 por dentro; hover
   #2A2B30. O tema tem desenho próprio (abaixo).
 - **Ranges** (F9, os que o Cleber aprovou, agora no vocabulário escuro; todos os do cartão: Tamanho do texto,
   Entrelinha, Largura da coluna, Volume da voz, Som ambiente, Volume da música), desenhados por nós, sem o
@@ -745,8 +789,9 @@ abaixa de novo (mexer no volume da voz tocando reaplica). Pausar a voz **não** 
 
 ### Temas (variáveis CSS na raiz `.ut-root`)
 
-O cartão de ajustes e as ilhas não usam estas variáveis: são pretos em qualquer tema (`ISLAND_VARS`). A
-`--surface`, fundo da gaveta da M2, saiu com ela (P1).
+O cartão de ajustes e as ilhas não usam estas variáveis: são pretos em qualquer tema (`ISLAND_VARS`), ou o
+vidro escuro (`GLASS_VARS`, ver "Painel de vidro"), que só olha o tema para saber se é o noite (`scheme` dark,
+classe `ut-dark`: menos tinta e quase sem escurecer). A `--surface`, fundo da gaveta da M2, saiu com ela (P1).
 
 | var | papel | sepia | cinza | noite |
 |---|---|---|---|---|

@@ -16,7 +16,7 @@ import {
 import { Narrator } from './narrator.ts';
 import { VoiceNarrator, fallbackNotice } from './voice-narrator.ts';
 import { LINE_HEIGHT_RANGE, SIZE_RANGE, WIDTH_RANGE, flushPending, setStorage, type StorageLike } from './settings.ts';
-import { ISLAND_CLEARANCE_PX, ISLAND_VARS, MUSIC_ISLAND_SIDE_MIN_PX, MUSIC_ROW_PX, READER_CSS } from './styles.ts';
+import { GLASS_DARK_VARS, GLASS_VARS, ISLAND_CLEARANCE_PX, ISLAND_VARS, MUSIC_ISLAND_SIDE_MIN_PX, MUSIC_ROW_PX, READER_CSS } from './styles.ts';
 import { THEMES, THEME_IDS } from './themes.ts';
 import type {
   Article, AudioOutApi, Block, BlockKind, MusicApi, MusicControlAction, MusicControlResult, MusicNowPlaying, MusicPausePath, MusicState,
@@ -1330,13 +1330,14 @@ describe('gaveta de ajustes no linkedom', () => {
     assert.equal(lookBtn.classList.contains('ut-tab-open'), false, 'na Som, o "Aa" se apaga');
     assert.ok(q('.ut-soundbtn').classList.contains('ut-tab-open'));
 
-    // Aparência, uma coluna (P1): tema, fonte, os ranges e o cartão do Modo foco.
+    // Aparência, uma coluna (P1): tema, painel (vidro), fonte, os ranges e o cartão do Modo foco.
     const look = [...q('#ut-panel-look').children] as HTMLElement[];
-    assert.deepEqual(look.map((c) => c.className), ['ut-group', 'ut-group', 'ut-ranges', 'ut-switch']);
+    assert.deepEqual(look.map((c) => c.className), ['ut-group', 'ut-group', 'ut-group', 'ut-ranges', 'ut-switch']);
     assert.ok(look[0].querySelector('.ut-themes'));
-    assert.ok(look[1].querySelector('.ut-fonts'));
-    assert.equal(look[2].querySelectorAll('input[type=range]').length, 3);
-    assert.equal(look[3].getAttribute('role'), 'switch');
+    assert.ok(look[1].querySelector('.ut-surfaces'));
+    assert.ok(look[2].querySelector('.ut-fonts'));
+    assert.equal(look[3].querySelectorAll('input[type=range]').length, 3);
+    assert.equal(look[4].getAttribute('role'), 'switch');
     // Limites dos ranges são os do settings.ts; a dica do foco aparece (P1) e é a descrição do switch.
     const inputs = [...root.querySelectorAll('#ut-panel-look input[type=range]')] as HTMLInputElement[];
     assert.deepEqual(inputs.map((i) => [Number(i.getAttribute('min')), Number(i.getAttribute('max')), Number(i.getAttribute('step'))]),
@@ -1657,7 +1658,7 @@ describe('gaveta de ajustes no linkedom', () => {
     try {
       const { root, q, done } = await mountTab();
       mouseClick(q('.ut-lookbtn'));
-      for (const sel of ['.ut-theme', '.ut-font', '[role=switch]', '.ut-drawer-close', '#ut-panel-look input[type=range]']) {
+      for (const sel of ['.ut-theme', '.ut-surface', '.ut-font', '[role=switch]', '.ut-drawer-close', '#ut-panel-look input[type=range]']) {
         assert.equal(keydown('ArrowRight', { target: q(sel) }).defaultPrevented, false, `seta em ${sel}`);
         assert.equal(keydown(' ', { target: q(sel) }).defaultPrevented, false, `Espaço em ${sel}`);
       }
@@ -1904,6 +1905,63 @@ describe('gaveta de ajustes no linkedom', () => {
     assert.equal(ours(), before, 'e saiu no destroy');
     host.remove();
   });
+
+  test('painel (vidro): seção PAINEL entre TEMA e FONTE, "Sólido" e "Vidro" com a amostra; sólido por padrão', async () => {
+    const { root, q, done } = await mountTab();
+    const groups = [...q('#ut-panel-look').querySelectorAll('.ut-sec')].map((x) => x.textContent);
+    assert.deepEqual(groups, ['Tema', 'Painel', 'Fonte']);
+    const group = q('.ut-surfaces');
+    assert.equal(group.getAttribute('role'), 'group');
+    assert.equal(group.getAttribute('aria-labelledby'), 'ut-sec-panel');
+    assert.equal(q('#ut-sec-panel').textContent, 'Painel');
+    const btns = [...group.querySelectorAll('button')] as HTMLElement[];
+    assert.equal(btns.length, 2);
+    assert.deepEqual(btns.map((b) => b.textContent), ['Sólido', 'Vidro'], 'o nome é o nome acessível');
+    assert.deepEqual(btns.map((b) => b.getAttribute('type')), ['button', 'button']);
+    assert.deepEqual(btns.map((b) => b.getAttribute('aria-pressed')), ['true', 'false']);
+    assert.deepEqual(btns.map((b) => b.firstElementChild?.className), ['ut-sample ut-sample-solid', 'ut-sample ut-sample-glass']);
+    for (const b of btns) assert.equal(b.firstElementChild?.getAttribute('aria-hidden'), 'true');
+    assert.equal(root.classList.contains('ut-glass'), false, 'quem já usa não vê mudança');
+    done();
+  });
+
+  test('painel: o clique troca na hora (ut-glass na raiz) e grava com as outras preferências', async () => {
+    const { root, q, done } = await mountTab();
+    const [solid, glass] = [...q('.ut-surfaces').querySelectorAll('button')] as HTMLElement[];
+    click(glass);
+    assert.ok(root.classList.contains('ut-glass'), 'imediato, sem esperar a gravação');
+    assert.deepEqual([solid, glass].map((b) => b.getAttribute('aria-pressed')), ['false', 'true']);
+    await flushPending();
+    assert.equal((saved.get('settings') as { panel: string }).panel, 'glass');
+    click(solid);
+    assert.equal(root.classList.contains('ut-glass'), false);
+    assert.deepEqual([solid, glass].map((b) => b.getAttribute('aria-pressed')), ['true', 'false']);
+    await flushPending();
+    assert.equal((saved.get('settings') as { panel: string }).panel, 'solid');
+    done();
+    saved.delete('settings');
+  });
+
+  test('painel: o vidro salvo volta ao abrir; ut-dark acompanha o tema escuro (o vidro do noite é mais leve)', async () => {
+    const { root, q, done } = await mountTab({ settings: { panel: 'glass', theme: 'noite' } });
+    assert.ok(root.classList.contains('ut-glass'));
+    assert.ok(root.classList.contains('ut-dark'));
+    click(q('.ut-theme[data-id=papel]'));
+    assert.equal(root.classList.contains('ut-dark'), false);
+    assert.ok(root.classList.contains('ut-glass'), 'o painel não depende do tema');
+    done();
+    await flushPending();
+    saved.delete('settings');
+  });
+
+  test('vidro sem backdrop aninhado: nenhuma superfície com o filtro fica dentro de outra', async () => {
+    const { root, done } = await mountTab();
+    const SURFACES = '.ut-island,.ut-pop,.ut-jump,.ut-drawer';
+    const all = [...root.querySelectorAll(SURFACES)];
+    assert.ok(all.length >= 7, `três ilhas, dois painéis, o salto e o cartão: ${all.length}`);
+    for (const el of all) assert.equal(el.querySelector(SURFACES), null, el.className);
+    done();
+  });
 });
 
 describe('CSS do cartão de ajustes (prancha P1)', () => {
@@ -1940,7 +1998,7 @@ describe('CSS do cartão de ajustes (prancha P1)', () => {
   test('cartão: 360 px, solto 16 px da direita e do cabeçalho, raio 28, preto, sombra da prancha, centralizado', () => {
     const d = rule('.ut-drawer');
     has(d, ['position:absolute', 'top:16px', 'right:16px', 'width:360px', 'border-radius:28px', 'background:var(--isl-bg)',
-      'color:var(--isl-text)', 'box-shadow:0 14px 40px rgba(0,0,0,.55),0 0 0 1px var(--isl-line)', 'padding:16px 20px 20px',
+      'color:var(--isl-text)', 'box-shadow:var(--isl-card-shadow)', 'padding:16px 20px 20px',
       'text-align:center', 'color-scheme:dark']);
     assert.equal(Number(/width:(\d+)px/.exec(d)?.[1]), DRAWER_WIDTH_PX);
     // top 16 dentro da .ut-body, que começa embaixo do cabeçalho de 56: os 72 da prancha
@@ -1986,9 +2044,9 @@ describe('CSS do cartão de ajustes (prancha P1)', () => {
       'border-radius:20px', 'background:var(--isl-raised)']);
     has(rule('.ut-drawer .ut-tab'), ['height:32px', 'border-radius:16px', 'font-size:13px', 'color:var(--isl-text)']);
     has(rule('.ut-drawer .ut-tab[aria-selected="true"],.ut-drawer .ut-tab[aria-selected="true"]:hover'),
-      ['background:var(--isl-text)', 'color:var(--isl-bg)', 'font-weight:600']);
-    assert.equal(ISLAND_VARS['--isl-text'], '#E4E4E7');
-    assert.equal(ISLAND_VARS['--isl-bg'], '#0A0A0C');
+      ['background:var(--isl-pale)', 'color:var(--isl-ink)', 'font-weight:600']);
+    assert.equal(ISLAND_VARS['--isl-pale'], '#E4E4E7');
+    assert.equal(ISLAND_VARS['--isl-ink'], '#0A0A0C');
   });
 
   test('× no cartão: redondo de 32 px na linha do segmentado (à direita dele), no vocabulário das ilhas; cabeçalho sem pílulas', () => {
@@ -2014,8 +2072,8 @@ describe('CSS do cartão de ajustes (prancha P1)', () => {
     assert.match(rule('.ut-drawer .ut-panel'), /gap:18px/);
   });
 
-  test('escolhido (fonte, som que toca): fundo #2E3B5E, texto branco e anel 1 px do acento por dentro', () => {
-    has(rule('.ut-drawer .ut-font[aria-pressed="true"],.ut-drawer .ut-sound-toggle[aria-pressed="true"]'),
+  test('escolhido (fonte, painel, som que toca): fundo #2E3B5E, texto branco e anel 1 px do acento por dentro', () => {
+    has(rule('.ut-drawer .ut-font[aria-pressed="true"],.ut-drawer .ut-surface[aria-pressed="true"],.ut-drawer .ut-sound-toggle[aria-pressed="true"]'),
       ['background:var(--isl-on)', 'color:var(--isl-on-text)', 'box-shadow:inset 0 0 0 1px var(--isl-accent)']);
   });
 
@@ -2044,8 +2102,8 @@ describe('CSS do cartão de ajustes (prancha P1)', () => {
 
   test('"Aa" aceso com a Aparência aberta e o som com a Som (classe, não aria-expanded)', () => {
     const on = rule('.ut-lookbtn.ut-tab-open,.ut-lookbtn.ut-tab-open:hover');
-    assert.match(on, /background:var\(--isl-text\)/);
-    assert.match(on, /color:var\(--isl-bg\)/);
+    assert.match(on, /background:var\(--isl-pale\)/);
+    assert.match(on, /color:var\(--isl-ink\)/);
     assert.match(rule('.ut-soundbtn.ut-tab-open'), /box-shadow:inset 0 0 0 1px var\(--isl-accent\)/);
     assert.doesNotMatch(css, /\.ut-(look|sound)btn\[aria-expanded/, 'aria-expanded é "cartão aberto" nos dois: não diz qual acende');
     assert.doesNotMatch(READER_CSS, /\.ut-hbtn/);
@@ -2079,7 +2137,7 @@ describe('CSS do cartão de ajustes (prancha P1)', () => {
 
   test('prefers-reduced-motion: as ilhas não têm transição de posição (o deslize do cartão é do app, e ele também não roda)', () => {
     const reduced = /@media \(prefers-reduced-motion:reduce\)\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
-    assert.match(reduced, /\.ut-isl-wrap,\.ut-tbtn,\.ut-ring-big\{transition:none\}/);
+    assert.match(reduced, /\.ut-isl-wrap,\.ut-isl-wrap>\*,\.ut-tbtn,\.ut-ring-big\{transition:none\}/, 'o esmaecer do compacto mora nos filhos (vidro)');
     assert.doesNotMatch(rule('.ut-dock'), /transition/, 'o cartão não empurra mais as ilhas');
   });
 });
@@ -2146,7 +2204,7 @@ describe('contraste das ilhas (pretas em qualquer tema)', () => {
       ['texto sobre o acento (play, velocidade escolhida)', v['--isl-on-accent'], v['--isl-accent']],
       ['texto/botão da ilha', v['--isl-text'], v['--isl-raised']],
       ['secundário/botão da ilha', v['--isl-muted'], v['--isl-raised']],
-      ['"Aa" aceso', v['--isl-bg'], v['--isl-text']],
+      ['"Aa" aceso', v['--isl-ink'], v['--isl-pale']],
     ];
     for (const [name, fg, bg] of pairs) {
       const c = contrast(channels(fg), channels(bg));
@@ -2156,10 +2214,10 @@ describe('contraste das ilhas (pretas em qualquer tema)', () => {
 
   test('aba selecionada do segmentado: #0A0A0C sobre #E4E4E7, ≥ 4,5:1 (o cartão é preto em qualquer tema)', () => {
     const rule = /\.ut-tab\[aria-selected="true"\]:hover\{([^}]*)\}/.exec(READER_CSS)?.[1] ?? '';
-    assert.match(rule, /background:var\(--isl-text\)/);
-    assert.match(rule, /color:var\(--isl-bg\)/);
+    assert.match(rule, /background:var\(--isl-pale\)/);
+    assert.match(rule, /color:var\(--isl-ink\)/);
     assert.match(/\.ut-drawer \.ut-tab\{([^}]*)\}/.exec(READER_CSS)?.[1] ?? '', /color:var\(--isl-text\)/);
-    assert.ok(contrast(channels(v['--isl-bg']), channels(v['--isl-text'])) >= 4.5);
+    assert.ok(contrast(channels(v['--isl-ink']), channels(v['--isl-pale'])) >= 4.5);
     assert.ok(contrast(channels(v['--isl-text']), channels(v['--isl-raised'])) >= 4.5, 'a não selecionada, sobre o segmentado');
   });
 
@@ -2194,6 +2252,87 @@ describe('contraste das ilhas (pretas em qualquer tema)', () => {
   test('cartão de ajustes: botões de fonte com o texto centralizado', () => {
     const rule = /\.ut-drawer \.ut-font\{([^}]*)\}/.exec(READER_CSS)?.[1] ?? '';
     assert.match(rule, /text-align:center/);
+  });
+});
+
+// ---------------------------------------------------------------- painel de vidro (10/12/2026)
+
+describe('painel de vidro (CSS)', () => {
+  const css = READER_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
+  const rule = (sel: string): string => rules.find((r) => r.sel === sel)?.body ?? '';
+  const vars = (body: string, v: Record<string, string>) => {
+    for (const [k, val] of Object.entries(v)) assert.ok(body.includes(`${k}:${val};`), `${k}:${val}`);
+  };
+
+  test('os tokens do vidro são os da prancha; o noite só muda o fundo e o filtro', () => {
+    assert.deepEqual(GLASS_VARS, {
+      '--isl-bg': 'rgba(18,18,22,.38)',
+      '--isl-filter': 'blur(28px) saturate(170%) brightness(.42)',
+      '--isl-raised': 'rgba(255,255,255,.12)',
+      '--isl-line': 'rgba(255,255,255,.22)',
+      '--isl-text': '#FFFFFF',
+      '--isl-muted': '#D6D6DC',
+      '--isl-on': 'rgba(46,59,94,.72)',
+      '--isl-accent-text': '#B4C6EE',
+      '--isl-shadow': '0 12px 32px rgba(0,0,0,.22),0 0 0 1px rgba(255,255,255,.20),inset 0 1px 0 rgba(255,255,255,.16)',
+      '--isl-card-shadow': '0 12px 32px rgba(0,0,0,.22),0 0 0 1px rgba(255,255,255,.20),inset 0 1px 0 rgba(255,255,255,.16)',
+    });
+    assert.deepEqual(GLASS_DARK_VARS, {
+      '--isl-bg': 'rgba(18,18,22,.28)',
+      '--isl-filter': 'blur(28px) saturate(170%) brightness(.95)',
+    });
+    assert.equal(ISLAND_VARS['--isl-filter'], 'none', 'o sólido não filtra nada');
+  });
+
+  test('não mudam no vidro: o acento, o texto sobre ele, a aba selecionada e o "Aa" aceso (--isl-pale, --isl-ink)', () => {
+    for (const k of ['--isl-accent', '--isl-on-accent', '--isl-on-text', '--isl-pale', '--isl-ink', '--isl-menu']) {
+      assert.equal(k in GLASS_VARS, false, k);
+      assert.equal(k in GLASS_DARK_VARS, false, k);
+    }
+    assert.equal(ISLAND_VARS['--isl-accent'], '#8FA8E0');
+  });
+
+  test('a classe na raiz troca os tokens; ut-dark por cima; prefers-reduced-transparency volta ao sólido', () => {
+    vars(rule('.ut-root.ut-glass'), GLASS_VARS);
+    vars(rule('.ut-root.ut-glass.ut-dark'), GLASS_DARK_VARS);
+    const reduced = /@media \(prefers-reduced-transparency:reduce\)\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+    const back = /\.ut-root\.ut-glass,\.ut-root\.ut-glass\.ut-dark\{([^}]*)\}/.exec(reduced)?.[1] ?? '';
+    vars(back, ISLAND_VARS);
+  });
+
+  test('as superfícies levam o filtro do painel; o --isl-bg nunca é cor de frente', () => {
+    assert.match(rule('.ut-island,.ut-pop,.ut-jump,.ut-drawer'), /backdrop-filter:var\(--isl-filter\)/);
+    for (const sel of ['.ut-island', '.ut-jump', '.ut-pop', '.ut-drawer']) assert.match(rule(sel), /background:var\(--isl-bg\)/, sel);
+    assert.doesNotMatch(css, /[;{]color:var\(--isl-bg\)/, 'texto em --isl-bg sumiria no vidro');
+    assert.match(rule('.ut-mark'), /background:var\(--isl-ink\)/, 'as marcas de parágrafo ficam sólidas');
+    assert.match(rule('.ut-drawer .ut-knob'), /background:var\(--isl-ink\)/, 'a bolinha do interruptor também');
+    assert.match(rule('.ut-drawer .ut-select option'), /background:var\(--isl-menu\)/, 'a lista nativa do select, sólida');
+  });
+
+  test('hover da ilha da esquerda em camada sobre o fundo; no salto, só a confirmação pinta', () => {
+    assert.match(rule('.ut-isl-progress:hover,.ut-isl-progress[aria-expanded="true"]'),
+      /background:linear-gradient\(var\(--isl-raised\),var\(--isl-raised\)\) var\(--isl-bg\)/);
+    const jumping = rule('.ut-isl-wrap-left.ut-jumping .ut-isl-progress');
+    for (const part of ['background:transparent', 'box-shadow:none', 'backdrop-filter:none']) assert.ok(jumping.includes(part), part);
+  });
+
+  test('compacto: a opacidade vai nos filhos da .ut-isl-wrap (opacidade no ancestral corta o vidro no esmaecer)', () => {
+    const wraps = rule('.ut-root.ut-compact .ut-isl-wrap-left,.ut-root.ut-compact .ut-isl-wrap-right,.ut-root.ut-compact .ut-isl-wrap-music');
+    assert.match(wraps, /transform:scale\(\.92\)/);
+    assert.doesNotMatch(wraps, /opacity/);
+    assert.match(rule('.ut-root.ut-compact .ut-isl-wrap-left>*,.ut-root.ut-compact .ut-isl-wrap-right>*,.ut-root.ut-compact .ut-isl-wrap-music>*'), /opacity:0/);
+    assert.doesNotMatch(rule('.ut-isl-wrap'), /opacity/);
+    assert.match(rule('.ut-isl-wrap>*'), /transition:opacity \.2s ease/);
+  });
+
+  test('seletor: 2 pílulas de 40 px (raio 20, 14 px) como as de fonte; amostras de 14 px', () => {
+    assert.match(rule('.ut-drawer .ut-surfaces'), /grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:6px/);
+    const pill = rule('.ut-drawer .ut-surface');
+    for (const part of ['height:40px', 'border-radius:20px', 'background:var(--isl-raised)', 'font-size:14px']) assert.ok(pill.includes(part), part);
+    assert.match(rule('.ut-drawer .ut-sample'), /width:14px;height:14px/);
+    assert.match(rule('.ut-drawer .ut-sample-solid'), /background:#0A0A0C;box-shadow:inset 0 0 0 1px rgba\(255,255,255,\.35\)/);
+    assert.match(rule('.ut-drawer .ut-sample-glass'), /rgba\(255,255,255,\.28\);box-shadow:inset 0 0 0 1px rgba\(255,255,255,\.55\)/);
   });
 });
 

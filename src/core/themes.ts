@@ -1,6 +1,6 @@
 // Temas e fontes de leitura. Os valores são os da tabela "Temas" da spec (fonte de verdade).
 // As variáveis vão para a `.ut-root` por style.setProperty: o tema troca só nela.
-import type { FontId, ThemeId } from './types.ts';
+import type { FontId, PanelStyle, ThemeId } from './types.ts';
 
 export type ThemeVar =
   | '--bg'
@@ -82,6 +82,13 @@ export const FONTS: Record<FontId, { name: string; stack: string }> = {
   atkinson: { name: 'Atkinson', stack: "'Undertone Atkinson', system-ui, sans-serif" },
   georgia: { name: 'Georgia', stack: "Georgia, 'Times New Roman', serif" },
 };
+
+/**
+ * Painel das ilhas e do cartão de ajustes (vidro, 10/12/2026), na ordem do seletor. Os tokens de cada um estão em
+ * styles.ts (ISLAND_VARS e GLASS_VARS); o vidro não depende do tema, só fica mais leve no noite.
+ */
+export const PANEL_STYLES: readonly PanelStyle[] = ['solid', 'glass'];
+export const PANEL_NAMES: Record<PanelStyle, string> = { solid: 'Sólido', glass: 'Vidro' };
 
 /** Fonte da interface (spec: sem baixar Inter). */
 export const UI_FONT = "Inter, system-ui, 'Segoe UI', sans-serif";
