@@ -19,19 +19,23 @@ Portuguese (Brazil); the articles it reads are in English.
 - **Karaoke highlighting.** The spoken word is marked as it is read. Focus mode enlarges the current paragraph
   and dims the others; the text scrolls along. Double-click any word to jump there. Five speeds, 0.7× to 1.2×.
 - **Themes and type.** Paper, Sepia, Gray and Night; Literata, Atkinson Hyperlegible or Georgia; text size, line
-  height and column width.
+  height and column width. The controls can be solid or frosted glass.
+- **PDFs.** On a tab showing a PDF (from a website or from your computer), "Ler este PDF" opens it in Undertone's
+  own viewer (Mozilla PDF.js): the pages look as in the original, with the spoken word highlighted on them.
+  Running headers, footers and page numbers are skipped; scanned or password-protected PDFs are not supported.
 - **Ambient sound.** Rain, fireplace, waves, wind, creek or forest: real field recordings (CC0), one at a time,
   lowered a little while the voice speaks.
 - **Music from a tab.** Works with music playing in a Chrome tab (e.g., Spotify Web, YouTube Music): click the
   Undertone icon on that tab and choose "Usar esta aba como música". The tab's sound plays through the reader,
   lowered under the voice, and pauses with the reading (or is muted, if you do not let Undertone pause it on that
   site).
-- **Remembers where you stopped** in each article.
+- **Remembers where you stopped** in each article and PDF.
 
 ## Privacy
 
-Everything happens on your computer. Undertone has no server, no analytics, no account and makes no network
-requests of its own; the voices, sounds and fonts ship inside the extension. Articles, preferences and reading
+Everything happens on your computer. Undertone has no server, no analytics and no account; the voices, sounds and
+fonts ship inside the extension, and its own pages make no network requests. The one exception: to read a PDF
+from a website, a script in that PDF's tab downloads the same file again from the same site. Articles, preferences and reading
 positions are kept in Chrome's extension storage on your device. Details in [PRIVACY.md](PRIVACY.md).
 
 ## Install
@@ -89,11 +93,13 @@ ambiente por baixo, mais baixo que a voz. A interface é em português.
 
 - **Recursos:** leitura limpa do artigo numa aba própria; vozes neurais que rodam no próprio computador (Bella e
   Kristin) ou as vozes do navegador; marcação da palavra (karaokê) e modo foco; temas Papel, Sépia, Cinza e
-  Noite; sons de chuva, lareira, ondas, vento, riacho e floresta; e a música de outra aba do Chrome (por exemplo,
+  Noite, com controles sólidos ou de vidro; leitura de PDFs nas próprias páginas, com a palavra marcada nelas;
+  sons de chuva, lareira, ondas, vento, riacho e floresta; e a música de outra aba do Chrome (por exemplo,
   Spotify Web ou YouTube Music), que abaixa sob a voz e pausa junto com a leitura.
-- **Privacidade:** tudo fica no computador. Sem servidor, sem telemetria, sem conta e sem rede própria. Detalhes
-  em [PRIVACY.md](PRIVACY.md).
-- **Instalar:** pela Chrome Web Store (link em breve) ou pelo código: `npm ci`, `npm run models`, `npm run build`
+- **Privacidade:** tudo fica no computador. Sem servidor, sem telemetria e sem conta. As páginas da extensão não
+  acessam a rede; para ler um PDF de um site, um script na aba do PDF baixa de novo o mesmo arquivo do mesmo
+  site. Detalhes em [PRIVACY.md](PRIVACY.md).
+- **Instalar:** pela [Chrome Web Store](https://chromewebstore.google.com/detail/undertone/ehlplkbachghghobjipfkfceajmogmpb) ou pelo código: `npm ci`, `npm run models`, `npm run build`
   e "Carregar sem compactação" com a pasta `dist` em `chrome://extensions` (modo do desenvolvedor).
 - **Testes:** `npm run typecheck` e `npm test`.
 - **Apoio:** o Undertone é gratuito. Quem quiser apoiar encontra o link "Apoie o Undertone" (Buy Me a Coffee) no

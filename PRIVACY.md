@@ -1,16 +1,17 @@
 # Undertone privacy policy
 
-*Last updated: December 9, 2026. Versão em português abaixo.*
+*Last updated: December 10, 2026. Versão em português abaixo.*
 
-Undertone is a Chrome extension that reads English articles aloud, highlights the spoken word and can play an
+Undertone is a Chrome extension that reads English articles and PDFs aloud, highlights the spoken word and can play an
 ambient sound or the music of another tab under the voice. This policy describes everything it does with your
 data. The full source code is public at https://github.com/obelucca/undertone.
 
 ## In short
 
 - **Nothing leaves your computer.** Undertone has no server, no analytics or telemetry, no ads and no account.
-  The extension makes no network requests of its own: the voices, sounds and fonts are inside the extension
-  package.
+  The voices, sounds and fonts are inside the extension package, and the extension's own pages make no network
+  requests. The one exception is reading a PDF from a website: Undertone downloads that same file again from that
+  site, from inside the PDF's tab (see "When Undertone reads a PDF" below). Nothing is sent to us.
 - **We do not collect, sell or share any data**, because nothing is sent to us or to anyone else.
 
 ## What is stored, and where
@@ -24,10 +25,15 @@ developer, can see it.
   language, the article text as cleaned-up HTML, and when it was opened. Only the **30 most recent** are kept;
   opening the same address again replaces its old copy, and if Chrome's storage limit is reached the oldest
   articles are deleted first.
-- **Your preferences**: theme, font, text size, line height, column width, focus mode, speed, chosen voice,
-  volumes, ambient sound and whether the settings card is open.
-- **Where you stopped reading**: for up to **200** articles, the page address (without the `#` part) and the
-  number of the word you were on. The oldest are removed first.
+- **Your preferences**: theme, panel style (solid or glass), font, text size, line height, column width, focus
+  mode, speed, chosen voice, volumes, ambient sound and whether the settings card is open.
+- **Where you stopped reading**: for up to **200** articles or PDFs, the address (without the `#` part) and the
+  number of the word you were on. The oldest are removed first. For a PDF on your computer, the address is the
+  file's location, which includes its folder and file name (for example
+  `file:///C:/Users/you/Documents/report.pdf`).
+
+PDFs are not added to the list of articles: the file and its text are kept only in memory while the reader tab
+is open, and are gone when you close it.
 
 **In `chrome.storage.session`** (memory only, cleared when you close Chrome):
 
@@ -41,6 +47,21 @@ Uninstalling Undertone deletes all of it.
 Undertone reads the content of a page **only when you ask**: when you click "Abrir no Undertone" in its popup or
 press its keyboard shortcut (`Alt+Shift+U`) on that tab. It then extracts the article text from that one tab and
 stores it as described above. It never reads pages in the background and keeps no browsing history.
+
+## When Undertone reads a PDF
+
+When you open the popup, Undertone checks only the document type of that tab, to know whether it shows a PDF.
+If it does, the popup offers "Ler este PDF". Only when you click it (or press the shortcut):
+
+- **PDF from a website**: a small script that is part of the extension runs inside that PDF's tab and downloads
+  the same file again from the same address, as the tab would, with that site's cookies, so that PDFs behind a
+  login still open. The file goes straight to Undertone's reader tab, on your computer. This is a request to
+  the site that published the PDF, not to any server of Undertone's.
+- **PDF on your computer**: Undertone reads the file from your disk. Chrome only allows this after you turn on
+  "Allow access to file URLs" for Undertone in `chrome://extensions`, and Undertone asks for access to files
+  when you click. The file never leaves your computer.
+
+In both cases the PDF is shown and read on your computer; nothing is uploaded anywhere.
 
 ## Music from another tab
 
@@ -63,9 +84,10 @@ sent anywhere.** The capture ends when you disconnect, close the tab or close th
 
 ## Permissions
 
-- **`activeTab`**: lets Undertone read the article of the tab you are on, and capture its sound for the music
-  feature, only after you click the Undertone icon on it.
-- **`scripting`**: runs the article extractor in that tab, and pauses or resumes the media in the music tab.
+- **`activeTab`**: lets Undertone read the article or PDF of the tab you are on, and capture its sound for the
+  music feature, only after you click the Undertone icon on it.
+- **`scripting`**: runs the article extractor (or, for a PDF, the script that fetches the file) in that tab, and
+  pauses or resumes the media in the music tab.
 - **`storage`**: keeps the articles, preferences and reading positions listed above, on your device.
 - **`tabCapture`**: plays the sound of the tab you chose as music inside the reader.
 - **Site access (optional, `http://*/*` and `https://*/*`)**: nothing is granted at install. When you connect a
@@ -73,6 +95,9 @@ sent anywhere.** The capture ends when you disconnect, close the tab or close th
   uses it only to pause and resume the media in that tab together with the reading. If you refuse, the music
   still plays and is muted instead of paused. You can remove the access at any time on the extension's details
   page in `chrome://extensions`.
+- **File access (optional, `file:///*`)**: nothing is granted at install. It is asked only when you click "Ler
+  este PDF" on a PDF from your computer, and used only to read that PDF. Chrome also requires "Allow access to
+  file URLs" to be on.
 
 ## Children
 
@@ -90,16 +115,18 @@ Questions and requests: open an issue at https://github.com/obelucca/undertone/i
 
 # Política de privacidade do Undertone
 
-*Atualizada em 9 de dezembro de 2026.*
+*Atualizada em 10 de dezembro de 2026.*
 
-O Undertone é uma extensão do Chrome que lê artigos em inglês em voz alta, marca a palavra falada e pode tocar
+O Undertone é uma extensão do Chrome que lê artigos e PDFs em inglês em voz alta, marca a palavra falada e pode tocar
 um som ambiente ou a música de outra aba por baixo da voz. Esta política descreve tudo o que ele faz com os seus
 dados. O código-fonte completo é público em https://github.com/obelucca/undertone.
 
 ## Em resumo
 
 - **Nada sai do seu computador.** O Undertone não tem servidor, análise de uso, telemetria, anúncios nem conta.
-  A extensão não faz nenhum acesso à rede por conta própria: as vozes, os sons e as fontes vêm dentro do pacote.
+  As vozes, os sons e as fontes vêm dentro do pacote, e as páginas da própria extensão não acessam a rede. A
+  única exceção é ler um PDF de um site: o Undertone baixa de novo o mesmo arquivo daquele site, de dentro da aba
+  do PDF (ver "Quando o Undertone lê um PDF", abaixo). Nada é enviado para nós.
 - **Não coletamos, vendemos nem compartilhamos dados**, porque nada é enviado para nós nem para ninguém.
 
 ## O que fica guardado, e onde
@@ -113,10 +140,14 @@ desenvolvedor, tem acesso.
   o texto do artigo em HTML limpo e quando ele foi aberto. Ficam só os **30 mais recentes**; abrir o mesmo
   endereço de novo substitui a cópia antiga, e se o limite de armazenamento do Chrome for atingido os mais
   antigos são apagados primeiro.
-- **Suas preferências**: tema, fonte, tamanho do texto, entrelinha, largura da coluna, modo foco, velocidade, voz
-  escolhida, volumes, som ambiente e se o cartão de ajustes está aberto.
-- **Onde você parou de ler**: para até **200** artigos, o endereço da página (sem a parte depois do `#`) e o
-  número da palavra em que você estava. Os mais antigos saem primeiro.
+- **Suas preferências**: tema, estilo do painel (sólido ou vidro), fonte, tamanho do texto, entrelinha, largura
+  da coluna, modo foco, velocidade, voz escolhida, volumes, som ambiente e se o cartão de ajustes está aberto.
+- **Onde você parou de ler**: para até **200** artigos ou PDFs, o endereço (sem a parte depois do `#`) e o
+  número da palavra em que você estava. Os mais antigos saem primeiro. Num PDF do seu computador, o endereço é o
+  local do arquivo, com a pasta e o nome dele (por exemplo, `file:///C:/Users/voce/Documentos/relatorio.pdf`).
+
+PDFs não entram na lista de artigos: o arquivo e o texto dele ficam só na memória enquanto a aba do leitor está
+aberta, e somem quando você a fecha.
 
 **No `chrome.storage.session`** (só na memória, apagado quando você fecha o Chrome):
 
@@ -130,6 +161,21 @@ Desinstalar o Undertone apaga tudo isso.
 O Undertone lê o conteúdo de uma página **só quando você pede**: quando você clica em "Abrir no Undertone" no
 popup ou usa o atalho (`Alt+Shift+U`) naquela aba. Ele então extrai o texto do artigo daquela aba e o guarda como
 descrito acima. Ele nunca lê páginas em segundo plano e não guarda histórico de navegação.
+
+## Quando o Undertone lê um PDF
+
+Quando você abre o popup, o Undertone confere só o tipo do documento daquela aba, para saber se ela mostra um
+PDF. Se mostrar, o popup oferece "Ler este PDF". Só quando você clica (ou usa o atalho):
+
+- **PDF de um site**: um pequeno script que faz parte da extensão roda dentro da aba do PDF e baixa de novo o
+  mesmo arquivo, do mesmo endereço, como a própria aba faria, com os cookies daquele site, para que PDFs que
+  pedem login também abram. O arquivo vai direto para a aba de leitura do Undertone, no seu computador. É um
+  pedido ao site que publicou o PDF, e não a algum servidor do Undertone.
+- **PDF do seu computador**: o Undertone lê o arquivo do seu disco. O Chrome só deixa isso depois que você liga
+  "Permitir acesso a URLs de arquivo" para o Undertone em `chrome://extensions`, e o Undertone pede acesso a
+  arquivos quando você clica. O arquivo nunca sai do seu computador.
+
+Nos dois casos o PDF é mostrado e lido no seu computador; nada é enviado a lugar nenhum.
 
 ## Música de outra aba
 
@@ -151,9 +197,10 @@ enviado.** A captura acaba quando você desconecta, fecha a aba ou fecha o leito
 
 ## Permissões
 
-- **`activeTab`**: deixa o Undertone ler o artigo da aba em que você está, e capturar o som dela para a música,
-  só depois que você clica no ícone do Undertone nela.
-- **`scripting`**: roda o extrator do artigo naquela aba e pausa ou retoma a mídia da aba da música.
+- **`activeTab`**: deixa o Undertone ler o artigo ou o PDF da aba em que você está, e capturar o som dela para
+  a música, só depois que você clica no ícone do Undertone nela.
+- **`scripting`**: roda o extrator do artigo (ou, num PDF, o script que busca o arquivo) naquela aba e pausa ou
+  retoma a mídia da aba da música.
 - **`storage`**: guarda os artigos, as preferências e as posições de leitura descritos acima, no seu computador.
 - **`tabCapture`**: toca no leitor o som da aba que você escolheu como música.
 - **Acesso a sites (opcional, `http://*/*` e `https://*/*`)**: nada é concedido na instalação. Quando você conecta
@@ -161,6 +208,9 @@ enviado.** A captura acaba quando você desconecta, fecha a aba ou fecha o leito
   usa só para pausar e retomar a mídia daquela aba junto com a leitura. Se você recusar, a música toca igual e
   fica sem som em vez de pausar. Você pode tirar o acesso quando quiser, nos detalhes da extensão em
   `chrome://extensions`.
+- **Acesso a arquivos (opcional, `file:///*`)**: nada é concedido na instalação. Só é pedido quando você clica em
+  "Ler este PDF" num PDF do seu computador, e só é usado para ler aquele PDF. O Chrome também exige que
+  "Permitir acesso a URLs de arquivo" esteja ligado.
 
 ## Crianças
 

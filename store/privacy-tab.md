@@ -2,12 +2,17 @@
 
 Respostas para colar no painel. O painel é em inglês: os textos a colar estão em inglês, com a explicação em
 português. Conferidas contra o código (`static/manifest.json`, `src/core/library.ts`, `src/core/settings.ts`,
-`src/core/music-host.ts`, `src/popup.ts`) e a spec em 09/12/2026. A política inteira está em `PRIVACY.md`.
+`src/core/music-host.ts`, `src/popup.ts`) e a spec em 09/12/2026; revistas para a v1.1 (leitor de PDF e
+`src/core/pdf-source.ts`) em 10/12/2026. A política inteira está em `PRIVACY.md`.
+
+**v1.1: o que mudar no painel ao reenviar.** Single purpose (inclui PDFs), as justificativas de `activeTab`,
+`scripting` e das host permissions (entra `file:///*`), o texto do Remote code (CSP nova) e a justificativa do
+Data usage. As categorias marcadas não mudam.
 
 ## Single purpose (propósito único)
 
-> Undertone reads English articles aloud in a clean reading tab, highlighting each spoken word, with optional
-> background audio (an ambient sound, or the music of another Chrome tab) kept quieter than the voice.
+> Undertone reads English articles and PDFs aloud in a clean reading tab, highlighting each spoken word, with
+> optional background audio (an ambient sound, or the music of another Chrome tab) kept quieter than the voice.
 
 Por que assim: a política pede um propósito "estreito e fácil de entender", e que todo recurso sirva a ele. O som
 ambiente e a música de outra aba entram como **o fundo da leitura em voz alta** (abaixam sob a voz e pausam com
@@ -18,13 +23,17 @@ ela), e não como um player à parte. Ver a dúvida 1 no fim.
 **activeTab**
 
 > When the user clicks the Undertone icon (or presses its shortcut) on a tab, activeTab lets Undertone read that
-> tab's article once, to open it in the reader. For the music feature, the same click is the user gesture Chrome
-> requires before tabCapture can capture that tab's audio. No access to any other tab.
+> tab's article once, to open it in the reader. If the tab shows a PDF, it lets Undertone check the document type
+> and, when the user clicks "Ler este PDF", fetch that same PDF from inside the tab to show it in the reader. For
+> the music feature, the same click is the user gesture Chrome requires before tabCapture can capture that tab's
+> audio. No access to any other tab.
 
 **scripting**
 
 > Used with activeTab to inject the article extractor (Mozilla Readability, bundled in the package) into the tab
-> the user chose, and, for the music feature, to inject a small function into the connected music tab that pauses
+> the user chose; on a PDF tab, a small function that reads the document type and, on the user's click,
+> re-fetches that same PDF from its own address (same origin, with the tab's cookies) and hands the bytes to the
+> reader tab; and, for the music feature, to inject a small function into the connected music tab that pauses
 > and resumes its audio/video elements together with the reading. All injected code is part of the package.
 
 **storage**
@@ -39,13 +48,15 @@ ela), e não como um player à parte. Ver a dúvida 1 no fim.
 > tab, mixed under the voice and lowered while the voice speaks. The stream is played locally only; it is never
 > recorded, saved or transmitted. Only the tab where the user clicked the icon can be captured.
 
-**Host permissions: optional_host_permissions `https://*/*` and `http://*/*`**
+**Host permissions: optional_host_permissions `https://*/*`, `http://*/*` and `file:///*`**
 
 > Optional: nothing is granted at install. When the user connects a tab as music, the popup asks, inside that
 > click, for access to that one site only (for example https://open.spotify.com/*). It is used only to pause and
 > resume the media in that tab when the reading pauses and resumes. If the user refuses, the music still plays and
 > is muted instead of paused. Both schemes are listed because music can come from any site, including http radio
-> streams and local players.
+> streams and local players. file:///* is also optional and asked only when the user clicks "Ler este PDF" on a
+> PDF stored on their computer: it lets the reader page read that local file (Chrome additionally requires the
+> user to turn on "Allow access to file URLs"). It is never used for anything else.
 
 ## Remote code (código remoto)
 
@@ -55,9 +66,11 @@ Se pedir explicação:
 
 > All code is in the package. The WebAssembly of ONNX Runtime Web (ort/ort-wasm-simd-threaded.wasm) and the
 > JavaScript build of espeak-ng (inside voice-worker.js) come from the npm packages and are bundled at build time.
-> The voice models are files inside the package. The extension pages use the CSP
-> "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'", so no script, worker or fetch can
-> come from outside the package. There is no eval of strings. The source is public at
+> The voice models are files inside the package. The PDF renderer (Mozilla PDF.js, Apache-2.0) and its worker are
+> bundled in the package too, and PDF.js does not run JavaScript embedded in PDFs. The extension pages use the CSP
+> "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' file:", so no script, worker or
+> fetch can come from the network (file: only lets the reader open a local PDF the user chose). There is no eval
+> of strings. The source is public at
 > https://github.com/obelucca/undertone.
 
 Por que é "não": a política só considera código remoto o que é baixado e executado de fora do pacote. O
@@ -77,17 +90,17 @@ sem nada sair da máquina.
 | Financial and payment information | **Não** | nada. O link de apoio só abre a página do Buy Me a Coffee numa aba nova; a extensão não manda nada para lá e não vê o pagamento |
 | Authentication information | **Não** | sem conta, senha, token ou cookie |
 | Personal communications | **Não** | nada |
-| Location | **Não** | nada (nem IP: a extensão não acessa a rede) |
-| Web history | **Sim** | guarda, no `chrome.storage.local`, o endereço, o título e a hora de abertura de cada artigo que a pessoa abre no Undertone (até 30) e o endereço das páginas com posição de leitura (até 200). É só das páginas que ela pediu para abrir, não o histórico de navegação, mas é lista de páginas com título e hora |
+| Location | **Não** | nada. O único acesso à rede é a nova busca de um PDF da web, feita de dentro da aba do PDF ao mesmo site que já o serviu; nada chega a um servidor nosso |
+| Web history | **Sim** | guarda, no `chrome.storage.local`, o endereço, o título e a hora de abertura de cada artigo que a pessoa abre no Undertone (até 30) e o endereço das páginas e PDFs com posição de leitura (até 200; num PDF do computador, o endereço tem a pasta e o nome do arquivo). É só das páginas que ela pediu para abrir, não o histórico de navegação, mas é lista de páginas com título e hora |
 | User activity | **Não** | não registra cliques, teclas, rolagem nem ponteiro. A posição de leitura (o número da palavra) está coberta em "Web history"/"Website content" |
 | Website content | **Sim** | o texto do artigo (HTML limpo pelo Readability), o título e o autor, guardados no `chrome.storage.local` para a tela de leitura. Também o título da aba da música, no `chrome.storage.session` |
 
 Texto para o campo de justificativa, se o painel pedir:
 
 > Website content and web history are handled only on the user's device: the article the user chose to open
-> (address, title, author, cleaned text, time opened; last 30) and the reading position per page address (up to
-> 200) are stored in chrome.storage.local so the reader can show them. Nothing is transmitted to the developer or
-> to anyone else; there is no server.
+> (address, title, author, cleaned text, time opened; last 30) and the reading position per page or PDF address
+> (up to 200) are stored in chrome.storage.local so the reader can show them. PDFs are kept only in memory while
+> the reader is open. Nothing is transmitted to the developer or to anyone else; there is no server.
 
 ### As três certificações (marcar as três)
 
