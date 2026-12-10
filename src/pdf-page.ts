@@ -34,14 +34,21 @@ export const PASSWORD: DialogText = {
 };
 export const LOAD_ERRORS: Record<PdfLoadError | 'invalid' | 'address', DialogText> = {
   network: { title: 'Não consegui baixar este PDF', text: 'A conexão falhou no meio do caminho. Tente de novo, ou abra no leitor do Chrome.' },
-  http: { title: 'Não consegui baixar este PDF', text: 'O site não entregou o arquivo. Tente de novo, ou abra no leitor do Chrome.' },
+  // O Undertone busca o PDF de novo no site: um PDF que veio de um formulário ou de um link que só vale uma vez não volta.
+  http: {
+    title: 'Não consegui baixar este PDF',
+    text: 'O site não entregou o arquivo de novo (alguns PDFs só abrem uma vez). Leia no leitor do Chrome, ou baixe o PDF e abra o arquivo baixado no Chrome.',
+  },
   tab: { title: 'Não consegui pegar o PDF', text: 'Volte para a aba do PDF e clique de novo em “Ler este PDF” no Undertone.' },
   'too-big': { title: 'Este PDF é grande demais', text: 'O Undertone abre PDFs de até 100 MB. No leitor do Chrome ele abre normalmente.' },
   file: {
     title: 'Não consegui abrir este arquivo',
     text: 'Confira se “Permitir acesso a URLs de arquivo” está ligado na página do Undertone no Chrome e tente de novo.',
   },
-  invalid: { title: 'Não consegui abrir este PDF', text: 'O arquivo parece estar corrompido, ou não é um PDF. Tente no leitor do Chrome.' },
+  invalid: {
+    title: 'Não consegui abrir este PDF',
+    text: 'O arquivo parece estar corrompido, ou o site não entregou o PDF de novo. Leia no leitor do Chrome, ou baixe o PDF e abra o arquivo baixado no Chrome.',
+  },
   address: { title: 'Não encontrei o PDF', text: 'Abra o PDF no Chrome e clique em “Ler este PDF” no Undertone.' },
 };
 
@@ -85,12 +92,42 @@ async function start(app: HTMLElement): Promise<void> {
     pdfDoc = await loading.promise;
   } catch (err) {
     const passwordy = (err as { name?: string } | null)?.name === 'PasswordException';
+    void loading.destroy();
     showDialog(app, passwordy ? PASSWORD : LOAD_ERRORS.invalid, src);
     return;
   }
 
   const pages: PdfPageData[] = [];
   const texts: PdfPageText[] = [];
+  try {
+    await readPages(pdfDoc, status, pages, texts);
+  } catch {
+    void loading.destroy();
+    showDialog(app, LOAD_ERRORS.invalid, src);
+    return;
+  }
+
+  const lang = await pdfLanguage(pdfDoc);
+  const pdf = buildPdfModel(texts, lang);
+  if (lacksText(pdf, pages.length)) {
+    void loading.destroy();
+    showDialog(app, NO_TEXT, src);
+    return;
+  }
+
+  const out = new AudioOut();
+  const music = await startMusic(out);
+  app.replaceChildren();
+  document.body.style.removeProperty('background');
+  await mountSurface(app, pdfSurface({ src, name, pages, pdf, openOriginal: () => openOriginal(src) }), {
+    audioOut: out,
+    music: music ?? undefined,
+  });
+  window.addEventListener('pagehide', () => void loading.destroy());
+}
+
+/** O texto e a geometria de cada página, na ordem. */
+async function readPages(pdfDoc: PDFDocumentProxy, status: HTMLElement, pages: PdfPageData[], texts: PdfPageText[]): Promise<void> {
   for (let n = 1; n <= pdfDoc.numPages; n++) {
     if (n === 1 || n % 5 === 0) status.textContent = `Lendo o PDF… página ${n} de ${pdfDoc.numPages}`;
     const proxy = await pdfDoc.getPage(n);
@@ -111,23 +148,6 @@ async function start(app: HTMLElement): Promise<void> {
     texts.push({ width: vx1 - vx, height: vy1 - vy, items });
     proxy.cleanup();
   }
-
-  const lang = await pdfLanguage(pdfDoc);
-  const pdf = buildPdfModel(texts, lang);
-  if (lacksText(pdf, pages.length)) {
-    showDialog(app, NO_TEXT, src);
-    return;
-  }
-
-  const out = new AudioOut();
-  const music = await startMusic(out);
-  app.replaceChildren();
-  document.body.style.removeProperty('background');
-  await mountSurface(app, pdfSurface({ src, name, pages, pdf, openOriginal: () => openOriginal(src) }), {
-    audioOut: out,
-    music: music ?? undefined,
-  });
-  window.addEventListener('pagehide', () => void loading.destroy());
 }
 
 /** O idioma que o PDF declara (o /Lang do catálogo, que o pdf.js dá como info.Language), ou inglês. */

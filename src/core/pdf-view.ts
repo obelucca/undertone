@@ -71,6 +71,8 @@ interface PageState {
   /** Sobe a cada liberação: o desenho em curso de uma geração velha é descartado. */
   gen: number;
   busy: boolean;
+  /** A camada de texto falhou neste zoom: não tenta de novo a cada rolagem (volta a tentar quando o zoom muda). */
+  failed: boolean;
 }
 
 type HighlightCtor = new (...ranges: Range[]) => { add(r: Range): void; clear(): void; priority: number };
@@ -126,7 +128,7 @@ function mountPages(ctx: SurfaceContext, o: PdfSurfaceOptions, parts: HeaderPart
   const states: PageState[] = o.pages.map((_, p) => {
     const div = el(doc, 'div', { class: 'ut-pdf-page', 'data-page': String(p + 1) });
     container.appendChild(div);
-    return { el: div, vp: null, canvas: null, layer: null, task: null, textLayer: null, spans: null, gen: 0, busy: false };
+    return { el: div, vp: null, canvas: null, layer: null, task: null, textLayer: null, spans: null, gen: 0, busy: false, failed: false };
   });
   /** Span da camada de texto → [página, item], para o duplo clique. */
   const spanIndex = new WeakMap<Element, [number, number]>();
@@ -141,6 +143,7 @@ function mountPages(ctx: SurfaceContext, o: PdfSurfaceOptions, parts: HeaderPart
     const scale = zoom * CSS_PER_PT;
     o.pages.forEach((pg, p) => {
       const st = states[p];
+      st.failed = false;
       st.vp = pg.proxy.getViewport({ scale });
       st.el.style.setProperty('width', `${Math.floor(st.vp.width)}px`);
       st.el.style.setProperty('height', `${Math.floor(st.vp.height)}px`);
@@ -193,7 +196,7 @@ function mountPages(ctx: SurfaceContext, o: PdfSurfaceOptions, parts: HeaderPart
       if (!far.has(p) && (st.canvas || st.busy)) release(p);
     });
     queue.length = 0;
-    for (const p of near) if (!states[p].canvas && !states[p].busy) queue.push(p);
+    for (const p of near) if (!states[p].canvas && !states[p].busy && !states[p].failed) queue.push(p);
     void drain();
     const current = pageAt(bx, top + h / 3);
     if (current !== shownPage && current >= 0) {
@@ -212,7 +215,7 @@ function mountPages(ctx: SurfaceContext, o: PdfSurfaceOptions, parts: HeaderPart
     try {
       while (queue.length && !destroyed) {
         const p = queue.shift() as number;
-        if (!states[p].canvas && !states[p].busy) await draw(p);
+        if (!states[p].canvas && !states[p].busy && !states[p].failed) await draw(p);
       }
     } finally {
       drawing = false;
@@ -226,6 +229,7 @@ function mountPages(ctx: SurfaceContext, o: PdfSurfaceOptions, parts: HeaderPart
     if (!vp) return;
     st.busy = true;
     const gen = ++st.gen;
+    let textDone = false;
     try {
       // Primeiro a camada de texto (barata): a marca e o duplo clique já funcionam antes do canvas.
       const layer = el(doc, 'div', { class: 'textLayer' });
@@ -234,6 +238,7 @@ function mountPages(ctx: SurfaceContext, o: PdfSurfaceOptions, parts: HeaderPart
       const tl = new TextLayer({ textContentSource: pg.text, container: layer, viewport: vp });
       st.textLayer = tl;
       await tl.render();
+      textDone = true;
       if (gen !== st.gen || destroyed) return;
       st.spans = tl.textDivs as HTMLElement[];
       st.spans.forEach((span, k) => spanIndex.set(span, [p, k]));
@@ -255,7 +260,13 @@ function mountPages(ctx: SurfaceContext, o: PdfSurfaceOptions, parts: HeaderPart
       st.task = task;
       await task.promise;
     } catch {
-      // cancelado (a página saiu de perto ou o zoom mudou) ou falhou: a caixa fica vazia e volta a pedir depois
+      // Cancelado: a página saiu de perto ou o zoom mudou (o release subiu a geração), e ela volta a pedir depois.
+      // Na mesma geração é falha de verdade. Se foi a camada de texto, a página é liberada (nada de camada órfã no
+      // DOM) e fica marcada, para não entrar em laço; se foi o canvas, a camada de texto fica e a marca funciona.
+      if (gen === st.gen && !destroyed && !textDone) {
+        release(p);
+        st.failed = true;
+      }
     } finally {
       if (gen === st.gen) {
         st.busy = false;
