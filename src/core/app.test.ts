@@ -2298,6 +2298,17 @@ describe('painel de vidro (CSS)', () => {
     vars(back, ISLAND_VARS);
   });
 
+  test('cores forçadas: a pílula escolhida (tema, painel, fonte, som, velocidade) ganha borda de 2px em Highlight', () => {
+    const block = /@media \(forced-colors:active\)\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+    const r = /([^{}]+)\{([^{}]*)\}/.exec(block);
+    assert.ok(r, 'regra dentro do @media (forced-colors:active)');
+    assert.match(r[2], /border:2px solid Highlight/);
+    const sels = r[1].split(',').map((x) => x.trim());
+    for (const sel of ['.ut-drawer .ut-theme', '.ut-drawer .ut-surface', '.ut-drawer .ut-font', '.ut-drawer .ut-sound-toggle', '.ut-rate']) {
+      assert.ok(sels.includes(`${sel}[aria-pressed="true"]`), sel);
+    }
+  });
+
   test('anel da bolinha dos ranges: --ut-under sempre sólido (translúcido, sumia no vidro)', () => {
     assert.match(rule('.ut-drawer'), /--ut-under:var\(--isl-under\)/);
     assert.match(rule('.ut-drawer .ut-card'), /--ut-under:var\(--isl-under-raised\)/);

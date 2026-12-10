@@ -32,7 +32,10 @@ export const PDF_CSS = `
 
 /* ---------------------------------------------------------------- páginas */
 .ut-pdf-pages{display:flex;flex-direction:column;align-items:center;gap:16px;width:max-content;min-width:100%;margin:0 auto;padding:16px 0 max(45vh,${ISLAND_CLEARANCE_PX + 48}px)}
-.ut-pdf-page{position:relative;flex:none;background:var(--pdf-paper,#FFFFFF);box-shadow:var(--pdf-shadow,0 1px 2px rgba(0,0,0,.1),0 4px 14px rgba(0,0,0,.08));isolation:isolate;overflow:hidden}
+/* A página é o documento: em cores forçadas ela fica como no original (o papel, o canvas e a camada de texto
+   herdam), senão o papel vira a cor de fundo do sistema e a tinta escura do canvas some. As ilhas e o cartão seguem
+   as cores do sistema. */
+.ut-pdf-page{position:relative;flex:none;background:var(--pdf-paper,#FFFFFF);box-shadow:var(--pdf-shadow,0 1px 2px rgba(0,0,0,.1),0 4px 14px rgba(0,0,0,.08));isolation:isolate;overflow:hidden;forced-color-adjust:none}
 .ut-pdf-canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 
 /* camada de texto do pdf.js (texto transparente por cima do canvas) */

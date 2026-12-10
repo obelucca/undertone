@@ -486,6 +486,12 @@ export const READER_CSS = `
   .ut-drawer{padding:16px}
   .ut-drawer .ut-theme{height:56px}
 }
+/* Cores forçadas (alto contraste do sistema): o fundo e a sombra das pílulas somem, e a escolhida não se distinguia.
+   Borda de 2px na cor de seleção do sistema. */
+@media (forced-colors:active){
+  .ut-drawer .ut-theme[aria-pressed="true"],.ut-drawer .ut-font[aria-pressed="true"],.ut-drawer .ut-surface[aria-pressed="true"],
+  .ut-drawer .ut-sound-toggle[aria-pressed="true"],.ut-rate[aria-pressed="true"]{border:2px solid Highlight}
+}
 @media (prefers-reduced-motion:reduce){
   .ut-text .ut-b,.ut-text .ut-meta{transition:none}
   .ut-isl-wrap,.ut-isl-wrap>*,.ut-tbtn,.ut-ring-big{transition:none}

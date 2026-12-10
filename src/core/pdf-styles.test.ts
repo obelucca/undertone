@@ -19,3 +19,12 @@ test('Aparência no PDF: some só a fonte, os ranges e o modo foco; o tema e os 
   const hidden = [...document.querySelectorAll(rule[1].replace(/\/\*[\s\S]*?\*\//g, '').trim())].map((e) => e.id).sort();
   assert.deepEqual(hidden, ['foco', 'fonte', 'ranges']);
 });
+
+test('cores forçadas: a página do PDF fica como no original; as ilhas e o cartão seguem o sistema', () => {
+  const css = PDF_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
+  const page = rules.find((r) => r.sel === '.ut-pdf-page');
+  assert.match(page?.body ?? '', /forced-color-adjust:none/, 'o papel, o canvas e a camada de texto herdam');
+  const off = rules.filter((r) => /forced-color-adjust:none/.test(r.body)).map((r) => r.sel);
+  for (const sel of off) assert.doesNotMatch(sel, /ut-island|ut-isl|ut-drawer|ut-return|ut-header|ut-pdf-bar/, sel);
+});
