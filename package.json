@@ -1,6 +1,6 @@
 {
   "name": "undertone",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Extensão do Chrome: ouça artigos com a palavra marcada na tela e um som ambiente por baixo.",
   "scripts": {
     "build": "node build.mjs",

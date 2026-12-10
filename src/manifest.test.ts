@@ -41,8 +41,8 @@ test('comandos: só open-reader (Alt+Shift+U)', () => {
   assert.equal(commands['open-reader'].suggested_key?.default, 'Alt+Shift+U');
 });
 
-test('versão 1.0.0 (primeira publicação na Chrome Web Store)', () => {
-  assert.equal(manifest.version, '1.0.0');
+test('versão 1.1.0 (vidro e PDF)', () => {
+  assert.equal(manifest.version, '1.1.0');
 });
 
 test('nome, descrição, título e atalho vêm de _locales (en padrão e pt_BR), com descrição de até 132 caracteres', () => {
