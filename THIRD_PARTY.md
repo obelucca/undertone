@@ -6,8 +6,9 @@ dependência abaixo, está em **https://github.com/obelucca/undertone**.
 
 Este arquivo lista tudo o que vai dentro do pacote (`dist/` e o `.zip` da Chrome Web Store) e não é código do
 Undertone, com a licença de cada parte. Os modelos da voz neural são baixados **no build** (`npm run models`), de
-commits fixos, e conferidos por SHA-256 (lista em `src/build/models.ts`). A extensão não acessa a rede em tempo
-de execução: o PDF que o leitor de PDF abre vem da própria aba dele (ou do disco, no PDF do computador).
+commits fixos, e conferidos por SHA-256 (lista em `src/build/models.ts`). As páginas da extensão não acessam a
+rede em tempo de execução. Para abrir um PDF da web, um script posto na aba do PDF busca o arquivo de novo no mesmo
+site, com os cookies da aba, e passa os bytes para o leitor de PDF; o PDF do computador é lido do disco.
 
 ## O que vai no pacote
 
