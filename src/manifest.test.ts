@@ -5,8 +5,8 @@
 // Desde a música (M1): `tabCapture` para capturar o som da aba da música, e a permissão de host como
 // OPCIONAL (pedida site a site, no clique de conectar) só para pausar e retomar a mídia naquela aba.
 // Desde o leitor de PDF: o PDF da web vem da própria aba dele (script posto com o activeTab), sem rede nas páginas
-// da extensão; só o PDF do computador é buscado pela página, com `file:` no connect-src (não é rede) e a permissão
-// opcional file:///*, pedida no clique de "Ler este PDF".
+// da extensão; só o PDF do computador é buscado pela página, com `file:` no connect-src (não é rede) e o acesso a
+// arquivos ligado pela pessoa. A permissão de host file:///* não entra: medido, ela não muda nada.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -19,8 +19,8 @@ test('permissões: exatamente activeTab, scripting, storage e tabCapture; sem ho
   assert.equal('optional_permissions' in manifest, false);
 });
 
-test('host só opcional: http(s) site a site no clique de conectar a música, e file:///* no clique de ler um PDF do computador', () => {
-  assert.deepEqual(manifest.optional_host_permissions, ['https://*/*', 'http://*/*', 'file:///*']);
+test('host só opcional: http(s) site a site no clique de conectar a música; nada de file:///*', () => {
+  assert.deepEqual(manifest.optional_host_permissions, ['https://*/*', 'http://*/*']);
   const perms = manifest.permissions as string[];
   assert.equal(perms.some((p) => p.includes('://') || p === '<all_urls>'), false, 'host não entra nas permissões fixas');
 });

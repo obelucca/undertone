@@ -18,7 +18,7 @@ import {
 import { MusicHost, type HostTab } from './core/music-host.ts';
 import { MUSIC_FAILED, isReaderSender, parseMusicRequest, requestFrom } from './core/music-protocol.ts';
 import {
-  FILE_ORIGIN_PATTERN, PDF_ALREADY_OPEN, PDF_FILE_ACCESS, PDF_FILE_PERMISSION, isFileUrl, isPdfSource, pdfPageUrl, tabShowsPdf,
+  PDF_ALREADY_OPEN, PDF_FILE_ACCESS, isFileUrl, isPdfSource, pdfPageUrl, tabShowsPdf,
 } from './core/pdf-source.ts';
 import type { Article, Message, MessageResult } from './core/types.ts';
 
@@ -223,13 +223,11 @@ async function pdfOfTab(tabId: number): Promise<string | null> {
 
 /**
  * Abre o leitor de PDF numa aba nova; ele pega os bytes da aba do PDF (core/pdf-source.ts). O PDF do computador
- * precisa do acesso a arquivos ligado e da permissão file:///* (que o popup pede no clique; pelo atalho não dá).
+ * precisa só do acesso a arquivos ligado (medido em 10/12/2026: com ele e o connect-src file:, a página lê o arquivo;
+ * nem o activeTab nem a permissão de host file:///* contam).
  */
 async function openPdf(tabId: number, src: string): Promise<MessageResult> {
-  if (isFileUrl(src)) {
-    if (!(await chrome.extension.isAllowedFileSchemeAccess())) return { ok: false, error: PDF_FILE_ACCESS };
-    if (!(await chrome.permissions.contains({ origins: [FILE_ORIGIN_PATTERN] }))) return { ok: false, error: PDF_FILE_PERMISSION };
-  }
+  if (isFileUrl(src) && !(await chrome.extension.isAllowedFileSchemeAccess())) return { ok: false, error: PDF_FILE_ACCESS };
   await chrome.tabs.create({ url: pdfPageUrl(chrome.runtime.getURL('pdf.html'), src, tabId) });
   return { ok: true };
 }

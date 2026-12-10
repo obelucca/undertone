@@ -127,10 +127,6 @@ export const CHIP_LABEL = 'Nesta aba';
 export const PDF_CHIP_LABEL = 'Nesta aba · PDF';
 /** Embaixo do "Ler este PDF". */
 export const PDF_NOTE = 'O PDF fica só no seu computador.';
-/** Embaixo do "Ler este PDF", num PDF do computador antes da permissão: o clique faz o Chrome perguntar. */
-export const PDF_NOTE_ASK = 'Na primeira vez, o Chrome pergunta se o Undertone pode ler arquivos do seu computador. O PDF fica só no seu computador.';
-/** A pessoa recusou a permissão de ler arquivos. */
-export const PDF_PERMISSION_DENIED = 'Sem essa permissão, o Undertone não consegue ler o arquivo.';
 export { PDF_FILE_ACCESS };
 
 /** O PDF da aba ativa, para o popup. */
@@ -141,8 +137,6 @@ export interface PdfView {
   where: string;
   /** PDF do computador sem o acesso a arquivos ligado: no lugar do botão, como ligar. */
   needsFileAccess: boolean;
-  /** PDF do computador sem a permissão ainda: o clique faz o Chrome perguntar. */
-  asksPermission: boolean;
 }
 
 /**
@@ -167,7 +161,7 @@ export function applyPdf(doc: Document, view: PdfView | null): void {
   setHidden(byId(doc, 'open'), blocked);
   const note = byId(doc, 'pdf-note');
   if (note) {
-    note.textContent = view ? (view.asksPermission ? PDF_NOTE_ASK : PDF_NOTE) : '';
+    note.textContent = view ? PDF_NOTE : '';
     setHidden(note, !view || blocked);
   }
   const file = byId(doc, 'pdf-file');

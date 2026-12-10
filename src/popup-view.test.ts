@@ -19,7 +19,6 @@ import {
   PDF_CHIP_LABEL,
   PDF_FILE_ACCESS,
   PDF_NOTE,
-  PDF_NOTE_ASK,
   applyMusic,
   applyPdf,
   applyState,
@@ -407,7 +406,7 @@ describe('popup: link de apoio no rodapé', () => {
 });
 
 describe('popup: PDF', () => {
-  const web = { name: 'On Rain.pdf', where: 'example.com', needsFileAccess: false, asksPermission: false };
+  const web = { name: 'On Rain.pdf', where: 'example.com', needsFileAccess: false };
 
   test('PDF da web: cartão "Nesta aba · PDF" com ícone, nome e site; "Ler este PDF" e a nota embaixo', () => {
     const doc = popup();
@@ -431,7 +430,7 @@ describe('popup: PDF', () => {
   test('PDF do computador sem acesso a arquivos: no lugar do botão, como ligar e "Abrir a página da extensão"', () => {
     const doc = popup();
     applyState(doc, { kind: 'idle' });
-    applyPdf(doc, { name: 'notes.pdf', where: 'No seu computador', needsFileAccess: true, asksPermission: true });
+    applyPdf(doc, { name: 'notes.pdf', where: 'No seu computador', needsFileAccess: true });
     assert.equal(hidden(doc, '#open'), true);
     assert.equal(hidden(doc, '#pdf-note'), true);
     assert.equal(hidden(doc, '#pdf-file'), false);
@@ -441,12 +440,14 @@ describe('popup: PDF', () => {
     assert.equal(text(doc, '#tab-where'), 'No seu computador');
   });
 
-  test('PDF do computador com acesso, antes da permissão: a nota avisa que o Chrome vai perguntar', () => {
+  test('PDF do computador com acesso a arquivos: "Ler este PDF" e a nota de sempre (nenhum pedido de permissão)', () => {
     const doc = popup();
     applyState(doc, { kind: 'idle' });
-    applyPdf(doc, { name: 'notes.pdf', where: 'No seu computador', needsFileAccess: false, asksPermission: true });
+    applyPdf(doc, { name: 'notes.pdf', where: 'No seu computador', needsFileAccess: false });
     assert.equal(hidden(doc, '#open'), false);
-    assert.equal(text(doc, '#pdf-note'), PDF_NOTE_ASK);
+    assert.equal(hidden(doc, '#pdf-file'), true);
+    assert.equal(text(doc, '#pdf-note'), PDF_NOTE);
+    assert.doesNotMatch(text(doc, '#pdf-note'), /pergunta/);
   });
 
   test('sem PDF (null) volta ao cartão e ao botão do artigo', () => {

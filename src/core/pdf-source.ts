@@ -6,8 +6,8 @@
 // com os cookies do site, e sem CORS) e não abre a rede para as páginas da extensão. Os bytes atravessam em
 // pedaços de base64 pelo resultado do executeScript, como o artigo atravessa do extract.js.
 // O PDF do computador (file://) não dá para ler da aba (o fetch e o XHR do script posto falham); ali a própria
-// página busca, com o acesso a arquivos ligado pela pessoa e a permissão file:///* pedida no clique; para isso a
-// CSP ganha `file:` no connect-src, que não é rede.
+// página busca, com o acesso a arquivos ligado pela pessoa (é o que libera: medido em 10/12/2026, a permissão de
+// host file:///* não muda nada); para isso a CSP ganha `file:` no connect-src, que não é rede.
 // Sem `chrome` no topo: o background importa as funções puras daqui.
 
 /** Maior PDF que o Undertone abre (bytes). */
@@ -18,13 +18,10 @@ export const PDF_CHUNK_BYTES = 4 * 1024 * 1024;
 export const PDF_GLOBAL = '__undertonePdf';
 /** Se o leitor sumir no meio da leitura dos pedaços, a aba do PDF apaga os bytes guardados depois disto (ms). */
 export const PDF_TAB_TTL_MS = 60_000;
-/** A permissão pedida para ler PDF do computador. */
-export const FILE_ORIGIN_PATTERN = 'file:///*';
 
 // Textos que a pessoa vê.
 export const PDF_ALREADY_OPEN = 'Este PDF já está aberto no Undertone.';
 export const PDF_FILE_ACCESS = 'Para ler PDFs do seu computador, ligue “Permitir acesso a URLs de arquivo” na página do Undertone no Chrome.';
-export const PDF_FILE_PERMISSION = 'O Undertone precisa da sua permissão para ler arquivos do computador. Abra o Undertone pelo ícone e clique em “Ler este PDF”.';
 
 /** O PDF não chegou: por quê (cada um vira uma mensagem na página). */
 export type PdfLoadError = 'tab' | 'network' | 'http' | 'too-big' | 'file';
