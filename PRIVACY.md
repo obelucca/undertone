@@ -58,8 +58,8 @@ If it does, the popup offers "Ler este PDF". Only when you click it (or press th
   login still open. The file goes straight to Undertone's reader tab, on your computer. This is a request to
   the site that published the PDF, not to any server of Undertone's.
 - **PDF on your computer**: Undertone reads the file from your disk. Chrome only allows this after you turn on
-  "Allow access to file URLs" for Undertone in `chrome://extensions`, and Undertone asks for access to files
-  when you click. The file never leaves your computer.
+  "Allow access to file URLs" for Undertone in `chrome://extensions` (it is off by default), and Undertone
+  reads only the PDF you asked it to open. The file never leaves your computer.
 
 In both cases the PDF is shown and read on your computer; nothing is uploaded anywhere.
 
@@ -95,9 +95,9 @@ sent anywhere.** The capture ends when you disconnect, close the tab or close th
   uses it only to pause and resume the media in that tab together with the reading. If you refuse, the music
   still plays and is muted instead of paused. You can remove the access at any time on the extension's details
   page in `chrome://extensions`.
-- **File access (optional, `file:///*`)**: nothing is granted at install. It is asked only when you click "Ler
-  este PDF" on a PDF from your computer, and used only to read that PDF. Chrome also requires "Allow access to
-  file URLs" to be on.
+- **"Allow access to file URLs"** (a Chrome setting, off by default, not a permission Undertone asks for): only
+  if you turn it on, Undertone can open PDFs from your computer, and it reads only the PDF you choose to read.
+  You can turn it off at any time in `chrome://extensions`.
 
 ## Children
 
@@ -172,8 +172,8 @@ PDF. Se mostrar, o popup oferece "Ler este PDF". Só quando você clica (ou usa 
   pedem login também abram. O arquivo vai direto para a aba de leitura do Undertone, no seu computador. É um
   pedido ao site que publicou o PDF, e não a algum servidor do Undertone.
 - **PDF do seu computador**: o Undertone lê o arquivo do seu disco. O Chrome só deixa isso depois que você liga
-  "Permitir acesso a URLs de arquivo" para o Undertone em `chrome://extensions`, e o Undertone pede acesso a
-  arquivos quando você clica. O arquivo nunca sai do seu computador.
+  "Permitir acesso a URLs de arquivo" para o Undertone em `chrome://extensions` (vem desligado), e o Undertone
+  lê só o PDF que você pediu para abrir. O arquivo nunca sai do seu computador.
 
 Nos dois casos o PDF é mostrado e lido no seu computador; nada é enviado a lugar nenhum.
 
@@ -208,9 +208,9 @@ enviado.** A captura acaba quando você desconecta, fecha a aba ou fecha o leito
   usa só para pausar e retomar a mídia daquela aba junto com a leitura. Se você recusar, a música toca igual e
   fica sem som em vez de pausar. Você pode tirar o acesso quando quiser, nos detalhes da extensão em
   `chrome://extensions`.
-- **Acesso a arquivos (opcional, `file:///*`)**: nada é concedido na instalação. Só é pedido quando você clica em
-  "Ler este PDF" num PDF do seu computador, e só é usado para ler aquele PDF. O Chrome também exige que
-  "Permitir acesso a URLs de arquivo" esteja ligado.
+- **"Permitir acesso a URLs de arquivo"** (uma opção do Chrome, desligada por padrão, e não uma permissão que o
+  Undertone pede): só se você ligá-la o Undertone consegue abrir PDFs do seu computador, e ele lê só o PDF que
+  você escolhe ler. Você pode desligá-la quando quiser em `chrome://extensions`.
 
 ## Crianças
 

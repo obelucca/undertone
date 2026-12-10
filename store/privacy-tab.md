@@ -6,7 +6,7 @@ português. Conferidas contra o código (`static/manifest.json`, `src/core/libra
 `src/core/pdf-source.ts`) em 10/12/2026. A política inteira está em `PRIVACY.md`.
 
 **v1.1: o que mudar no painel ao reenviar.** Single purpose (inclui PDFs), as justificativas de `activeTab`,
-`scripting` e das host permissions (entra `file:///*`), o texto do Remote code (CSP nova) e a justificativa do
+`scripting` e das host permissions (não muda a lista: o PDF do computador não usa permissão), o texto do Remote code (CSP nova) e a justificativa do
 Data usage. As categorias marcadas não mudam.
 
 ## Single purpose (propósito único)
@@ -48,15 +48,16 @@ ela), e não como um player à parte. Ver a dúvida 1 no fim.
 > tab, mixed under the voice and lowered while the voice speaks. The stream is played locally only; it is never
 > recorded, saved or transmitted. Only the tab where the user clicked the icon can be captured.
 
-**Host permissions: optional_host_permissions `https://*/*`, `http://*/*` and `file:///*`**
+**Host permissions: optional_host_permissions `https://*/*` and `http://*/*`**
 
 > Optional: nothing is granted at install. When the user connects a tab as music, the popup asks, inside that
 > click, for access to that one site only (for example https://open.spotify.com/*). It is used only to pause and
 > resume the media in that tab when the reading pauses and resumes. If the user refuses, the music still plays and
 > is muted instead of paused. Both schemes are listed because music can come from any site, including http radio
-> streams and local players. file:///* is also optional and asked only when the user clicks "Ler este PDF" on a
-> PDF stored on their computer: it lets the reader page read that local file (Chrome additionally requires the
-> user to turn on "Allow access to file URLs"). It is never used for anything else.
+> streams and local players. PDFs from a website need no host permission: they
+> are re-fetched by a script injected (activeTab + scripting) into the PDF's own tab. PDFs on the user's computer
+> open only if the user turns on Chrome's "Allow access to file URLs" for Undertone, and only the PDF the user
+> asked to read is opened.
 
 ## Remote code (código remoto)
 

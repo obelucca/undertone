@@ -17,7 +17,8 @@ carregada, ignore-a neste repositório e siga estas.
   e `src` http(s) em `<img>`. SVG de ícone constante pode usar `innerHTML`.
 - Permissões do manifesto não crescem sem decisão: `activeTab`, `scripting`, `storage` e `tabCapture` (música, M1);
   host só opcional (`optional_host_permissions` http/https), pedido site a site no clique de conectar a música;
-  e `file:///*` opcional, pedido no clique de "Ler este PDF" num PDF do computador (v1.1).
+  PDF do computador não usa permissão: depende só do "Permitir acesso a URLs de arquivo" do Chrome e do
+  `connect-src file:` (v1.1; `file:///*` em optional_host_permissions foi medido e não mudava nada).
 - Sem rede própria e sem telemetria. Rede só no **build**, para baixar os modelos da voz neural
   (`npm run models`); em tempo de execução tudo vem do próprio pacote. A única exceção é o PDF da web: o script
   posto na aba do PDF busca de novo o mesmo arquivo no mesmo site (com os cookies da aba); as páginas da
