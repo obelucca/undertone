@@ -25,6 +25,12 @@ export const ISLAND_VARS = {
   '--isl-pale': '#E4E4E7',
   /** Fundo das opções do select da voz (a lista nativa não sabe ser transparente). */
   '--isl-menu': '#1E1F24',
+  /**
+   * --ut-under (o anel da bolinha dos ranges) no cartão e nos cartões de dentro. Sempre sólidos: um anel
+   * translúcido some no vidro. No sólido, o próprio preto do cartão e o #1E1F24.
+   */
+  '--isl-under': '#0A0A0C',
+  '--isl-under-raised': '#1E1F24',
   '--isl-text': '#E4E4E7',
   '--isl-muted': '#A0A0A8',
   '--isl-line': '#2A2B30',
@@ -45,9 +51,11 @@ export const ISLAND_VARS = {
 /**
  * Painel de vidro (aprovado na prancha do Claude Design, 10/12/2026): escuro em todos os temas, com o que está
  * atrás borrado. O brightness do filtro escurece o fundo para o texto branco seguir legível com pouca
- * opacidade. A prancha tem brightness(.6) nos temas claros; aqui é .42, o maior que deixa o secundário a 4,5:1
- * nos cartões de dentro (--isl-raised) no pior caso, o vidro sobre o fundo liso do Papel (com .6, 3,1:1; ver
- * themes.test.ts). Os temas claros (papel, sépia, cinza) usam estes; o noite troca fundo e filtro (GLASS_DARK_VARS).
+ * opacidade. Os mesmos valores em todos os temas, o noite incluído: o que passa por baixo não é o fundo do tema,
+ * e sim o artigo (uma imagem clara, ou o texto claro do noite). Pior caso: uma imagem BRANCA atrás (testado em
+ * themes.test.ts, junto com o --bg de cada tema). A prancha tem brightness(.6) (tinta .28 e .95 no noite); aqui
+ * é .42, e o secundário um pouco mais claro (#DCDCE2 em vez de #D6D6DC), para todo texto dar 4,5:1 nos cartões
+ * de dentro (--isl-raised) sobre o branco (com .6, o secundário ali dava ~3:1).
  * O acento, o texto sobre ele, o "Aa" aceso e a aba selecionada (--isl-pale, --isl-ink) não mudam.
  */
 export const GLASS_VARS = {
@@ -56,21 +64,18 @@ export const GLASS_VARS = {
   '--isl-raised': 'rgba(255,255,255,.12)',
   '--isl-line': 'rgba(255,255,255,.22)',
   '--isl-text': '#FFFFFF',
-  '--isl-muted': '#D6D6DC',
+  '--isl-muted': '#DCDCE2',
   '--isl-on': 'rgba(46,59,94,.72)',
   /**
-   * O acento como texto: sobre o vidro do Papel o #8FA8E0 dá 3,9:1 (pior caso, testado), abaixo dos 4,5 do texto
-   * pequeno. Fica um tom mais claro do mesmo azul; o acento de ícone, anel e preenchimento (≥ 3:1) não muda.
+   * O acento como texto: sobre o vidro com o branco atrás, o #8FA8E0 dá 3,8:1 (pior caso, testado), abaixo dos 4,5
+   * do texto pequeno. Fica um tom mais claro do mesmo azul; o acento de ícone, anel e preenchimento (≥ 3:1) não muda.
    */
   '--isl-accent-text': '#B4C6EE',
   '--isl-shadow': '0 12px 32px rgba(0,0,0,.22),0 0 0 1px rgba(255,255,255,.20),inset 0 1px 0 rgba(255,255,255,.16)',
   '--isl-card-shadow': '0 12px 32px rgba(0,0,0,.22),0 0 0 1px rgba(255,255,255,.20),inset 0 1px 0 rgba(255,255,255,.16)',
-} as const;
-
-/** Vidro no tema noite (scheme dark, classe ut-dark): o fundo já é escuro, então menos tinta e quase sem escurecer. */
-export const GLASS_DARK_VARS = {
-  '--isl-bg': 'rgba(18,18,22,.28)',
-  '--isl-filter': 'blur(28px) saturate(170%) brightness(.95)',
+  /** Cinzas escuros perto do tom médio do vidro (o cartão sobre o branco fica em ~#494A4B; o de dentro, ~#5F5F60). */
+  '--isl-under': '#46464A',
+  '--isl-under-raised': '#5C5C60',
 } as const;
 
 /**
@@ -106,12 +111,11 @@ export const READER_CSS = `
   -webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;
 }
 .ut-root:focus{outline:none}
-/* Painel de vidro: a classe ut-glass troca os tokens (ut-dark junto, no tema noite). Com
-   prefers-reduced-transparency, volta ao sólido. O popup não tem .ut-root: segue sólido. */
+/* Painel de vidro: a classe ut-glass troca os tokens. Com prefers-reduced-transparency ou em cores forçadas
+   (alto contraste do sistema), volta ao sólido. O popup não tem .ut-root: segue sólido. */
 .ut-root.ut-glass{${cssVars(GLASS_VARS)}}
-.ut-root.ut-glass.ut-dark{${cssVars(GLASS_DARK_VARS)}}
-@media (prefers-reduced-transparency:reduce){
-  .ut-root.ut-glass,.ut-root.ut-glass.ut-dark{${ISLAND_CSS_VARS}}
+@media (prefers-reduced-transparency:reduce),(forced-colors:active){
+  .ut-root.ut-glass{${ISLAND_CSS_VARS}}
 }
 .ut-root *,.ut-root *::before,.ut-root *::after{box-sizing:border-box}
 .ut-root [hidden]{display:none !important}
@@ -199,7 +203,7 @@ export const READER_CSS = `
 .ut-jump-word{color:var(--isl-accent-text)}
 .ut-isl-wrap-left.ut-jumping .ut-isl-progress>*{opacity:0}
 /* A confirmação cobre a ilha: no vidro, as duas tintas se somariam (e a da ilha seria borrada duas vezes). */
-.ut-isl-wrap-left.ut-jumping .ut-isl-progress{background:transparent;box-shadow:none;backdrop-filter:none}
+.ut-root.ut-glass .ut-isl-wrap-left.ut-jumping .ut-isl-progress{background:transparent;box-shadow:none;backdrop-filter:none}
 
 .ut-isl-transport{position:relative;height:64px;border-radius:32px;gap:6px;padding:0 9px}
 .ut-tbtn{width:38px;height:38px;border-radius:19px;display:grid;place-items:center;color:var(--isl-text);flex:none;overflow:hidden;transition:width .2s ease,opacity .2s ease}
@@ -279,8 +283,8 @@ export const READER_CSS = `
    abas e o × fixos no topo e o raio intacto. A .ut-dock (z 3) fica acima dele, com o aviso e os painéis das
    ilhas.
    --ut-under é a cor de baixo de um controle (o anel da bolinha do range): o preto do cartão, ou o #1E1F24
-   dos cartões de dentro. */
-.ut-drawer{position:absolute;top:16px;right:16px;z-index:2;width:360px;max-width:calc(100vw - 32px);max-height:calc(100% - 116px);display:flex;flex-direction:column;gap:24px;padding:16px 20px 20px;border-radius:28px;overflow:hidden;background:var(--isl-bg);color:var(--isl-text);box-shadow:var(--isl-card-shadow);text-align:center;color-scheme:dark;--ut-under:var(--isl-bg)}
+   dos cartões de dentro (--isl-under e --isl-under-raised: no vidro, cinzas sólidos no tom médio dele). */
+.ut-drawer{position:absolute;top:16px;right:16px;z-index:2;width:360px;max-width:calc(100vw - 32px);max-height:calc(100% - 116px);display:flex;flex-direction:column;gap:24px;padding:16px 20px 20px;border-radius:28px;overflow:hidden;background:var(--isl-bg);color:var(--isl-text);box-shadow:var(--isl-card-shadow);text-align:center;color-scheme:dark;--ut-under:var(--isl-under)}
 .ut-drawer:focus{outline:none}
 .ut-drawer :focus-visible{outline-color:var(--isl-accent)}
 /* A rolagem de dentro sobra 6 px em cima e embaixo e 12 dos lados, para o anel do escolhido e o contorno do
@@ -305,7 +309,7 @@ export const READER_CSS = `
 .ut-drawer .ut-group{display:flex;flex-direction:column;gap:8px;min-width:0}
 .ut-drawer .ut-sec{display:block;margin:0;font-size:11px;font-weight:400;letter-spacing:.08em;text-transform:uppercase;color:var(--isl-muted);text-align:center}
 /* Cartão de dentro: #1E1F24, raio 20. */
-.ut-drawer .ut-card{--ut-under:var(--isl-raised);background:var(--isl-raised);border-radius:20px;padding:12px 16px;display:flex;flex-direction:column;gap:12px}
+.ut-drawer .ut-card{--ut-under:var(--isl-under-raised);background:var(--isl-raised);border-radius:20px;padding:12px 16px;display:flex;flex-direction:column;gap:12px}
 .ut-drawer .ut-themes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 /* Tema (F9): o tile é a amostra, quadrado e sem círculo dentro (a prancha P1 tem uma amostra redonda num botão
    #1E1F24; o Cleber pediu o quadrado). Fundo e texto do tema vêm inline (style.setProperty, do THEMES); aqui só

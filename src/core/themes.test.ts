@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { GLASS_DARK_VARS, GLASS_VARS, ISLAND_VARS } from './styles.ts';
+import { GLASS_VARS, ISLAND_VARS } from './styles.ts';
 import { FONTS, FONT_IDS, THEMES, THEME_IDS, THEME_VARS } from './themes.ts';
 
 function luminance(hex: string): number {
@@ -135,10 +135,11 @@ describe('contraste do cartão de ajustes (P1)', () => {
   });
 });
 
-// Painel de vidro: o fundo depende do que está atrás. Pior caso por tema: o vidro sobre o --bg (o fundo mais
-// claro da página; o texto do artigo borrado só escurece). O que o navegador faz, em sRGB: saturate e brightness
-// do filtro no fundo (o blur de uma cor lisa não muda nada), a tinta do --isl-bg por cima e, nos cartões e botões
-// de dentro, o --isl-raised (ou o --isl-line no hover, o --isl-on no escolhido) por cima dela. Lê os números dos
+// Painel de vidro: o fundo depende do que está atrás, e o que passa atrás é o artigo, não só o fundo do tema:
+// uma imagem clara, ou o texto claro do noite. Pior caso real: uma imagem BRANCA por baixo, em qualquer tema; a
+// conta compõe também sobre o --bg de cada tema. O que o navegador faz, em sRGB: saturate e brightness do filtro no
+// que está atrás (o blur de uma cor lisa não muda nada), a tinta do --isl-bg por cima e, nos cartões e botões de
+// dentro, o --isl-raised (ou o --isl-line no hover, o --isl-on no escolhido) por cima dela. Lê os números dos
 // próprios tokens: mexer neles refaz a conta.
 type Rgb = [number, number, number];
 function rgb(c: string): Rgb {
@@ -184,9 +185,9 @@ function ratio(a: Rgb, b: Rgb): number {
   const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 }
-/** O vidro de um tema: os tokens (o noite com GLASS_DARK_VARS por cima) e as superfícies compostas sobre o --bg. */
-function glass(id: (typeof THEME_IDS)[number], vars: Record<string, string> = { ...GLASS_VARS, ...(THEMES[id].scheme === 'dark' ? GLASS_DARK_VARS : {}) }) {
-  const card = layer(vars['--isl-bg'], filtered(rgb(THEMES[id].vars['--bg']), vars['--isl-filter']));
+/** O vidro sobre um fundo liso `behind`: as superfícies compostas, com os tokens `vars`. */
+function glass(behind: string, vars: Record<string, string> = GLASS_VARS) {
+  const card = layer(vars['--isl-bg'], filtered(rgb(behind), vars['--isl-filter']));
   return {
     v: vars,
     card,
@@ -195,8 +196,9 @@ function glass(id: (typeof THEME_IDS)[number], vars: Record<string, string> = { 
     on: layer(vars['--isl-on'], card),
   };
 }
+const WHITE = '#FFFFFF';
 
-describe('contraste do painel de vidro (pior caso: o vidro sobre o --bg de cada tema)', () => {
+describe('contraste do painel de vidro (pior caso: uma imagem branca atrás; e o --bg de cada tema)', () => {
   test('a conta da composição confere: tinta opaca cobre, transparente some, brightness(.5) divide', () => {
     assert.deepEqual(layer('#123456', [1, 2, 3]), rgb('#123456'));
     assert.deepEqual(layer('rgba(255,255,255,0)', [1, 2, 3]), [1, 2, 3]);
@@ -204,37 +206,43 @@ describe('contraste do painel de vidro (pior caso: o vidro sobre o --bg de cada 
   });
 
   for (const id of THEME_IDS) {
-    test(`texto ≥ 4,5:1 no vidro do tema ${id}: no fundo, nos cartões de dentro, no hover e no escolhido`, () => {
-      const g = glass(id);
-      const text = rgb(g.v['--isl-text']);
-      const muted = rgb(g.v['--isl-muted']);
-      const pairs: [string, Rgb, Rgb][] = [
-        ['texto/vidro', text, g.card],
-        ['secundário/vidro (rótulos de seção, "11 min" da ilha, valores dos ranges)', muted, g.card],
-        ['texto/cartão de dentro (fonte, painel, som, select, modo foco)', text, g.raised],
-        ['secundário/cartão de dentro (dica do modo foco, volumes da aba Som, estado da música)', muted, g.raised],
-        ['texto/hover', text, g.hover],
-        ['texto do escolhido/--isl-on', rgb(ISLAND_VARS['--isl-on-text']), g.on],
-        ['acento de texto/vidro (palavra do salto)', rgb(g.v['--isl-accent-text']), g.card],
-      ];
-      for (const [name, fg, bg] of pairs) {
-        const c = ratio(fg, bg);
-        assert.ok(c >= 4.5, `${id} ${name}: ${c.toFixed(2)}:1`);
-      }
-      // Contornos e destaques ≥ 3:1: o acento nos cartões de dentro e a bolinha do interruptor no trilho desligado.
-      assert.ok(ratio(rgb(ISLAND_VARS['--isl-accent']), g.card) >= 3, `${id} acento/vidro (ícones, anel, preenchimento)`);
-      // Exceção registrada (o acento não muda no vidro, decisão da prancha): sobre os cartões de dentro dos temas
-      // claros, a bolinha dos volumes e o Modo foco ligado ficam em ~2,8:1, abaixo dos 3:1 do sólido.
-      assert.ok(ratio(rgb(ISLAND_VARS['--isl-accent']), g.raised) >= 2.7, `${id} acento/cartão de dentro`);
-      assert.ok(ratio(rgb(ISLAND_VARS['--isl-ink']), muted) >= 3, `${id} bolinha/trilho desligado`);
-    });
+    for (const [where, behind] of [['--bg', THEMES[id].vars['--bg']], ['imagem branca', WHITE]] as const) {
+      test(`texto ≥ 4,5:1 no vidro do tema ${id} sobre ${where}: no fundo, nos cartões de dentro, no hover e no escolhido`, () => {
+        const g = glass(behind);
+        const text = rgb(g.v['--isl-text']);
+        const muted = rgb(g.v['--isl-muted']);
+        const pairs: [string, Rgb, Rgb][] = [
+          ['texto/vidro', text, g.card],
+          ['secundário/vidro (rótulos de seção, "11 min" da ilha, valores dos ranges)', muted, g.card],
+          ['texto/cartão de dentro (fonte, painel, som, select, modo foco)', text, g.raised],
+          ['secundário/cartão de dentro (dica do modo foco, volumes da aba Som, estado da música)', muted, g.raised],
+          ['texto/hover', text, g.hover],
+          ['texto do escolhido/--isl-on', rgb(ISLAND_VARS['--isl-on-text']), g.on],
+          ['acento de texto/vidro (palavra do salto)', rgb(g.v['--isl-accent-text']), g.card],
+        ];
+        for (const [name, fg, bg] of pairs) {
+          const c = ratio(fg, bg);
+          assert.ok(c >= 4.5, `${id}/${where} ${name}: ${c.toFixed(2)}:1`);
+        }
+        // Contornos e destaques ≥ 3:1: o acento no vidro e a bolinha do interruptor no trilho desligado.
+        assert.ok(ratio(rgb(ISLAND_VARS['--isl-accent']), g.card) >= 3, `${id}/${where} acento/vidro (ícones, anel, preenchimento)`);
+        // Exceção registrada (o acento não muda no vidro, decisão da prancha): sobre os cartões de dentro, com um
+        // fundo claro atrás, a bolinha dos volumes e o Modo foco ligado ficam em ~2,7:1, abaixo dos 3:1 do sólido.
+        assert.ok(ratio(rgb(ISLAND_VARS['--isl-accent']), g.raised) >= 2.6, `${id}/${where} acento/cartão de dentro`);
+        assert.ok(ratio(rgb(ISLAND_VARS['--isl-ink']), muted) >= 3, `${id}/${where} bolinha/trilho desligado`);
+      });
+    }
   }
 
-  test('a medida morde: com o brightness(.6) da prancha, o secundário nos cartões de dentro do Papel não passa', () => {
-    const g = glass('papel', { ...GLASS_VARS, '--isl-filter': 'blur(28px) saturate(170%) brightness(.6)' });
-    assert.ok(ratio(rgb(g.v['--isl-muted']), g.raised) < 4.5);
-    assert.ok(ratio(rgb(g.v['--isl-muted']), g.card) < 4.5, 'nem no fundo do cartão');
-    assert.ok(ratio(rgb(ISLAND_VARS['--isl-accent']), glass('papel').card) < 4.5, 'o acento puro como texto também não: daí o --isl-accent-text');
+  test('a medida morde: os valores da prancha não passam com o branco atrás', () => {
+    const prancha = glass(WHITE, { ...GLASS_VARS, '--isl-filter': 'blur(28px) saturate(170%) brightness(.6)' });
+    assert.ok(ratio(rgb(prancha.v['--isl-muted']), prancha.raised) < 4.5, 'brightness(.6): o secundário nos cartões de dentro');
+    assert.ok(ratio(rgb(prancha.v['--isl-muted']), prancha.card) < 4.5, 'nem no fundo do cartão');
+    const noite = glass(WHITE, { ...GLASS_VARS, '--isl-bg': 'rgba(18,18,22,.28)', '--isl-filter': 'blur(28px) saturate(170%) brightness(.95)' });
+    assert.ok(ratio(rgb(noite.v['--isl-text']), noite.card) < 3, 'o vidro leve do noite (.28, .95) sobre uma imagem clara: texto ilegível');
+    const d6 = glass(WHITE, { ...GLASS_VARS, '--isl-muted': '#D6D6DC' });
+    assert.ok(ratio(rgb('#D6D6DC'), d6.raised) < 4.5, 'o secundário #D6D6DC da prancha, com .42, ainda não fecha nos cartões de dentro');
+    assert.ok(ratio(rgb(ISLAND_VARS['--isl-accent']), glass(WHITE).card) < 4.5, 'o acento puro como texto também não: daí o --isl-accent-text');
   });
 });
 

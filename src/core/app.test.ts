@@ -16,7 +16,7 @@ import {
 import { Narrator } from './narrator.ts';
 import { VoiceNarrator, fallbackNotice } from './voice-narrator.ts';
 import { LINE_HEIGHT_RANGE, SIZE_RANGE, WIDTH_RANGE, flushPending, setStorage, type StorageLike } from './settings.ts';
-import { GLASS_DARK_VARS, GLASS_VARS, ISLAND_CLEARANCE_PX, ISLAND_VARS, MUSIC_ISLAND_SIDE_MIN_PX, MUSIC_ROW_PX, READER_CSS } from './styles.ts';
+import { GLASS_VARS, ISLAND_CLEARANCE_PX, ISLAND_VARS, MUSIC_ISLAND_SIDE_MIN_PX, MUSIC_ROW_PX, READER_CSS } from './styles.ts';
 import { THEMES, THEME_IDS } from './themes.ts';
 import type {
   Article, AudioOutApi, Block, BlockKind, MusicApi, MusicControlAction, MusicControlResult, MusicNowPlaying, MusicPausePath, MusicState,
@@ -1942,13 +1942,12 @@ describe('gaveta de ajustes no linkedom', () => {
     saved.delete('settings');
   });
 
-  test('painel: o vidro salvo volta ao abrir; ut-dark acompanha o tema escuro (o vidro do noite é mais leve)', async () => {
+  test('painel: o vidro salvo volta ao abrir e não depende do tema (o noite usa o mesmo vidro)', async () => {
     const { root, q, done } = await mountTab({ settings: { panel: 'glass', theme: 'noite' } });
     assert.ok(root.classList.contains('ut-glass'));
-    assert.ok(root.classList.contains('ut-dark'));
     click(q('.ut-theme[data-id=papel]'));
-    assert.equal(root.classList.contains('ut-dark'), false);
     assert.ok(root.classList.contains('ut-glass'), 'o painel não depende do tema');
+    assert.equal(root.classList.contains('ut-dark'), false, 'sem classe de vidro por tema');
     done();
     await flushPending();
     saved.delete('settings');
@@ -2090,7 +2089,7 @@ describe('CSS do cartão de ajustes (prancha P1)', () => {
   test('Som: sons em grade de botões #1E1F24 raio 16; volumes e música em cartão #1E1F24; "Desconectar" é pílula', () => {
     assert.match(rule('.ut-drawer .ut-sounds'), /grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
     has(rule('.ut-drawer .ut-sound-toggle'), ['height:64px', 'border-radius:16px', 'background:var(--isl-raised)']);
-    has(rule('.ut-drawer .ut-card'), ['background:var(--isl-raised)', 'border-radius:20px', '--ut-under:var(--isl-raised)']);
+    has(rule('.ut-drawer .ut-card'), ['background:var(--isl-raised)', 'border-radius:20px', '--ut-under:var(--isl-under-raised)']);
     has(rule('.ut-drawer .ut-music-text'), ['background:var(--isl-raised)', 'border-radius:20px']);
     has(rule('.ut-drawer .ut-music-off'), ['height:32px', 'border-radius:16px']);
     has(rule('.ut-drawer .ut-select'), ['height:40px', 'border-radius:20px', 'background:var(--isl-raised)', 'text-align:center']);
@@ -2265,40 +2264,47 @@ describe('painel de vidro (CSS)', () => {
     for (const [k, val] of Object.entries(v)) assert.ok(body.includes(`${k}:${val};`), `${k}:${val}`);
   };
 
-  test('os tokens do vidro são os da prancha; o noite só muda o fundo e o filtro', () => {
+  test('os tokens do vidro: os da prancha, com brightness(.42) e o secundário #DCDCE2; iguais em todos os temas', () => {
     assert.deepEqual(GLASS_VARS, {
       '--isl-bg': 'rgba(18,18,22,.38)',
       '--isl-filter': 'blur(28px) saturate(170%) brightness(.42)',
       '--isl-raised': 'rgba(255,255,255,.12)',
       '--isl-line': 'rgba(255,255,255,.22)',
       '--isl-text': '#FFFFFF',
-      '--isl-muted': '#D6D6DC',
+      '--isl-muted': '#DCDCE2',
       '--isl-on': 'rgba(46,59,94,.72)',
       '--isl-accent-text': '#B4C6EE',
       '--isl-shadow': '0 12px 32px rgba(0,0,0,.22),0 0 0 1px rgba(255,255,255,.20),inset 0 1px 0 rgba(255,255,255,.16)',
       '--isl-card-shadow': '0 12px 32px rgba(0,0,0,.22),0 0 0 1px rgba(255,255,255,.20),inset 0 1px 0 rgba(255,255,255,.16)',
+      '--isl-under': '#46464A',
+      '--isl-under-raised': '#5C5C60',
     });
-    assert.deepEqual(GLASS_DARK_VARS, {
-      '--isl-bg': 'rgba(18,18,22,.28)',
-      '--isl-filter': 'blur(28px) saturate(170%) brightness(.95)',
-    });
+    assert.doesNotMatch(css, /\.ut-dark/, 'o noite não tem vidro próprio');
     assert.equal(ISLAND_VARS['--isl-filter'], 'none', 'o sólido não filtra nada');
   });
 
   test('não mudam no vidro: o acento, o texto sobre ele, a aba selecionada e o "Aa" aceso (--isl-pale, --isl-ink)', () => {
     for (const k of ['--isl-accent', '--isl-on-accent', '--isl-on-text', '--isl-pale', '--isl-ink', '--isl-menu']) {
       assert.equal(k in GLASS_VARS, false, k);
-      assert.equal(k in GLASS_DARK_VARS, false, k);
     }
     assert.equal(ISLAND_VARS['--isl-accent'], '#8FA8E0');
   });
 
-  test('a classe na raiz troca os tokens; ut-dark por cima; prefers-reduced-transparency volta ao sólido', () => {
+  test('a classe na raiz troca os tokens; prefers-reduced-transparency e cores forçadas voltam ao sólido', () => {
     vars(rule('.ut-root.ut-glass'), GLASS_VARS);
-    vars(rule('.ut-root.ut-glass.ut-dark'), GLASS_DARK_VARS);
-    const reduced = /@media \(prefers-reduced-transparency:reduce\)\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
-    const back = /\.ut-root\.ut-glass,\.ut-root\.ut-glass\.ut-dark\{([^}]*)\}/.exec(reduced)?.[1] ?? '';
+    const fallback = /@media \(prefers-reduced-transparency:reduce\),\(forced-colors:active\)\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+    const back = /\.ut-root\.ut-glass\{([^}]*)\}/.exec(fallback)?.[1] ?? '';
     vars(back, ISLAND_VARS);
+  });
+
+  test('anel da bolinha dos ranges: --ut-under sempre sólido (translúcido, sumia no vidro)', () => {
+    assert.match(rule('.ut-drawer'), /--ut-under:var\(--isl-under\)/);
+    assert.match(rule('.ut-drawer .ut-card'), /--ut-under:var\(--isl-under-raised\)/);
+    for (const v of [ISLAND_VARS, GLASS_VARS]) {
+      for (const k of ['--isl-under', '--isl-under-raised'] as const) assert.match(v[k], /^#[0-9A-F]{6}$/, k);
+    }
+    assert.equal(ISLAND_VARS['--isl-under'], ISLAND_VARS['--isl-bg'], 'no sólido, o preto do cartão');
+    assert.equal(ISLAND_VARS['--isl-under-raised'], ISLAND_VARS['--isl-raised'], 'e o #1E1F24 dos cartões de dentro');
   });
 
   test('as superfícies levam o filtro do painel; o --isl-bg nunca é cor de frente', () => {
@@ -2310,10 +2316,11 @@ describe('painel de vidro (CSS)', () => {
     assert.match(rule('.ut-drawer .ut-select option'), /background:var\(--isl-menu\)/, 'a lista nativa do select, sólida');
   });
 
-  test('hover da ilha da esquerda em camada sobre o fundo; no salto, só a confirmação pinta', () => {
+  test('hover da ilha da esquerda em camada sobre o fundo; no salto, só a confirmação pinta (só no vidro)', () => {
     assert.match(rule('.ut-isl-progress:hover,.ut-isl-progress[aria-expanded="true"]'),
       /background:linear-gradient\(var\(--isl-raised\),var\(--isl-raised\)\) var\(--isl-bg\)/);
-    const jumping = rule('.ut-isl-wrap-left.ut-jumping .ut-isl-progress');
+    assert.equal(rule('.ut-isl-wrap-left.ut-jumping .ut-isl-progress'), '', 'o sólido fica como era');
+    const jumping = rule('.ut-root.ut-glass .ut-isl-wrap-left.ut-jumping .ut-isl-progress');
     for (const part of ['background:transparent', 'box-shadow:none', 'backdrop-filter:none']) assert.ok(jumping.includes(part), part);
   });
 
@@ -2465,8 +2472,8 @@ describe('ranges no estilo da ilha (F9)', () => {
     assert.match(thumb, /background:var\(--isl-accent\)/);
     assert.match(thumb, /box-shadow:0 0 0 2px var\(--ut-under\)/);
     // a cor de baixo: o preto do cartão, ou o #1E1F24 dos cartões de dentro
-    assert.match(rule('.ut-drawer'), /--ut-under:var\(--isl-bg\)/);
-    assert.match(rule('.ut-drawer .ut-card'), /--ut-under:var\(--isl-raised\)/);
+    assert.match(rule('.ut-drawer'), /--ut-under:var\(--isl-under\)/);
+    assert.match(rule('.ut-drawer .ut-card'), /--ut-under:var\(--isl-under-raised\)/);
     const focus = rule(`${R}:focus-visible::-webkit-slider-thumb`);
     assert.match(focus, /0 0 0 4px var\(--isl-text\)/);
     assert.match(rule(`${R}:focus-visible`), /outline:none/, 'o anel vai na bolinha, não na caixa');

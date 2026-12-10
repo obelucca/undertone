@@ -1328,7 +1328,6 @@ export async function mountReader(host: HTMLElement, article: Article, deps: Rea
     root.style.setProperty('--width', `${settings.width}px`);
     root.classList.toggle('ut-focus', settings.focus);
     root.classList.toggle('ut-glass', settings.panel === 'glass');
-    root.classList.toggle('ut-dark', theme.scheme === 'dark');
 
     for (const b of themeBtns) b.setAttribute('aria-pressed', String(b.dataset.id === settings.theme));
     for (const b of panelBtns) b.setAttribute('aria-pressed', String(b.dataset.id === settings.panel));

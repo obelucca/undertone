@@ -494,27 +494,31 @@ leitura). Os ajustes abrem pelo "Aa" e pelo som da ilha da direita. A prancha P1
   `ut-glass` na `.ut-root` troca os tokens (`GLASS_VARS`), e a troca é imediata no clique. **Escuro em todos os
   temas**, com o que está atrás borrado por `backdrop-filter` (`--isl-filter`, `none` no sólido):
 
-  | token | vidro, temas claros (papel, sépia, cinza) | vidro, noite (classe `ut-dark` junto) |
-  |---|---|---|
-  | `--isl-bg` (fundo das superfícies) | `rgba(18,18,22,.38)` | `rgba(18,18,22,.28)` |
-  | `--isl-filter` | `blur(28px) saturate(170%) brightness(.42)` | `blur(28px) saturate(170%) brightness(.95)` |
-  | `--isl-raised` | `rgba(255,255,255,.12)` | igual |
-  | `--isl-line` | `rgba(255,255,255,.22)` | igual |
-  | `--isl-text` | #FFFFFF | igual |
-  | `--isl-muted` | #D6D6DC | igual |
-  | `--isl-on` | `rgba(46,59,94,.72)` (com o anel 1 px #8FA8E0 de sempre) | igual |
-  | `--isl-accent-text` | #B4C6EE (a palavra do salto; no sólido, #8FA8E0) | igual |
-  | `--isl-shadow`, `--isl-card-shadow` | `0 12px 32px rgba(0,0,0,.22)` + anel 1 px `rgba(255,255,255,.20)` + `inset 0 1px 0 rgba(255,255,255,.16)` | igual |
+  | token | vidro (igual em todos os temas, o noite incluído) |
+  |---|---|
+  | `--isl-bg` (fundo das superfícies) | `rgba(18,18,22,.38)` |
+  | `--isl-filter` | `blur(28px) saturate(170%) brightness(.42)` |
+  | `--isl-raised` | `rgba(255,255,255,.12)` |
+  | `--isl-line` | `rgba(255,255,255,.22)` |
+  | `--isl-text` | #FFFFFF |
+  | `--isl-muted` | #DCDCE2 |
+  | `--isl-on` | `rgba(46,59,94,.72)` (com o anel 1 px #8FA8E0 de sempre) |
+  | `--isl-accent-text` | #B4C6EE (a palavra do salto; no sólido, #8FA8E0) |
+  | `--isl-shadow`, `--isl-card-shadow` | `0 12px 32px rgba(0,0,0,.22)` + anel 1 px `rgba(255,255,255,.20)` + `inset 0 1px 0 rgba(255,255,255,.16)` |
+  | `--isl-under`, `--isl-under-raised` (o `--ut-under` dos ranges) | #46464A e #5C5C60, sólidos (no sólido, #0A0A0C e #1E1F24) |
 
   O acento #8FA8E0, o texto sobre ele e a aba selecionada (#E4E4E7 com texto #0A0A0C) não mudam. O `brightness`
-  escurece o que está atrás para o texto branco seguir legível com pouca opacidade. A prancha tem
-  `brightness(.6)` nos temas claros; ficou **.42**, o maior que deixa o secundário a 4,5:1 nos cartões de dentro
-  no pior caso (o vidro sobre o fundo liso do Papel; com .6, 3,1:1 ali e 4,1:1 no fundo do cartão). A conta está
-  em `themes.test.ts`: saturate e brightness em sRGB sobre o `--bg` de cada tema, a tinta por cima, e o
-  `--isl-raised`, o hover e o escolhido por cima dela. Pelo mesmo motivo a palavra da confirmação do salto, texto
-  de 13 px, usa `--isl-accent-text` (o #8FA8E0 puro dá 3,9:1 no vidro do Papel). Exceção registrada: o acento
-  como não-texto nos cartões de dentro dos temas claros (bolinha dos volumes na aba Som, Modo foco ligado) fica
-  em ~2,8:1, abaixo dos 3:1 do sólido. Medida no navegador pendente.
+  escurece o que está atrás para o texto branco seguir legível com pouca opacidade. **Pior caso: uma imagem
+  branca do artigo passando por baixo**, em qualquer tema (no noite também: o que passa por baixo é o texto claro
+  e as imagens, não o fundo escuro). A prancha tem `brightness(.6)`, e no noite tinta .28 com `brightness(.95)`;
+  sobre o branco, o secundário daria ~3:1 nos cartões de dentro, e o texto do noite ~2,1:1. Ficou um vidro só,
+  com **.42** e o secundário um pouco mais claro (#DCDCE2 em vez do #D6D6DC da prancha): todo par de texto ≥ 4,5:1
+  sobre o branco e sobre o `--bg` de cada tema (o mais justo, o secundário nos cartões de dentro com o branco
+  atrás, 4,67:1). A conta está em `themes.test.ts`: saturate e brightness em sRGB sobre o fundo liso, a tinta
+  por cima, e o `--isl-raised`, o hover e o escolhido por cima dela. Pelo mesmo motivo a palavra da confirmação
+  do salto, texto de 13 px, usa `--isl-accent-text` (o #8FA8E0 puro dá 3,8:1 com o branco atrás). Exceção
+  registrada: o acento como não-texto nos cartões de dentro, com fundo claro atrás (bolinha dos volumes na aba
+  Som, Modo foco ligado), fica em ~2,7:1, abaixo dos 3:1 do sólido. Medida no navegador pendente.
   - Vale para as três ilhas, a da música, os painéis que sobem delas (`.ut-pop`), a confirmação do salto
     (`.ut-jump`) e o cartão de ajustes. O **popup continua sólido** (não tem `.ut-root`).
   - **Sem `backdrop-filter` aninhado**: um elemento com o filtro vira "backdrop root" dos filhos, e um filho com
@@ -522,9 +526,12 @@ leitura). Os ajustes abrem pelo "Aa" e pelo som da ilha da direita. A prancha P1
     confirmação do salto são irmãos da ilha na `.ut-isl-wrap`, e o cartão mora fora da `.ut-dock`. Opacidade
     < 1 num ancestral também corta o que o vidro enxerga: o esmaecer do compacto vai nos filhos da
     `.ut-isl-wrap`, e não nela.
-  - Durante o salto, a ilha da esquerda fica sem fundo, sombra e filtro (só a confirmação pinta: as duas
-    tintas se somariam). O hover dela é o `--isl-raised` em camada sobre o `--isl-bg`, não no lugar dele.
-  - Com `prefers-reduced-transparency: reduce`, o vidro volta ao sólido (os tokens do sólido por cima).
+  - No vidro, durante o salto, a ilha da esquerda fica sem fundo, sombra e filtro (só a confirmação pinta: as
+    duas tintas se somariam); o sólido fica como era. O hover dela é o `--isl-raised` em camada sobre o
+    `--isl-bg`, não no lugar dele.
+  - O anel da bolinha dos ranges (`--ut-under`) é sempre sólido: translúcido, sumia no vidro.
+  - Com `prefers-reduced-transparency: reduce` ou em cores forçadas (`forced-colors: active`), o vidro volta
+    ao sólido (os tokens do sólido por cima).
 - **Esquerda** (56 px, raio 28): anel de progresso (SVG 36 px, traço 3) + "¶ X de N" (12 px, 600) e
   "Y min" (11 px, secundário); no título, "Título"; no fim, "Fim". É um **botão** ("Progresso: …") que
   abre, para cima, o painel com o status completo ("Parágrafo X de N · Y min restantes") e a **barra de
@@ -636,7 +643,7 @@ destaque #8FA8E0, escolhido #2E3B5E com anel 1 px #8FA8E0 por dentro e texto bra
   raio 3, #2A2B30, preenchido até o valor em #8FA8E0 por um `linear-gradient` que lê a variável `--fill` (0–1),
   posta pelo app a cada mudança e acabando no centro da bolinha (`9px + (100% − 18px) × fill`); bolinha de
   18 px #8FA8E0 com um anel de 2 px da cor de baixo (`--ut-under`: #0A0A0C no cartão, #1E1F24 nos cartões de
-  dentro) e, no `:focus-visible`, um anel #E4E4E7 por fora. Regras para `::-webkit-slider-thumb` e
+  dentro; no vidro, os cinzas sólidos #46464A e #5C5C60) e, no `:focus-visible`, um anel #E4E4E7 por fora. Regras para `::-webkit-slider-thumb` e
   `::-webkit-slider-runnable-track` (só Chrome). O acento ≥ 3:1 contra #0A0A0C, #1E1F24 e o trilho
   (testado). **Rótulo centralizado em cima** (P1), 12 px: ícone de 14 px #A0A0A8 (só nos volumes: microfone
   na voz, alto-falante no som ambiente, nota na música), o rótulo e o valor em #A0A0A8 depois de um "·" do
@@ -790,8 +797,7 @@ abaixa de novo (mexer no volume da voz tocando reaplica). Pausar a voz **não** 
 ### Temas (variáveis CSS na raiz `.ut-root`)
 
 O cartão de ajustes e as ilhas não usam estas variáveis: são pretos em qualquer tema (`ISLAND_VARS`), ou o
-vidro escuro (`GLASS_VARS`, ver "Painel de vidro"), que só olha o tema para saber se é o noite (`scheme` dark,
-classe `ut-dark`: menos tinta e quase sem escurecer). A `--surface`, fundo da gaveta da M2, saiu com ela (P1).
+vidro escuro (`GLASS_VARS`, ver "Painel de vidro"), igual em todos os temas. A `--surface`, fundo da gaveta da M2, saiu com ela (P1).
 
 | var | papel | sepia | cinza | noite |
 |---|---|---|---|---|
