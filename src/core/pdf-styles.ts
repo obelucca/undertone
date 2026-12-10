@@ -53,8 +53,9 @@ export const PDF_CSS = `
 ::highlight(${SENTENCE_HIGHLIGHT}){background-color:${PDF_SENTENCE_COLOR};color:transparent}
 ::highlight(${WORD_HIGHLIGHT}){background-color:${PDF_WORD_COLOR};color:transparent}
 
-/* Aparência: no PDF só o tema vale (fonte, tamanho, entrelinha, largura e modo foco são do texto do artigo). */
-.ut-pdf #ut-panel-look>.ut-group:not(:first-child),.ut-pdf #ut-panel-look>.ut-ranges,.ut-pdf #ut-panel-look>.ut-switch{display:none}
+/* Aparência: no PDF saem a fonte, os ranges (tamanho, entrelinha, largura) e o modo foco, que são do texto do
+   artigo. O tema e os outros grupos (o painel sólido ou de vidro, por exemplo) ficam. */
+.ut-pdf #ut-panel-look>.ut-group:has(.ut-fonts),.ut-pdf #ut-panel-look>.ut-ranges,.ut-pdf #ut-panel-look>.ut-switch{display:none}
 
 /* ---------------------------------------------------------------- "Voltar para a leitura" */
 /* Acima das ilhas, no centro da área do texto, no vocabulário delas (preto em qualquer tema). */
