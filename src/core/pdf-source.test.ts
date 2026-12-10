@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   MAX_PDF_BYTES, PDF_CHUNK_BYTES, PDF_GLOBAL, PdfLoadFailure, fetchInTab, forgetInTab, fromBase64, isFileUrl, isPdfSource,
-  isPdfUrl, loadPdfBytes, parsePdfPageParams, pdfFileName, pdfPageUrl, pdfWhere, readChunkInTab, sameDocument, type PdfSourceApi,
+  isPdfUrl, loadPdfBytes, parsePdfPageParams, pdfFileName, pdfPageUrl, pdfWhere, readChunkInTab, sameDocument, tabShowsPdf,
+  type PdfSourceApi,
 } from './pdf-source.ts';
 
 test('isPdfUrl: o caminho termina em .pdf (sem query nem #), em http, https e file', () => {
@@ -46,29 +47,39 @@ test('base64 → bytes', () => {
   assert.deepEqual(fromBase64(Buffer.from(bytes).toString('base64')), bytes);
 });
 
-/** Uma aba falsa: executa as funções postas com um globalThis próprio (o mundo isolado). */
-function fakeTab(bytes: Uint8Array | null, opts: { failAt?: number; gone?: boolean } = {}): PdfSourceApi & { calls: string[]; scope: Record<string, unknown> } {
+/**
+ * Uma aba falsa: executa as funções postas com um globalThis próprio (o mundo isolado), com uma espera entre uma
+ * chamada e outra para dois leitores se intercalarem. `bytes` por endereço do PDF.
+ */
+function fakeTab(bytes: Uint8Array | null | Record<string, Uint8Array>, opts: { failAt?: number; gone?: boolean } = {}): PdfSourceApi & { calls: string[]; names: Set<string>; scope: Record<string, unknown> } {
   const scope: Record<string, unknown> = {};
   const calls: string[] = [];
+  const names = new Set<string>();
   let reads = 0;
   return {
     calls,
+    names,
     scope,
     async run(_tabId, func, args) {
       if (opts.gone) throw new Error('No tab with id');
+      await new Promise((r) => setImmediate(r));
       calls.push(func.name);
+      const name = (args as unknown[])[0] as string;
+      names.add(name);
       if (func === (fetchInTab as unknown)) {
-        if (!bytes) return { ok: false, reason: 'network' } as never;
-        scope[PDF_GLOBAL] = bytes;
-        return { ok: true, size: bytes.length } as never;
+        const src = (args as unknown[])[1] as string;
+        const b = bytes instanceof Uint8Array || bytes === null ? bytes : bytes[src];
+        if (!b) return { ok: false, reason: 'network' } as never;
+        scope[name] = b;
+        return { ok: true, size: b.length } as never;
       }
       if (func === (readChunkInTab as unknown)) {
         if (opts.failAt !== undefined && reads++ === opts.failAt) return null;
         const [, start, end] = args as unknown as [string, number, number];
-        const all = scope[PDF_GLOBAL] as Uint8Array;
+        const all = scope[name] as Uint8Array;
         return Buffer.from(all.subarray(start, end)).toString('base64') as never;
       }
-      delete scope[PDF_GLOBAL];
+      delete scope[name];
       return null;
     },
     fetch: async () => {
@@ -83,7 +94,21 @@ test('loadPdfBytes da aba: pedaços de 4 MB remontados na ordem, e a global apag
   const out = await loadPdfBytes('https://example.com/a.pdf', 3, tab);
   assert.deepEqual(out, bytes);
   assert.deepEqual(tab.calls, ['fetchInTab', 'readChunkInTab', 'readChunkInTab', 'readChunkInTab', 'forgetInTab']);
-  assert.equal(PDF_GLOBAL in tab.scope, false);
+  assert.equal(tab.names.size, 1, 'a mesma global nas três funções');
+  const [name] = tab.names;
+  assert.ok(name.startsWith(PDF_GLOBAL) && name.length > PDF_GLOBAL.length, 'nome por carga');
+  assert.deepEqual(Object.keys(tab.scope), []);
+});
+
+test('loadPdfBytes: dois leitores da mesma aba ao mesmo tempo, cada um com os próprios bytes', async () => {
+  const a = new Uint8Array(PDF_CHUNK_BYTES + 10).fill(1);
+  const b = new Uint8Array(PDF_CHUNK_BYTES + 20).fill(2);
+  const tab = fakeTab({ 'https://e.com/a.pdf': a, 'https://e.com/b.pdf': b });
+  const [outA, outB] = await Promise.all([loadPdfBytes('https://e.com/a.pdf', 3, tab), loadPdfBytes('https://e.com/b.pdf', 3, tab)]);
+  assert.deepEqual(outA, a);
+  assert.deepEqual(outB, b);
+  assert.equal(tab.names.size, 2);
+  assert.deepEqual(Object.keys(tab.scope), []);
 });
 
 test('loadPdfBytes: aba fechada, rede, pedaço perdido e sem aba viram PdfLoadFailure; a global sai mesmo na falha', async () => {
@@ -102,6 +127,54 @@ test('loadPdfBytes: aba fechada, rede, pedaço perdido e sem aba viram PdfLoadFa
   assert.equal(await reason(loadPdfBytes('https://e.com/a.pdf', 3, lost)), 'tab');
   assert.equal(lost.calls[lost.calls.length - 1], 'forgetInTab');
   assert.equal(await reason(loadPdfBytes('https://e.com/a.pdf', null, fakeTab(new Uint8Array(1)))), 'tab');
+});
+
+/** Corpo em pedaços de `chunk` bytes, `count` vezes (sem content-length); `failAfter` pedaços e dá erro. */
+function streamBody(chunk: number, count: number, failAfter?: number): { body: ReadableStream<Uint8Array>; cancelled: () => boolean } {
+  const piece = new Uint8Array(chunk);
+  let sent = 0;
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(c) {
+      if (failAfter !== undefined && sent === failAfter) c.error(new TypeError('network error'));
+      else if (sent++ < count) c.enqueue(piece);
+      else c.close();
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  return { body, cancelled: () => cancelled };
+}
+
+const fileApi = (res: () => Response): PdfSourceApi => ({
+  run: async () => {
+    throw new Error('não deveria pôr script');
+  },
+  fetch: async () => res(),
+});
+
+const reasonOf = async (p: Promise<unknown>): Promise<string> => {
+  try {
+    await p;
+  } catch (err) {
+    assert.ok(err instanceof PdfLoadFailure, String(err));
+    return err.reason;
+  }
+  return 'ok';
+};
+
+test('loadPdfBytes de file://: grande demais pelo content-length e pela contagem; leitura que falha é do arquivo', async () => {
+  const declared = fileApi(() => new Response('x', { headers: { 'content-length': String(MAX_PDF_BYTES + 1) } }));
+  assert.equal(await reasonOf(loadPdfBytes('file:///C:/a.pdf', null, declared)), 'too-big');
+  const mb = 1024 * 1024;
+  const big = streamBody(mb, MAX_PDF_BYTES / mb + 5);
+  assert.equal(await reasonOf(loadPdfBytes('file:///C:/a.pdf', null, fileApi(() => new Response(big.body)))), 'too-big');
+  assert.equal(big.cancelled(), true, 'parou de ler ao passar do máximo');
+  const broken = streamBody(10, 5, 2);
+  assert.equal(await reasonOf(loadPdfBytes('file:///C:/a.pdf', null, fileApi(() => new Response(broken.body)))), 'file');
+  const ok = streamBody(10, 3);
+  assert.equal((await loadPdfBytes('file:///C:/a.pdf', null, fileApi(() => new Response(ok.body)))).length, 30);
 });
 
 test('loadPdfBytes de file:// usa o fetch da página', async () => {
@@ -124,16 +197,47 @@ test('funções postas na aba: guardam, leem em base64 e apagam a global', async
   g.location = { href: 'https://example.com/a.pdf#page=2' };
   globalThis.fetch = (async () => new Response(new Uint8Array([1, 2, 3, 4, 5]))) as typeof fetch;
   try {
-    assert.deepEqual(await fetchInTab(name, 'https://example.com/a.pdf', MAX_PDF_BYTES), { ok: true, size: 5 });
+    const ttl = 60_000;
+    assert.deepEqual(await fetchInTab(name, 'https://example.com/a.pdf', MAX_PDF_BYTES, 5), { ok: true, size: 5 });
     assert.equal(readChunkInTab(name, 1, 4), Buffer.from([2, 3, 4]).toString('base64'));
-    assert.deepEqual(await fetchInTab(name, 'https://example.com/b.pdf', MAX_PDF_BYTES), { ok: false, reason: 'tab' });
+    assert.equal(name in g, true, 'pedaço do meio não apaga');
+    assert.equal(readChunkInTab(name, 4, 5), Buffer.from([5]).toString('base64'));
+    assert.equal(name in g, false, 'o último pedaço apaga a global');
+    await fetchInTab(name, 'https://example.com/a.pdf', MAX_PDF_BYTES, 5);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(name in g, false, 'autolimpeza: o leitor sumiu e a global se apagou sozinha');
+    assert.deepEqual(await fetchInTab(name, 'https://example.com/a.pdf', MAX_PDF_BYTES, 5), { ok: true, size: 5 });
+    assert.deepEqual(await fetchInTab(name, 'https://example.com/b.pdf', MAX_PDF_BYTES, ttl), { ok: false, reason: 'tab' });
     assert.equal(readChunkInTab(name, 0, 1), null, 'a busca recusada apagou o que havia');
-    assert.deepEqual(await fetchInTab(name, 'https://example.com/a.pdf', 4), { ok: false, reason: 'too-big' });
-    await fetchInTab(name, 'https://example.com/a.pdf', MAX_PDF_BYTES);
+    assert.deepEqual(await fetchInTab(name, 'https://example.com/a.pdf', 4, ttl), { ok: false, reason: 'too-big' });
+    // Grande demais pelo content-length (sem ler o corpo) e pela contagem (sem content-length).
+    globalThis.fetch = (async () => new Response('x', { headers: { 'content-length': '999' } })) as typeof fetch;
+    assert.deepEqual(await fetchInTab(name, 'https://example.com/a.pdf', 100, ttl), { ok: false, reason: 'too-big' });
+    const big = streamBody(64, 10);
+    globalThis.fetch = (async () => new Response(big.body)) as typeof fetch;
+    assert.deepEqual(await fetchInTab(name, 'https://example.com/a.pdf', 300, ttl), { ok: false, reason: 'too-big' });
+    assert.equal(big.cancelled(), true);
+    assert.equal(name in g, false);
+    // Uma página no lugar do PDF (link de uso único, sessão vencida) não é o PDF.
+    globalThis.fetch = (async () => new Response('<html></html>', { headers: { 'content-type': 'text/html; charset=utf-8' } })) as typeof fetch;
+    assert.deepEqual(await fetchInTab(name, 'https://example.com/a.pdf', MAX_PDF_BYTES, ttl), { ok: false, reason: 'http' });
+    globalThis.fetch = (async () => new Response(streamBody(10, 5, 2).body)) as typeof fetch;
+    assert.deepEqual(await fetchInTab(name, 'https://example.com/a.pdf', MAX_PDF_BYTES, ttl), { ok: false, reason: 'network' });
+    globalThis.fetch = (async () => new Response(new Uint8Array([1, 2, 3]))) as typeof fetch;
+    await fetchInTab(name, 'https://example.com/a.pdf', MAX_PDF_BYTES, 5);
     forgetInTab(name);
     assert.equal(name in g, false);
   } finally {
     globalThis.fetch = realFetch;
     if (!hadLocation) delete g.location;
   }
+});
+
+test('tabShowsPdf: o tipo do documento manda; o .pdf do endereço só vale quando o script não roda', () => {
+  assert.equal(tabShowsPdf('https://e.com/x.pdf', 'text/html'), false, 'página HTML em /x.pdf é artigo');
+  assert.equal(tabShowsPdf('https://e.com/view?id=3', 'application/pdf'), true);
+  assert.equal(tabShowsPdf('https://e.com/x.pdf', 'application/pdf'), true);
+  assert.equal(tabShowsPdf('file:///C:/a.pdf', null), true, 'file:// sem acesso: vale o endereço');
+  assert.equal(tabShowsPdf('https://e.com/page', null), false);
+  assert.equal(tabShowsPdf('chrome://settings/a.pdf', 'application/pdf'), false);
 });

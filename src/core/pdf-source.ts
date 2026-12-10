@@ -14,8 +14,10 @@
 export const MAX_PDF_BYTES = 100 * 1024 * 1024;
 /** Tamanho de cada pedaço lido da aba (bytes; vira ~5,3 MB de base64). */
 export const PDF_CHUNK_BYTES = 4 * 1024 * 1024;
-/** A global (no mundo isolado da aba do PDF) onde o script posto guarda os bytes entre um pedido e outro. */
+/** Começo do nome da global (no mundo isolado da aba do PDF) onde o script posto guarda os bytes; cada carga põe um UUID depois. */
 export const PDF_GLOBAL = '__undertonePdf';
+/** Se o leitor sumir no meio da leitura dos pedaços, a aba do PDF apaga os bytes guardados depois disto (ms). */
+export const PDF_TAB_TTL_MS = 60_000;
 /** A permissão pedida para ler PDF do computador. */
 export const FILE_ORIGIN_PATTERN = 'file:///*';
 
@@ -124,12 +126,17 @@ export function fromBase64(b64: string): Uint8Array {
 
 // ---------------------------------------------------------------- funções postas na aba do PDF
 // Serializadas pelo executeScript: só usam os próprios argumentos. Leem e escrevem só propriedade própria da
-// global (um <embed name="__undertonePdf"> do documento não conta).
+// global (um <embed name="__undertonePdf..."> do documento não conta). O nome da global é por carga
+// (PDF_GLOBAL + um UUID): dois leitores da mesma aba não se atrapalham.
 
 type Scope = Record<string, unknown>;
 
-/** Na aba: confere que ela ainda mostra o PDF, busca, guarda os bytes na global e diz o tamanho. */
-export async function fetchInTab(name: string, src: string, max: number): Promise<{ ok: true; size: number } | { ok: false; reason: string }> {
+/**
+ * Na aba: confere que ela ainda mostra o PDF, busca de novo o endereço dela (mesmo site, com os cookies), guarda os
+ * bytes na global `name` e diz o tamanho. Lê aos poucos e desiste ao passar de `max` bytes. Se o leitor sumir no
+ * meio, a global se apaga sozinha depois de `ttl` ms.
+ */
+export async function fetchInTab(name: string, src: string, max: number, ttl: number): Promise<{ ok: true; size: number } | { ok: false; reason: string }> {
   const scope = globalThis as unknown as Scope;
   delete scope[name];
   const strip = (s: string): string => s.split('#')[0];
@@ -140,26 +147,57 @@ export async function fetchInTab(name: string, src: string, max: number): Promis
   } catch {
     return { ok: false, reason: 'network' };
   }
-  if (!res.ok) return { ok: false, reason: 'http' };
+  // Uma página no lugar do PDF (link de uso único, sessão que acabou, PDF que veio de um formulário): não é o PDF.
+  if (!res.ok || /text\/html/i.test(res.headers.get('content-type') ?? '')) return { ok: false, reason: 'http' };
   const declared = Number(res.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > max) return { ok: false, reason: 'too-big' };
-  let bytes: Uint8Array;
+  const parts: Uint8Array[] = [];
+  let size = 0;
   try {
-    bytes = new Uint8Array(await res.arrayBuffer());
+    if (res.body) {
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > max) {
+          await reader.cancel().catch(() => undefined);
+          return { ok: false, reason: 'too-big' };
+        }
+        parts.push(value);
+      }
+    } else {
+      const all = new Uint8Array(await res.arrayBuffer());
+      if (all.length > max) return { ok: false, reason: 'too-big' };
+      parts.push(all);
+      size = all.length;
+    }
   } catch {
     return { ok: false, reason: 'network' };
   }
-  if (bytes.length > max) return { ok: false, reason: 'too-big' };
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) {
+    bytes.set(p, at);
+    at += p.length;
+  }
   scope[name] = bytes;
-  return { ok: true, size: bytes.length };
+  setTimeout(() => {
+    if (scope[name] === bytes) delete scope[name];
+  }, ttl);
+  return { ok: true, size };
 }
 
-/** Na aba: o pedaço [start, end) dos bytes guardados, em base64 (null se não há nada guardado). */
+/**
+ * Na aba: o pedaço [start, end) dos bytes guardados, em base64 (null se não há nada guardado). Ao servir o último
+ * pedaço, apaga a global.
+ */
 export function readChunkInTab(name: string, start: number, end: number): string | null {
   const scope = globalThis as unknown as Scope;
   if (!Object.hasOwn(scope, name)) return null;
   const all = scope[name];
   if (!(all instanceof Uint8Array)) return null;
+  if (end >= all.length) delete scope[name];
   const part = all.subarray(start, end) as Uint8Array & { toBase64?: () => string };
   if (typeof part.toBase64 === 'function') return part.toBase64();
   let bin = '';
@@ -170,6 +208,17 @@ export function readChunkInTab(name: string, start: number, end: number): string
 /** Na aba: apaga os bytes guardados. */
 export function forgetInTab(name: string): void {
   delete (globalThis as unknown as Scope)[name];
+}
+
+/**
+ * A aba mostra um PDF? Pelo tipo do documento, que o script posto na aba lê (o leitor do Chrome mostra o PDF com
+ * document.contentType 'application/pdf'): uma página HTML em /x.pdf segue o caminho do artigo. Só quando o script
+ * não pode rodar (`contentType` null: file:// sem acesso, por exemplo) vale o endereço terminar em .pdf.
+ */
+export function tabShowsPdf(url: unknown, contentType: string | null): boolean {
+  if (!isPdfSource(url)) return false;
+  if (contentType === null) return isPdfUrl(url);
+  return contentType === 'application/pdf';
 }
 
 // ---------------------------------------------------------------- leitura
@@ -184,22 +233,12 @@ export interface PdfSourceApi {
 
 /** Os bytes do PDF `src`: da aba `tabId` (http/https) ou do disco (file://). Falha com PdfLoadFailure. */
 export async function loadPdfBytes(src: string, tabId: number | null, api: PdfSourceApi): Promise<Uint8Array> {
-  if (isFileUrl(src)) {
-    let res: Response;
-    try {
-      res = await api.fetch(src);
-    } catch {
-      throw new PdfLoadFailure('file');
-    }
-    if (!res.ok && res.status !== 0) throw new PdfLoadFailure('file');
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.length > MAX_PDF_BYTES) throw new PdfLoadFailure('too-big');
-    return bytes;
-  }
+  if (isFileUrl(src)) return readFile(src, api);
   if (tabId === null) throw new PdfLoadFailure('tab');
+  const name = PDF_GLOBAL + crypto.randomUUID().replace(/-/g, '');
   let head: Awaited<ReturnType<typeof fetchInTab>> | null;
   try {
-    head = await api.run(tabId, fetchInTab, [PDF_GLOBAL, src, MAX_PDF_BYTES]);
+    head = await api.run(tabId, fetchInTab, [name, src, MAX_PDF_BYTES, PDF_TAB_TTL_MS]);
   } catch {
     throw new PdfLoadFailure('tab'); // aba fechada, navegou, ou o activeTab acabou
   }
@@ -212,7 +251,7 @@ export async function loadPdfBytes(src: string, tabId: number | null, api: PdfSo
   try {
     for (let start = 0; start < head.size; start += PDF_CHUNK_BYTES) {
       const end = Math.min(head.size, start + PDF_CHUNK_BYTES);
-      const b64 = await api.run(tabId, readChunkInTab, [PDF_GLOBAL, start, end]);
+      const b64 = await api.run(tabId, readChunkInTab, [name, start, end]);
       if (typeof b64 !== 'string') throw new PdfLoadFailure('tab');
       const part = fromBase64(b64);
       if (part.length !== end - start) throw new PdfLoadFailure('tab');
@@ -221,7 +260,51 @@ export async function loadPdfBytes(src: string, tabId: number | null, api: PdfSo
   } catch (err) {
     throw err instanceof PdfLoadFailure ? err : new PdfLoadFailure('tab');
   } finally {
-    await api.run(tabId, forgetInTab, [PDF_GLOBAL]).catch(() => null);
+    await api.run(tabId, forgetInTab, [name]).catch(() => null);
   }
   return out;
+}
+
+/** O PDF do computador, lido pela própria página; qualquer falha da leitura é do arquivo, e não da rede. */
+async function readFile(src: string, api: PdfSourceApi): Promise<Uint8Array> {
+  let res: Response;
+  try {
+    res = await api.fetch(src);
+  } catch {
+    throw new PdfLoadFailure('file');
+  }
+  if (!res.ok && res.status !== 0) throw new PdfLoadFailure('file');
+  const declared = Number(res.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > MAX_PDF_BYTES) throw new PdfLoadFailure('too-big');
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  try {
+    if (res.body) {
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > MAX_PDF_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          throw new PdfLoadFailure('too-big');
+        }
+        parts.push(value);
+      }
+    } else {
+      const all = new Uint8Array(await res.arrayBuffer());
+      if (all.length > MAX_PDF_BYTES) throw new PdfLoadFailure('too-big');
+      parts.push(all);
+      size = all.length;
+    }
+  } catch (err) {
+    throw err instanceof PdfLoadFailure ? err : new PdfLoadFailure('file');
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) {
+    bytes.set(p, at);
+    at += p.length;
+  }
+  return bytes;
 }

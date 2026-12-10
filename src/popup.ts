@@ -15,7 +15,7 @@
 // a extensão não manda nada para lá.
 import { SUPPORT_URL } from './core/links.ts';
 import { MUSIC_FAILED, MUSIC_NO_READER, originOf, originPattern, parseMusicStatus, siteName } from './core/music-protocol.ts';
-import { FILE_ORIGIN_PATTERN, isFileUrl, isPdfSource, isPdfUrl, pdfFileName, pdfWhere } from './core/pdf-source.ts';
+import { FILE_ORIGIN_PATTERN, isFileUrl, isPdfSource, pdfFileName, pdfWhere, tabShowsPdf } from './core/pdf-source.ts';
 import type { Message, MessageResult, MusicPopupMessage, MusicSource } from './core/types.ts';
 import {
   PDF_PERMISSION_DENIED, applyMusic, applyPdf, applyState, setShortcut, setSupportLink, setTabTitle, type MusicView,
@@ -181,7 +181,7 @@ async function loadTabTitle(): Promise<void> {
     setTabTitle(document, tab?.title);
     const url = tab?.url;
     if (tab?.id === undefined || !isPdfSource(url)) return;
-    if (!isPdfUrl(url) && !(await documentIsPdf(tab.id))) return;
+    if (!tabShowsPdf(url, await documentType(tab.id))) return;
     const file = isFileUrl(url);
     const access = file ? await chrome.extension.isAllowedFileSchemeAccess().catch(() => false) : true;
     const granted = file ? await chrome.permissions.contains({ origins: [FILE_ORIGIN_PATTERN] }).catch(() => false) : true;
@@ -192,13 +192,13 @@ async function loadTabTitle(): Promise<void> {
   }
 }
 
-/** O leitor do Chrome mostra o PDF com o documento em application/pdf (o activeTab deixa perguntar). */
-async function documentIsPdf(tabId: number): Promise<boolean> {
+/** O tipo do documento da aba (o leitor do Chrome mostra o PDF em application/pdf), ou null se o script não roda. */
+async function documentType(tabId: number): Promise<string | null> {
   try {
     const [first] = await chrome.scripting.executeScript({ target: { tabId }, func: () => document.contentType });
-    return first?.result === 'application/pdf';
+    return typeof first?.result === 'string' ? first.result : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

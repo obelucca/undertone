@@ -18,7 +18,7 @@ import {
 import { MusicHost, type HostTab } from './core/music-host.ts';
 import { MUSIC_FAILED, isReaderSender, parseMusicRequest, requestFrom } from './core/music-protocol.ts';
 import {
-  FILE_ORIGIN_PATTERN, PDF_ALREADY_OPEN, PDF_FILE_ACCESS, PDF_FILE_PERMISSION, isFileUrl, isPdfSource, isPdfUrl, pdfPageUrl,
+  FILE_ORIGIN_PATTERN, PDF_ALREADY_OPEN, PDF_FILE_ACCESS, PDF_FILE_PERMISSION, isFileUrl, isPdfSource, pdfPageUrl, tabShowsPdf,
 } from './core/pdf-source.ts';
 import type { Article, Message, MessageResult } from './core/types.ts';
 
@@ -198,8 +198,9 @@ async function readerTab(tabId: number): Promise<'article' | 'pdf' | null> {
 }
 
 /**
- * O endereço do PDF que a aba mostra, ou null. Pelo endereço (termina em .pdf) ou, sem ele, pelo tipo do documento
- * (o leitor do Chrome mostra o PDF com document.contentType 'application/pdf'), perguntado à aba com o activeTab.
+ * O endereço do PDF que a aba mostra, ou null. Pelo tipo do documento (o leitor do Chrome mostra o PDF com
+ * document.contentType 'application/pdf'), perguntado à aba com o activeTab; o endereço terminar em .pdf só vale
+ * quando o script não pode rodar (core/pdf-source.ts, tabShowsPdf).
  */
 async function pdfOfTab(tabId: number): Promise<string | null> {
   let url: string | undefined;
@@ -210,13 +211,14 @@ async function pdfOfTab(tabId: number): Promise<string | null> {
     return null;
   }
   if (!isPdfSource(url)) return null;
-  if (isPdfUrl(url)) return url;
+  let type: string | null = null;
   try {
     const [first] = await chrome.scripting.executeScript({ target: { tabId }, func: () => document.contentType });
-    return first?.result === 'application/pdf' ? url : null;
+    type = typeof first?.result === 'string' ? first.result : null;
   } catch {
-    return null; // sem acesso à aba: o caminho do artigo dá a mensagem
+    type = null; // sem acesso à aba (file:// sem o acesso a arquivos, por exemplo): vale o endereço
   }
+  return tabShowsPdf(url, type) ? url : null;
 }
 
 /**
