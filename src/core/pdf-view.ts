@@ -15,7 +15,7 @@ import {
   CSS_PER_PT, FAR_SCREENS, NEAR_SCREENS, PAGE_GAP_PX, PDF_THEME, initialZoom, outputScale, pageAt, pagesBetween,
   parsePageInput, stepZoom, zoomLabel, type PageBox,
 } from './pdf-layout.ts';
-import { pageLabel, pageStarts, wordAtItem, type PdfModel, type PdfSpan } from './pdf-model.ts';
+import { pageLabel, pageStarts, wordAtItem, type PdfModel } from './pdf-model.ts';
 import type { Settings } from './types.ts';
 
 /** Geometria de um item, no espaço do PDF (sem descontar a caixa da página): começo da linha de base e tamanho. */
@@ -334,20 +334,23 @@ function mountPages(ctx: SurfaceContext, o: PdfSurfaceOptions, parts: HeaderPart
     sentenceHL.clear();
     const sent = model.sentences[curSentence];
     if (!sent) return;
-    // Uma faixa por página: do primeiro pedaço da frase ao último (a camada segue a ordem dos itens).
-    const ends = new Map<number, { first: PdfSpan; last: PdfSpan }>();
+    // Uma faixa por item: do primeiro ao último caractere da frase nele. Uma faixa só, do começo ao fim da frase,
+    // seguiria a ordem da camada (a do fluxo do PDF) e, num PDF que alterna as colunas linha a linha, pegaria as
+    // linhas da outra coluna no meio.
+    const parts = new Map<string, { page: number; item: number; start: number; end: number }>();
     for (let w = sent.firstWord; w <= sent.lastWord; w++) {
       for (const s of o.pdf.wordSpans[w] ?? []) {
-        const e = ends.get(s.page);
-        if (!e) ends.set(s.page, { first: s, last: s });
+        const key = `${s.page}|${s.item}`;
+        const e = parts.get(key);
+        if (!e) parts.set(key, { page: s.page, item: s.item, start: s.start, end: s.end });
         else {
-          if (s.item < e.first.item || (s.item === e.first.item && s.start < e.first.start)) e.first = s;
-          if (s.item > e.last.item || (s.item === e.last.item && s.end > e.last.end)) e.last = s;
+          e.start = Math.min(e.start, s.start);
+          e.end = Math.max(e.end, s.end);
         }
       }
     }
-    for (const [p, { first, last }] of ends) {
-      const r = range(p, first.item, first.start, last.item, last.end);
+    for (const { page, item, start, end } of parts.values()) {
+      const r = range(page, item, start, item, end);
       if (r) sentenceHL.add(r);
     }
   }
