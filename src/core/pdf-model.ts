@@ -63,8 +63,14 @@ export const REPEAT_FRACTION = 0.4;
 /** Prefixos que costumam manter o hífen ("self-evident", "well-known") quando a linha quebra nele. */
 export const KEEP_HYPHEN_PREFIXES: ReadonlySet<string> = new Set(['self', 'well', 'ill', 'all', 'ex', 'half', 'cross', 'non', 'anti', 'pre', 'post', 'co']);
 
-const PAGE_NUMBER =
-  /^(?:(?:page|p\.|pág\.?|pag\.?|página)\s*)?[-–—]?\s*(?:\d{1,4}|[ivxlcdm]{1,7})\s*[-–—]?(?:\s*(?:of|de|\/)\s*\d{1,4})?$/i;
+// Romano só se for número romano válido (até 3999): "did", "civil" e "vivid" não são número de página.
+const ROMAN = '(?=[ivxlcdm])m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})';
+const PAGE_NUMBER = new RegExp(
+  `^(?:(?:page|p\\.|pág\\.?|pag\\.?|página)\\s*)?[-–—]?\\s*(?:\\d{1,4}|${ROMAN})\\s*[-–—]?(?:\\s*(?:of|de|\\/)\\s*\\d{1,4})?$`,
+  'i',
+);
+/** Linha mais alta que isto × o corpo é título ("IV" do capítulo), nunca número de página. */
+const TALLER_THAN_BODY = 1.15;
 const SENTENCE_END = /[.!?…:]["'”’)\]]*$/;
 const LINE_HYPHEN = /(\p{L})([-‐­])$/u;
 const INVISIBLE = /[­​-‍﻿]/;
@@ -146,12 +152,27 @@ function dropMargins(pages: Line[][], src: readonly PdfPageText[]): Line[][] {
     for (const k of seen) counts.set(k, (counts.get(k) ?? 0) + 1);
   });
   const min = Math.max(2, Math.floor(pages.length * REPEAT_FRACTION));
+  // O corpo aqui é a altura mais comum por caractere (as medidas do documento vêm depois, já sem as faixas).
+  const body = weightedMedianHeight(pages.flat());
   return pages.map((lines, p) => lines.filter((l) => {
     const band = bandOf(l, src[p].height);
     if (!band) return true;
-    if (PAGE_NUMBER.test(l.text.replace(/\s+/g, ' ').trim())) return false;
+    const tall = body > 0 && l.h > TALLER_THAN_BODY * body;
+    if (!tall && PAGE_NUMBER.test(l.text.replace(/\s+/g, ' ').trim())) return false;
     return (counts.get(`${band}|${repeatKey(l.text)}`) ?? 0) < min;
   }));
+}
+
+/** A altura do meio contando caracteres (o corpo do texto pesa mais que os títulos e as notas). */
+function weightedMedianHeight(lines: readonly Line[]): number {
+  const sorted = lines.filter((l) => l.h > 0).sort((a, b) => a.h - b.h);
+  const total = sorted.reduce((n, l) => n + l.text.length, 0);
+  let seen = 0;
+  for (const l of sorted) {
+    seen += l.text.length;
+    if (seen * 2 >= total) return l.h;
+  }
+  return 0;
 }
 
 // ---------------------------------------------------------------- medidas do documento
@@ -311,8 +332,14 @@ class BlockText {
   }
 }
 
+/**
+ * Copia a linha para o bloco, sem o espaço do começo: a junção com a linha de cima já pôs o espaço (ou, depois de um
+ * hífen, não deve haver nenhum: "satu-" + " rated" é "saturated").
+ */
 function addLine(t: BlockText, line: Line, upTo = line.text.length): void {
-  for (let i = 0; i < upTo; i++) t.add(line.text[i], line.page, line.item[i], line.off[i]);
+  let from = 0;
+  while (from < upTo && /\s/.test(line.text[from])) from++;
+  for (let i = from; i < upTo; i++) t.add(line.text[i], line.page, line.item[i], line.off[i]);
 }
 
 /** Corta o hífen do fim (e o espaço depois dele) da linha: devolve até onde copiar. */

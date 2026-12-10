@@ -93,6 +93,18 @@ test('hífen de fim de linha: "satu-" + "rated" vira uma palavra, com dois peda�
   assert.equal(fromSpans(pages, pdf, w), 'saturated');
 });
 
+test('hífen de fim de linha com a linha seguinte começando por espaço: " rated" não vira "satu rated"', () => {
+  const pages = [page([
+    { text: 'The colors were deeply satu-' },
+    { text: ' rated and bright in the sun.', full: false },
+  ])];
+  const pdf = buildPdfModel(pages);
+  assert.equal(blockTexts(pdf)[0], 'The colors were deeply saturated and bright in the sun.');
+  const w = wordIndex(pdf, 'saturated');
+  assert.deepEqual(pdf.wordSpans[w].map((s) => s.item), [0, 1]);
+  assert.equal(fromSpans(pages, pdf, w), 'saturated');
+});
+
 test('hífen legítimo: fica quando o documento usa a forma com hífen, com prefixo que pede hífen, ou antes de maiúscula e número', () => {
   const pages = [page([
     { text: 'It is a well-known fact that the work was hard.', indent: 18, full: false },
@@ -148,6 +160,34 @@ test('cabeçalho e rodapé repetidos e o número de página saem; o parágrafo c
   const w = pdf.model.words.findIndex((x, i) => pdf.wordPage[i] === 1);
   assert.equal(pdf.model.blocks[0].text.slice(pdf.model.words[w].start, pdf.model.words[w].end), 'the');
   assert.deepEqual(pdf.pageFirstWord.map((i) => (i >= 0 ? pdf.wordPage[i] : -1)), [0, 1, 2]);
+});
+
+test('cabeçalho repetido com o número trocado em cada página sai pela repetição (os dígitos contam como um só)', () => {
+  const header = (str: string): PdfTextItem => ({ str, x: 200, y: H - 36, w: 200, h: 8, eol: true });
+  const lines = ['Rain fell all night long.', 'The river rose by morning.', 'Nobody went out that day.'];
+  const doc = (headers: string[]): string => blockTexts(buildPdfModel(lines.map((text, i) => page([{ text, indent: 18, full: false }], [header(headers[i])])))).join(' | ');
+  const repeated = doc(['CHAPTER 3 · NOTES ON RAIN', 'CHAPTER 4 · NOTES ON RAIN', 'CHAPTER 15 · NOTES ON RAIN']);
+  assert.doesNotMatch(repeated, /CHAPTER|NOTES/);
+  assert.match(repeated, /Rain fell all night long\. The river rose by morning\. Nobody went out that day\./);
+  // Controle: com o resto do texto diferente, não há repetição, e o cabeçalho fica.
+  assert.match(doc(['CHAPTER 3 · ON RAIN', 'CHAPTER 4 · ON RIVERS', 'CHAPTER 15 · ON FLOODS']), /CHAPTER 4 · ON RIVERS/);
+});
+
+test('número de página romano só se for romano válido e da altura do corpo: "IV" do título e "did", "civil", "vivid" ficam', () => {
+  const pages = [page([
+    { text: 'The water rose slowly over the low fields and the road.', indent: 18, full: false },
+  ], [
+    { str: 'IV', x: 290, y: H - 40, w: 24, h: 18, eol: true },
+    { str: 'civil', x: 72, y: 80, w: 25, h: BODY, eol: true },
+    { str: 'did', x: 72, y: 68, w: 15, h: BODY, eol: true },
+    { str: 'vivid', x: 72, y: 56, w: 25, h: BODY, eol: true },
+    { str: 'xii', x: 300, y: 30, w: 15, h: 8, eol: true },
+  ])];
+  const texts = blockTexts(buildPdfModel(pages));
+  assert.equal(texts[0], 'IV', 'o título do capítulo, mais alto que o corpo, fica');
+  const all = texts.join(' | ');
+  for (const word of ['civil', 'did', 'vivid']) assert.match(all, new RegExp(`\\b${word}\\b`), word);
+  assert.doesNotMatch(all, /\bxii\b/, 'o número romano da página sai');
 });
 
 test('espaço vertical maior que a entrelinha separa parágrafos sem recuo; linha curta com ponto também', () => {
