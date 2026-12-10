@@ -74,8 +74,8 @@ As políticas do programa **não proíbem** link de doação, e não há regra e
 - [x] Usuário do Buy Me a Coffee.
 - [x] Idioma da ficha: inglês e português.
 - [x] Web history: **Sim** na aba de privacidade (Cleber, 09/12/2026).
-- [ ] Capturas de tela 1280×800 e o bloco promocional 440×280, depois dos controles de música.
-- [ ] Link da loja no `README.md` (está `TODO`) depois de publicado.
+- [x] Capturas de tela 1280×800 e o bloco promocional 440×280 (`store/images/`).
+- [x] Link da loja no `README.md`: https://chromewebstore.google.com/detail/undertone/ehlplkbachghghobjipfkfceajmogmpb (publicada em 10/12/2026).
 
 ## Fontes
 

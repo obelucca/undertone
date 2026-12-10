@@ -36,7 +36,7 @@ positions are kept in Chrome's extension storage on your device. Details in [PRI
 
 ## Install
 
-**From the Chrome Web Store:** TODO (link once the listing is published).
+**From the Chrome Web Store:** [Undertone on the Chrome Web Store](https://chromewebstore.google.com/detail/undertone/ehlplkbachghghobjipfkfceajmogmpb)
 
 **From source** (Node.js 24 or newer):
 
